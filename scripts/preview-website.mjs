@@ -43,9 +43,16 @@ export async function previewWebsite({
 	const watcher = watch(sourceDir, (_event, filename) => {
 		if (
 			filename &&
-			!['index.html', 'style.css', 'site.js', 'favicon.svg', 'llms.txt', 'robots.txt'].includes(
-				filename,
-			)
+			![
+				'index.html',
+				'style.css',
+				'site.js',
+				'favicon.svg',
+				'llms.txt',
+				'robots.txt',
+				'sitemap.xml',
+				'og-image.png',
+			].includes(filename)
 		)
 			return;
 		scheduleRebuild();
@@ -67,6 +74,8 @@ export async function previewWebsite({
 		'/favicon.svg': ['favicon.svg', 'image/svg+xml'],
 		'/llms.txt': ['llms.txt', 'text/plain; charset=utf-8'],
 		'/robots.txt': ['robots.txt', 'text/plain; charset=utf-8'],
+		'/sitemap.xml': ['sitemap.xml', 'application/xml; charset=utf-8'],
+		'/og-image.png': ['og-image.png', 'image/png'],
 	};
 	const server = createServer(async (request, response) => {
 		if (request.method !== 'GET' && request.method !== 'HEAD') {
