@@ -17,6 +17,7 @@ import { esbuildInputs } from './context.js';
 import { componentImports, type ComponentBinding } from './components.js';
 import { analyzePHPBatch } from './php.js';
 import { phpLiteral } from './contracts.js';
+import { writeRust } from './rust/build.js';
 import type { CompileResult, Config, Diagnostic } from './types.js';
 export interface BuildOptions {
 	compactPHP?: boolean;
@@ -56,11 +57,20 @@ export function stylesOnly(before: BuildResult, after: BuildResult): boolean {
 	if (before.components.size !== after.components.size) return false;
 	for (const [file, component] of after.components) {
 		const previous = before.components.get(file);
-		if (!previous || previous.php !== component.php || scripts(previous) !== scripts(component))
+		if (
+			!previous ||
+			previous.php !== component.php ||
+			previous.rust?.code !== component.rust?.code ||
+			scripts(previous) !== scripts(component)
+		)
 			return false;
 	}
 	return true;
 }
+
+/** The output directory: dist for PHP, or src/views, a Rust module, for the Rust target. */
+export const outDirOf = (config: Config) =>
+	config.outDir ?? (config.target === 'rust' ? 'src/views' : 'dist');
 
 export async function build(config: Config, options: BuildOptions = {}): Promise<BuildResult> {
 	return buildProject(config, options);
@@ -86,7 +96,10 @@ async function buildProject(
 	cache?: Map<string, CachedComponent>,
 ): Promise<BuildResult> {
 	const root = resolve(config.root ?? '.'),
-		outDir = resolve(root, config.outDir ?? 'dist');
+		outDir = resolve(root, outDirOf(config));
+	const rust = config.target === 'rust';
+	if (config.target !== undefined && config.target !== 'php' && !rust)
+		throw new Error("target must be 'php' or 'rust'.");
 	if (outDir === root || root.startsWith(outDir + sep))
 		throw new Error('outDir must not contain the project root.');
 	const srcDir = resolve(root, config.srcDir ?? 'src');
@@ -147,13 +160,14 @@ async function buildProject(
 		// First pass discovers imports and contracts; component checking runs after dependencies resolve.
 		const first = unchanged
 			? previous.result
-			: await compile(source, { filename: file, contractsOnly: true });
+			: await compile(source, { filename: file, contractsOnly: true, target: config.target });
 		const bindings: Record<string, ComponentBinding> = {};
 		for (const { name, file: target } of componentImports(file, first)) {
 			const child = await visit(target);
 			bindings[name] = { id: id(target), props: child.props, renderless: child.renderless };
 		}
 		const signature = JSON.stringify({
+			target: config.target,
 			bindings,
 			compactPHP: options.compactPHP ?? config.compactPHP ?? false,
 		});
@@ -165,6 +179,7 @@ async function buildProject(
 				? previous.result
 				: await compile(source, {
 						filename: file,
+						target: config.target,
 						deferScripts: true,
 						components: bindings,
 						scopeId: id(file),
@@ -256,7 +271,9 @@ async function buildProject(
 			});
 		}
 	}
-	if (options.skipPhpCheck) {
+	if (rust) {
+		// Rust output is checked by rustc when the application builds.
+	} else if (options.skipPhpCheck) {
 		diagnostics.push({
 			source: 'php',
 			severity: 'warning',
@@ -283,6 +300,12 @@ async function buildProject(
 	const manifest: BuildResult['manifest'] = {};
 	if (options.write === false || diagnostics.some((d) => d.severity === 'error'))
 		return { compiled, components, diagnostics, outDir, inputs: [...new Set(inputs)], manifest };
+	if (rust) {
+		const manifest = await writeRust(config, components, id, outDir, (entries) =>
+			resolveAssets(entries, options.client),
+		);
+		return { compiled, components, diagnostics, outDir, inputs: [...new Set(inputs)], manifest };
+	}
 	const stage = outDir + '.xph-' + randomUUID();
 	await mkdir(join(stage, 'components'), { recursive: true });
 	await mkdir(join(stage, 'assets'), { recursive: true });
@@ -311,34 +334,7 @@ async function buildProject(
 			fileURLToPath(new URL('../runtime/runtime.php', import.meta.url)),
 			join(stage, 'runtime.php'),
 		);
-		// Resolve each root independently: shared dependencies must retain DFS order
-		// even when a parent's own assets overlap those of its dependencies. Frontmatter
-		// CSS imports load before dependencies, so a layout's global stylesheet keeps its
-		// import position, and `@layer` order statements in it apply first.
-		const assets: Record<string, { type: string; url: string }[]> = {};
-		for (const component of Object.keys(manifest)) {
-			const seen = new Set<string>();
-			const urls = new Set<string>();
-			const records: { type: string; url: string }[] = [];
-			const visit = (id: string): void => {
-				if (seen.has(id)) return;
-				seen.add(id);
-				const entry = manifest[id];
-				const add = (leading: boolean) => {
-					for (const asset of entry.assets) {
-						if (!asset.leading !== !leading || urls.has(asset.url)) continue;
-						urls.add(asset.url);
-						records.push({ type: asset.type, url: asset.url });
-					}
-				};
-				add(true);
-				for (const dependency of entry.dependencies) visit(dependency);
-				add(false);
-			};
-			visit(component);
-			if (options.client) records.push({ type: 'js', url: options.client });
-			assets[component] = records;
-		}
+		const assets = resolveAssets(manifest, options.client);
 		const assetTable: { type: string; url: string }[] = [];
 		const assetIds = new Map<string, number>();
 		const intern = ({ type, url }: { type: string; url: string }) => {
@@ -401,4 +397,38 @@ async function buildProject(
 		await rm(stage, { recursive: true, force: true });
 	}
 	return { compiled, components, diagnostics, outDir, inputs: [...new Set(inputs)], manifest };
+}
+
+/**
+ * Each component's assets in load order. Each root resolves independently: shared dependencies
+ * must retain DFS order even when a parent's own assets overlap those of its dependencies.
+ * Frontmatter CSS imports load before dependencies, so a layout's global stylesheet keeps its
+ * import position, and `@layer` order statements in it apply first.
+ */
+function resolveAssets(manifest: BuildResult['manifest'], client?: string) {
+	const assets: Record<string, { type: string; url: string }[]> = {};
+	for (const component of Object.keys(manifest)) {
+		const seen = new Set<string>();
+		const urls = new Set<string>();
+		const records: { type: string; url: string }[] = [];
+		const visit = (id: string): void => {
+			if (seen.has(id)) return;
+			seen.add(id);
+			const entry = manifest[id];
+			const add = (leading: boolean) => {
+				for (const asset of entry.assets) {
+					if (!asset.leading !== !leading || urls.has(asset.url)) continue;
+					urls.add(asset.url);
+					records.push({ type: asset.type, url: asset.url });
+				}
+			};
+			add(true);
+			for (const dependency of entry.dependencies) visit(dependency);
+			add(false);
+		};
+		visit(component);
+		if (client) records.push({ type: 'js', url: client });
+		assets[component] = records;
+	}
+	return assets;
 }

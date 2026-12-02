@@ -1,4 +1,4 @@
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { parseTemplate, templateChildren, type TemplateNode, type TemplateRoot } from './astro.js';
 import { evaluateBuildTime, serializable } from './build-time.js';
 import { emptyContract, phpLiteral } from './contracts.js';
@@ -13,7 +13,10 @@ import {
 	Lowering,
 	validateSlots,
 } from './lower.js';
-import { extractPHP } from './source.js';
+import { extractServerScript } from './source.js';
+import { RustExpressions } from './rust/expressions.js';
+import { RustLowering } from './rust/lower.js';
+import { emitRust } from './rust/emit.js';
 import { Assets } from './styles.js';
 import type { CompileOptions, CompileResult, Diagnostic } from './types.js';
 
@@ -31,7 +34,8 @@ export async function compile(
 ): Promise<CompileResult> {
 	const filename = resolve(options.filename ?? 'component.xph');
 	const id = hash(options.scopeId ?? filename);
-	const extracted = extractPHP(source);
+	const rust = options.target === 'rust';
+	const extracted = extractServerScript(source, rust ? 'rust' : 'php');
 	const diagnostics: Diagnostic[] = [...extracted.diagnostics];
 	const result: CompileResult = {
 		php: '',
@@ -96,7 +100,13 @@ export async function compile(
 					.map(([name]) => name)
 			: [],
 	);
-	const expressions = new Expressions(fm.prefix, inputs, filename, fm.prefixMappings, methods);
+	const expressions = new (rust ? RustExpressions : Expressions)(
+		fm.prefix,
+		inputs,
+		filename,
+		fm.prefixMappings,
+		methods,
+	);
 	const constants = await evaluateBuildTime(ctx, fm, expressions);
 	expressions.constants = constants;
 	expressions.constantLiteral = (name) => {
@@ -108,7 +118,14 @@ export async function compile(
 
 	const assets = new Assets(ctx);
 	await assets.extract(ast, fm);
-	const lowering = new Lowering(ctx, fm, expressions, assets, refs, extracted);
+	const lowering = new (rust ? RustLowering : Lowering)(
+		ctx,
+		fm,
+		expressions,
+		assets,
+		refs,
+		extracted,
+	);
 	try {
 		// The first pass resolves build-time calls in lowering order and reports diagnostics.
 		// Only an error-free template is lowered again with constant folding; build-time calls
@@ -141,7 +158,23 @@ export async function compile(
 	}
 
 	result.renderless = !extracted.blocks.length && isInert(result.ir, options);
-	if (result.renderless) result.php = "<?php\nreturn static fn (): string => '';\n";
+	if (rust) {
+		try {
+			const code = emitRust(
+				ctx,
+				result.ir,
+				lowering as RustLowering,
+				expressions as RustExpressions,
+				extracted.blocks[0],
+				options.scopeId ?? basename(filename).replace(/\.xph$/, ''),
+			);
+			result.rust = { code, types: [...(expressions as RustExpressions).types.defs.values()] };
+		} catch (e) {
+			if (!(e instanceof Error)) throw e;
+			if (!(e instanceof ReportedError)) error(e.message);
+		}
+		for (const d of expressions.diagnostics) if (!diagnostics.includes(d)) diagnostics.push(d);
+	} else if (result.renderless) result.php = "<?php\nreturn static fn (): string => '';\n";
 	else
 		result.php = emitPHP(ctx, result.ir, lowering.markupHelpers, expressions, extracted.blocks[0]);
 	addInputs(ctx, expressions.files());

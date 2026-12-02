@@ -1,3 +1,4 @@
+import type { TypeDef } from './rust/types.js';
 export interface Diagnostic {
 	message: string;
 	severity: 'error' | 'warning';
@@ -35,7 +36,11 @@ export interface Asset {
 	leading?: boolean;
 }
 export type ScopedStyleStrategy = 'where' | 'class' | 'attribute';
+/** The language components compile to. */
+export type Target = 'php' | 'rust';
 export interface CompileOptions {
+	/** The output language. Defaults to php. */
+	target?: Target;
 	/** Omit compiler-generated PHPDoc. Defaults to false. */
 	compactPHP?: boolean;
 	/** Include opt-in runtime diagnostic instrumentation. Defaults to false. */
@@ -56,7 +61,10 @@ export interface CompileOptions {
 }
 export interface CompileResult {
 	renderless?: boolean;
+	/** The PHP component; empty for the Rust target. */
 	php: string;
+	/** The Rust component module and the shared types it uses, before linking. */
+	rust?: { code: string; types: TypeDef[] };
 	diagnostics: Diagnostic[];
 	mappings: Mapping[];
 	virtual: { code: string; mappings: Mapping[] };
@@ -99,6 +107,8 @@ export type IR =
 	  }
 	| { kind: 'slot'; name?: string; children: IR[]; start: number; end: number };
 export interface Config {
+	/** The output language: php (default) or rust. */
+	target?: Target;
 	/** Omit compiler-generated PHPDoc. WordPress defaults to true. */
 	compactPHP?: boolean;
 	/** Include opt-in runtime diagnostic instrumentation. Defaults to false. */

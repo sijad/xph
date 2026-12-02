@@ -3,20 +3,14 @@ import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
 import { decodeHTMLAttribute } from 'entities';
 import { parseTemplate, isTemplateElement, type TemplateRoot } from './astro.js';
-import {
-	contract,
-	hasFunction,
-	interfaceContract,
-	phpLiteral,
-	SyntaxOnlyContractError,
-} from './contracts.js';
+import { contract, hasFunction, interfaceContract, SyntaxOnlyContractError } from './contracts.js';
 import { contractResolver } from './resolved-contracts.js';
 import type { CompileContext } from './context.js';
 import type { Contract, Mapping } from './types.js';
 
 interface SvgImport {
-	/** Root `<svg>` attributes as PHP literals, used as overridable defaults. */
-	attributes: { name: string; code: string }[];
+	/** Root `<svg>` attributes, used as overridable defaults. */
+	attributes: { name: string; value: string | true }[];
 	content: string;
 }
 export interface Frontmatter {
@@ -227,7 +221,7 @@ async function readSvg(file: string): Promise<SvgImport> {
 			throw new Error('SVG attributes must be static.');
 		return {
 			name: a.name,
-			code: phpLiteral(a.kind === 'empty' ? true : decodeHTMLAttribute(a.value)),
+			value: a.kind === 'empty' ? (true as const) : decodeHTMLAttribute(a.value),
 		};
 	});
 	const content = svgSource.slice(root.openingEnd, root.end).replace(/<\/svg\s*>\s*$/, '');

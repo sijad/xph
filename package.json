@@ -14,7 +14,7 @@
 		"check": "tsc --noEmit && pnpm lint && pnpm format:check",
 		"format": "oxfmt --write .",
 		"test:package": "node scripts/package-smoke.mjs",
-		"lint": "oxlint --deny-warnings packages tests scripts benchmarks examples/basic vitest.config.ts",
+		"lint": "oxlint --deny-warnings packages tests scripts benchmarks examples/basic examples/rust-basic vitest.config.ts",
 		"format:check": "oxfmt --check .",
 		"package:vscode": "pnpm build && node scripts/package-vsix.mjs",
 		"release:check": "pnpm build && pnpm check && pnpm test && pnpm test:package",
@@ -23,6 +23,7 @@
 		"release:dry": "pnpm build && node scripts/release.mjs --dry-run"
 	},
 	"devDependencies": {
+		"@inertiajs/react": "^3.11.0",
 		"@types/node": "^26.6.5",
 		"entities": "^8.1.0",
 		"esbuild": "^0.28.2",
@@ -31,6 +32,8 @@
 		"oxlint": "^1.89.0",
 		"prettier": "^3.9.10",
 		"prettier-plugin-astro": "^1.1.1",
+		"react": "^19.3.1",
+		"react-dom": "^19.3.1",
 		"shiki": "^4.5.0",
 		"typescript": "^7.0.2",
 		"vitest": "^5.0.5",

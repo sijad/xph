@@ -122,7 +122,7 @@ export class Expressions {
 		inputs: ExpressionInput[],
 		filename: string,
 		prefixMappings: Mapping[] = [],
-		private serverMethods = new Set<string>(),
+		protected serverMethods = new Set<string>(),
 	) {
 		this.mappings = [...prefixMappings];
 		this.code = prefix + '\n';
@@ -394,7 +394,7 @@ export class Expressions {
 			})
 		);
 	}
-	private emitDynamic(n: ts.Expression): string {
+	protected emitDynamic(n: ts.Expression): string {
 		if (ts.isJsxElement(n) || ts.isJsxSelfClosingElement(n) || ts.isJsxFragment(n)) {
 			if (this.jsxValue) return this.jsxValue(n);
 			return this.fail(n, 'JSX values require a component prop.');

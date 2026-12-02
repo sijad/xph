@@ -1,0 +1,13 @@
+{
+	"name": "xph-example-rust-basic",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "xph build",
+		"dev": "xph dev",
+		"preview": "cargo run"
+	},
+	"dependencies": {
+		"xph": "workspace:^"
+	}
+}

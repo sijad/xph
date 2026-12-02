@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
-import { extractPHP } from 'xph';
+import { extractServerScript } from 'xph';
 import { pathToFileURL } from 'node:url';
 import type { Plugin } from 'prettier';
 
@@ -32,7 +32,7 @@ export async function formatAstro(
 	if (Number(prettier.version.split('.')[0]) < 3)
 		throw new Error('xph formatting requires project Prettier 3 or newer.');
 	const { format, resolveConfig, resolveConfigFile } = prettier;
-	const { blocks, diagnostics } = extractPHP(source);
+	const { blocks, diagnostics } = extractServerScript(source);
 	if (diagnostics.length) throw new FormattingSyntaxError(diagnostics[0].message);
 	let prefix = 'xph-php-format';
 	while (source.includes(prefix)) prefix += 'x';

@@ -3,7 +3,14 @@ import { realpathSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
-import { build, createBuilder, stylesOnly, type BuildOptions, type BuildResult } from './build.js';
+import {
+	build,
+	createBuilder,
+	outDirOf,
+	stylesOnly,
+	type BuildOptions,
+	type BuildResult,
+} from './build.js';
 import { check } from './check.js';
 import { findConfig, loadConfig } from './config.js';
 import { diagnosticLocation } from './source.js';
@@ -77,7 +84,7 @@ async function develop(config: Config, path: string, options: BuildOptions) {
 	const logger = createLogger('xph');
 	const root = resolve(config.root ?? '.');
 	const srcDir = resolve(root, config.srcDir ?? 'src');
-	const outDir = resolve(root, config.outDir ?? 'dist');
+	const outDir = resolve(root, outDirOf(config));
 	let rebuild = createBuilder(config);
 	let previous: BuildResult | undefined;
 	const server = await dev({
@@ -91,7 +98,7 @@ async function develop(config: Config, path: string, options: BuildOptions) {
 				const next = await loadConfig(path);
 				const nextRoot = resolve(next.root ?? '.');
 				if (
-					resolve(nextRoot, next.outDir ?? 'dist') !== outDir ||
+					resolve(nextRoot, outDirOf(next)) !== outDir ||
 					resolve(nextRoot, next.srcDir ?? 'src') !== srcDir
 				)
 					throw new Error('Source or output directory changed. Restart xph dev.');

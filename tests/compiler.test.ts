@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { compile, build, position, byteOffset, analyzePHP } from '../packages/xph/src/index.js';
 import type { ScopedStyleStrategy } from '../packages/xph/src/types.js';
-import { extractPHP } from '../packages/xph/src/source.js';
+import { extractServerScript } from '../packages/xph/src/source.js';
 import { phpLiteral } from '../packages/xph/src/contracts.js';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -434,7 +434,7 @@ import { fields } from './fields';
 describe('source handling', () => {
 	it('skips PHP strings, comments and heredocs with closing tags', () => {
 		const s = `<script is:server>\r\n$x = '</script>'; /* </script> */\n$x = <<<TXT\n</script>\nTXT;\nreturn [];\n</script><p>é😀</p>`;
-		const r = extractPHP(s);
+		const r = extractServerScript(s);
 		expect(r.diagnostics).toEqual([]);
 		expect(r.blocks).toHaveLength(1);
 		expect(r.blocks[0].code).toContain('return [];');
@@ -548,7 +548,7 @@ it('preserves lexical loop parameters across nested callbacks', async () =>
 		),
 	).toBe('<div><i>a</i><i>b</i>a</div><div><i>a</i><i>b</i>b</div>'));
 it('does not extract apparent server blocks from template strings', () =>
-	expect(extractPHP(`{ "<script is:server>return [];</script>" }`).blocks).toHaveLength(0));
+	expect(extractServerScript(`{ "<script is:server>return [];</script>" }`).blocks).toHaveLength(0));
 it('preserves fragments', async () =>
 	expect(await render('<><b>a</b><i>b</i></>')).toBe('<b>a</b><i>b</i>'));
 it('does not leak Unicode-width PHP placeholders into HTML', async () =>
@@ -1298,7 +1298,7 @@ describe('scopedStyleStrategy', () => {
 it.each(['<script is:server>', '<script id="setup" is:server>', '<script\n is:server\n>'])(
 	'extracts PHP implied by %s',
 	(opening) => {
-		const result = extractPHP(`${opening}return [];</script>`);
+		const result = extractServerScript(`${opening}return [];</script>`);
 		expect(result.diagnostics).toEqual([]);
 		expect(result.blocks.map((block) => block.code)).toEqual(['return [];']);
 	},
@@ -1306,7 +1306,7 @@ it.each(['<script is:server>', '<script id="setup" is:server>', '<script\n is:se
 it.each(['<script server lang="php">', '<script data-is:server>', '<script title=" is:server ">'])(
 	'does not extract PHP without the is:server directive: %s',
 	(opening) => {
-		expect(extractPHP(`${opening}console.log(1);</script>`).blocks).toEqual([]);
+		expect(extractServerScript(`${opening}console.log(1);</script>`).blocks).toEqual([]);
 	},
 );
 

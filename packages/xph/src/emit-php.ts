@@ -2,7 +2,7 @@ import { basename } from 'node:path';
 import { phpDoc, phpLiteral } from './contracts.js';
 import { attributeKind, escapeHTML, staticAttribute } from './static-html.js';
 import { attributeProps, type MarkupHelper } from './lower.js';
-import { lineAt, position, type PHPBlock } from './source.js';
+import { lineAt, position, type ServerBlock } from './source.js';
 import type { CompileContext } from './context.js';
 import type { Expressions } from './expressions.js';
 import type { IR } from './types.js';
@@ -71,7 +71,7 @@ export function emitPHP(
 	ir: IR[],
 	markupHelpers: MarkupHelper[],
 	expressions: Expressions,
-	block: PHPBlock | undefined,
+	block: ServerBlock | undefined,
 ): string {
 	const { source, options, debug, result, error } = ctx;
 	const { staticValues } = expressions;

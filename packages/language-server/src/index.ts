@@ -20,7 +20,7 @@ import {
 	analyzePHP,
 	position,
 	offsetAt as sourceOffset,
-	extractPHP,
+	extractServerScript,
 	componentImports,
 	type ComponentBinding,
 	type CompileResult,
@@ -134,8 +134,12 @@ export class LanguageServer {
 			});
 		});
 	}
+	/** The server block language: Rust projects have no PHP to proxy. */
+	private get language() {
+		return this.config.target === 'rust' ? ('rust' as const) : ('php' as const);
+	}
 	private phpClient() {
-		if (!this.config.phpLanguageServer) return undefined;
+		if (!this.config.phpLanguageServer || this.language === 'rust') return undefined;
 		return (this.php ??= new PHPClient(
 			this.config.phpLanguageServer,
 			this.rootUri ?? pathToFileURL(this.config.root ?? process.cwd()).href,
@@ -157,7 +161,8 @@ export class LanguageServer {
 	}
 	private async component(uri: string, source: string, recover = false): Promise<CompileResult> {
 		const filename = fileURLToPath(uri);
-		const first = await compile(source, { filename, contractsOnly: true, recover });
+		const target = this.config.target;
+		const first = await compile(source, { filename, contractsOnly: true, recover, target });
 		// Usage is checked against each import's contract, which a contracts-only compile
 		// provides; the import's own template and imports are irrelevant here.
 		const components: Record<string, ComponentBinding> = {};
@@ -168,7 +173,7 @@ export class LanguageServer {
 				if (file === filename) throw new Error('Circular component import.');
 				const text =
 					this.documents.get(pathToFileURL(file).href)?.text ?? (await readFile(file, 'utf8'));
-				const result = await compile(text, { filename: file, contractsOnly: true });
+				const result = await compile(text, { filename: file, contractsOnly: true, target });
 				components[name] = { id: file, props: result.props };
 			} catch (e) {
 				importErrors.push({
@@ -183,6 +188,7 @@ export class LanguageServer {
 			filename,
 			components,
 			recover,
+			target,
 			debug: this.config.debug,
 		});
 		const native = htmlVirtual(source, result.ir, result.virtual);
@@ -403,7 +409,7 @@ export class LanguageServer {
 					void formatAstro('', fileURLToPath(d.uri), { tabSize: 2, insertSpaces: true }).catch(
 						() => {},
 					);
-					if (extractPHP(d.text).blocks.length)
+					if (extractServerScript(d.text, this.language).blocks.length)
 						void this.phpClient()
 							?.start()
 							.catch(() => {});
@@ -417,7 +423,7 @@ export class LanguageServer {
 						// Remove diagnostics on edited text immediately, and move unaffected
 						// results while fresh analysis is pending.
 						const diagnostics = moveDiagnostics(d.diagnostics ?? [], d.text, text);
-						d.phpDiagnostics = extractPHP(text).blocks.length
+						d.phpDiagnostics = extractServerScript(text, this.language).blocks.length
 							? moveDiagnostics(d.phpDiagnostics ?? [], d.text, text)
 							: [];
 						d.text = text;
@@ -502,7 +508,7 @@ export class LanguageServer {
 			try {
 				const version = doc.version,
 					source = doc.text;
-				const blocks = extractPHP(source).blocks;
+				const blocks = extractServerScript(source, this.language).blocks;
 				const php = blocks.length ? this.phpClient() : undefined;
 				if (blocks.length && !php)
 					this.send({
@@ -545,7 +551,7 @@ export class LanguageServer {
 		const filename = fileURLToPath(uri) + '.tsx';
 		const queryPosition = params.position ?? params.range?.start;
 		const offset = sourceOffset(doc.text, queryPosition);
-		const block = extractPHP(doc.text).blocks.find(
+		const block = extractServerScript(doc.text, this.language).blocks.find(
 			(block) => offset >= block.contentStart && offset <= block.contentStart + block.code.length,
 		);
 		const fixAll =
