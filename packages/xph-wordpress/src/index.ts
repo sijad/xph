@@ -73,13 +73,6 @@ export interface BlockDefinition<Props = Record<string, unknown>> {
 
 export { defineBlock } from './define.js';
 
-/**
- * Block metadata, written as a literal in XPH frontmatter:
- * `export const block = { name: 'acme/card', … } satisfies Block<Props>;`
- * (no runtime needed), or computed with `defineBlock<Props>({ … })`.
- */
-export type Block<Props = Record<string, unknown>> = BlockMetadata<Props>;
-
 export type { Config, Result } from './build.js';
 export async function build(
 	config: import('./build.js').Config = {},

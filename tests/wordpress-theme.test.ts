@@ -301,9 +301,10 @@ it('supports nested templates, mixed blocks, defaults and independent theme runt
 		join(a.root, 'src/theme/pages/special.xph'),
 		`---\nexport const template = { name: 'Special' };\n---\n<p>Nested</p>`,
 	);
+	const helper = JSON.stringify(join(process.cwd(), 'packages/xph-wordpress/src/index.ts'));
 	await writeFile(
 		join(a.root, 'src/Block.xph'),
-		`---\nexport const block = { name: 'theme/notice', title: 'Notice' };\n---\n<p>Notice</p>`,
+		`---\nimport { defineBlock } from ${helper};\nexport const block = defineBlock({ name: 'theme/notice', title: 'Notice' });\n---\n<p>Notice</p>`,
 	);
 	for (const f of [a, b])
 		expect(errors(await themeBuild({ root: f.root, outDir: 'theme' }))).toEqual([]);

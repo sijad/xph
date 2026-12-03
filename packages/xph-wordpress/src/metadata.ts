@@ -2,9 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import { build } from 'rolldown';
-import { frontmatterConstants } from 'xph';
-import { defineBlock } from './define.js';
-import type { BlockDefinition, BlockMetadata, TemplateMetadata } from './index.js';
+import type { BlockDefinition, TemplateMetadata } from './index.js';
 
 interface Exports {
 	block?: unknown;
@@ -13,18 +11,9 @@ interface Exports {
 
 const FRONTMATTER = /^---[^\S\r\n]*\r?\n([\s\S]*?)^---[^\S\r\n]*(?:\r?\n|$)/m;
 
-/**
- * A component's frontmatter constants. Literal-tier frontmatter is read without running
- * anything; otherwise it is bundled and run, in this package, without adding exports or hooks
- * to XPH.
- */
+/** Bundle and run a component's frontmatter in this package, without adding exports or hooks to XPH. */
 async function exportsOf(filename: string, templateOnly = false): Promise<Exports> {
-	const source = await readFile(filename, 'utf8');
-	try {
-		return frontmatterConstants(source, filename);
-	} catch {
-		return run(source, filename, templateOnly);
-	}
+	return run(await readFile(filename, 'utf8'), filename, templateOnly);
 }
 
 async function run(source: string, filename: string, templateOnly: boolean): Promise<Exports> {
@@ -85,17 +74,13 @@ export async function templateDefinition(filename: string): Promise<TemplateMeta
 export async function definition(filename: string): Promise<BlockDefinition | undefined> {
 	const value = (await exportsOf(filename)).block;
 	if (value === undefined) return;
-	const object = value && typeof value === 'object' && !Array.isArray(value) ? value : undefined;
-	// `defineBlock(…)` already returns a definition; a literal is the metadata itself.
 	const block =
-		object && 'metadata' in object && 'editor' in object
-			? (object as BlockDefinition)
-			: object && 'name' in object
-				? defineBlock(object as BlockMetadata)
-				: undefined;
+		value && typeof value === 'object' && 'metadata' in value && 'editor' in value
+			? (value as BlockDefinition)
+			: undefined;
 	if (!block)
 		throw new Error(
-			'Export block as a literal (export const block = { name: … } satisfies Block<Props>) or with defineBlock(metadata).',
+			'Export block with defineBlock: export const block = defineBlock<Props>({ … }).',
 		);
 	return JSON.parse(
 		JSON.stringify(block, (_key, value) => {

@@ -1,12 +1,12 @@
 ---
-import type { Block } from "xph-wordpress";
+import { defineBlock } from "xph-wordpress";
 
 interface Props {
   title: string;
   featured: boolean;
 }
 
-export const block = {
+export const block = defineBlock<Props>({
   name: "xph-example/card",
   title: "XPH Card",
   category: "widgets",
@@ -15,7 +15,7 @@ export const block = {
     featured: { default: false, control: "Featured card" },
   },
   supports: { html: false },
-} satisfies Block<Props>;
+});
 ---
 
 <article class:list={{ featured: props.featured }}>

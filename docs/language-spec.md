@@ -401,10 +401,8 @@ messages:
 Frontmatter execution is unchanged: the TypeScript compiler still runs runtime-tier
 frontmatter and build-time calls (in Node's `vm`, `build-time.ts`). It only skips the run for
 literal-tier components, and it reports the tier as `CompileResult.runtime`. xph-wordpress
-reads a literal `block` or `template` without running anything (`export const block = { … }
-satisfies Block<Props>`), and still runs `defineBlock(…)` and computed metadata. Both
-production sites are literal tier once `defineBlock(…)` is swapped for the literal form, which
-is optional.
+reads block metadata only from `export const block = defineBlock(…)`, and it always runs the
+frontmatter to get it.
 
 | Change                                                                                                                           | Why           | Affected                                                                                                                                                              |
 | -------------------------------------------------------------------------------------------------------------------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
