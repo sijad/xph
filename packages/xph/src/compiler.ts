@@ -1,24 +1,16 @@
-import { basename, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { parseTemplate, templateChildren, type TemplateNode, type TemplateRoot } from './astro.js';
 import { evaluateBuildTime } from './build-time.js';
 import { serializable } from './literal.js';
 import { emptyContract, phpLiteral } from './contracts.js';
 import { addInputs, hash, type CompileContext } from './context.js';
-import { emitPHP, isInert } from './emit-php.js';
-import { Expressions, ReportedError } from './expressions.js';
+import { isInert } from './php/emit.js';
+import { ReportedError } from './expressions.js';
 import { analyzeFrontmatter } from './frontmatter.js';
-import {
-	compressWhitespace,
-	gatherExpressions,
-	isDynamicTag,
-	Lowering,
-	validateSlots,
-} from './lower.js';
+import { compressWhitespace, gatherExpressions, isDynamicTag, validateSlots } from './lower.js';
 import { extractServerScript } from './source.js';
-import { RustExpressions } from './rust/expressions.js';
-import { RustLowering } from './rust/lower.js';
-import { emitRust } from './rust/emit.js';
 import { Assets } from './styles.js';
+import { targetOf } from './targets.js';
 import type { CompileOptions, CompileResult, Diagnostic } from './types.js';
 
 /**
@@ -28,7 +20,7 @@ import type { CompileOptions, CompileResult, Diagnostic } from './types.js';
  * 3. type-check every template expression in one virtual file and run build-time code
  *    (only for frontmatter outside the literal tier, or template calls to frontmatter functions);
  * 4. extract and scope styles and scripts;
- * 5. lower the template to IR, then emit PHP.
+ * 5. lower the template to IR, then emit the target's code.
  */
 export async function compile(
 	source: string,
@@ -36,8 +28,8 @@ export async function compile(
 ): Promise<CompileResult> {
 	const filename = resolve(options.filename ?? 'component.xph');
 	const id = hash(options.scopeId ?? filename);
-	const rust = options.target === 'rust';
-	const extracted = extractServerScript(source, rust ? 'rust' : 'php');
+	const target = targetOf(options.target);
+	const extracted = extractServerScript(source, target.serverBlock);
 	const diagnostics: Diagnostic[] = [...extracted.diagnostics];
 	const result: CompileResult = {
 		php: '',
@@ -102,7 +94,7 @@ export async function compile(
 					.map(([name]) => name)
 			: [],
 	);
-	const expressions = new (rust ? RustExpressions : Expressions)(
+	const expressions = target.createExpressions(
 		fm.prefix,
 		inputs,
 		filename,
@@ -120,14 +112,7 @@ export async function compile(
 
 	const assets = new Assets(ctx);
 	await assets.extract(ast, fm);
-	const lowering = new (rust ? RustLowering : Lowering)(
-		ctx,
-		fm,
-		expressions,
-		assets,
-		refs,
-		extracted,
-	);
+	const lowering = target.createLowering(ctx, fm, expressions, assets, refs, extracted);
 	try {
 		// The first pass resolves build-time calls in lowering order and reports diagnostics.
 		// Only an error-free template is lowered again with constant folding; build-time calls
@@ -160,25 +145,13 @@ export async function compile(
 	}
 
 	result.renderless = !extracted.blocks.length && isInert(result.ir, options);
-	if (rust) {
-		try {
-			const code = emitRust(
-				ctx,
-				result.ir,
-				lowering as RustLowering,
-				expressions as RustExpressions,
-				extracted.blocks[0],
-				options.scopeId ?? basename(filename).replace(/\.xph$/, ''),
-			);
-			result.rust = { code, types: [...(expressions as RustExpressions).types.defs.values()] };
-		} catch (e) {
-			if (!(e instanceof Error)) throw e;
-			if (!(e instanceof ReportedError)) error(e.message);
-		}
-		for (const d of expressions.diagnostics) if (!diagnostics.includes(d)) diagnostics.push(d);
-	} else if (result.renderless) result.php = "<?php\nreturn static fn (): string => '';\n";
-	else
-		result.php = emitPHP(ctx, result.ir, lowering.markupHelpers, expressions, extracted.blocks[0]);
+	try {
+		target.emit(ctx, result.ir, lowering, expressions, extracted.blocks[0]);
+	} catch (e) {
+		if (!(e instanceof Error)) throw e;
+		if (!(e instanceof ReportedError)) error(e.message);
+	}
+	for (const d of expressions.diagnostics) if (!diagnostics.includes(d)) diagnostics.push(d);
 	addInputs(ctx, expressions.files());
 	return result;
 }

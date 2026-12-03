@@ -13,4 +13,6 @@ export {
 	byteOffset,
 	extractServerScript,
 } from './source.js';
+export { targetOf } from './targets.js';
+export type { ServerBlockLanguage, TargetBackend, Manifest } from './target.js';
 export type * from './types.js';

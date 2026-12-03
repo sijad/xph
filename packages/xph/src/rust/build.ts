@@ -1,14 +1,9 @@
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { componentImports } from '../components.js';
-import type { CompileResult, RustOptions } from '../types.js';
+import type { Manifest, WriteInput } from '../target.js';
 import { linkRust } from './link.js';
 import { moduleName } from './types.js';
-
-type Manifest = Record<
-	string,
-	{ file: string; assets: { type: string; url: string; leading?: true }[]; dependencies: string[] }
->;
 
 /** Write a file only when its content changed, so cargo does not rebuild unchanged modules. */
 async function publish(path: string, content: string | Buffer) {
@@ -24,13 +19,13 @@ async function publish(path: string, content: string | Buffer) {
  * Write the Rust module: `mod.rs`, `types.rs`, one file per component and `assets/`.
  * Files xph no longer generates are removed; outDir belongs to the build.
  */
-export async function writeRust(
-	config: { assetBase?: string; rust?: RustOptions },
-	components: Map<string, CompileResult>,
-	id: (file: string) => string,
-	outDir: string,
-	resolveAssets: (manifest: Manifest) => Record<string, { type: string; url: string }[]>,
-): Promise<Manifest> {
+export async function writeRust({
+	config,
+	components,
+	id,
+	outDir,
+	resolveAssets,
+}: WriteInput): Promise<Manifest> {
 	const base = (config.assetBase ?? '/assets/').replace(/\/?$/, '/');
 	const manifest: Manifest = {};
 	const assetFiles = new Map<string, string>();

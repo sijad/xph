@@ -96,7 +96,7 @@ it('parses CLI skip flags with default and explicit configs and rejects unsuppor
 		);
 		await writeFile(
 			localCli,
-			bundled.replaceAll('../runtime/runtime.php', './runtime/runtime.php'),
+			bundled.replaceAll('../../runtime/runtime.php', './runtime/runtime.php'),
 		);
 		try {
 			const invoke = async (args: string[]) => {

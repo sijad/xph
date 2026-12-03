@@ -13,6 +13,7 @@ import {
 } from './build.js';
 import { check } from './check.js';
 import { findConfig, loadConfig } from './config.js';
+import { reportCargo } from './rust/cargo.js';
 import { diagnosticLocation } from './source.js';
 import type { Config, Diagnostic } from './types.js';
 function report(diagnostics: Diagnostic[]) {
@@ -74,7 +75,7 @@ async function main() {
 	if (command === 'dev') return develop(config, path, { skipPhpCheck, compactPHP });
 	try {
 		const result = await build(config, { skipPhpCheck, compactPHP });
-		if (cargo) return reportCargo(config, path, result);
+		if (cargo) return reportCargo(config, path, result, xphFiles());
 		const failed = report(result.diagnostics);
 		console.error(
 			failed
@@ -93,37 +94,6 @@ function xphFiles(): string[] {
 	const code = dirname(realpathSync(fileURLToPath(import.meta.url)));
 	const manifest = resolve(code, '..', 'package.json');
 	return existsSync(manifest) ? [code, manifest] : [code];
-}
-
-/**
- * Tell Cargo which files the build read, so it reruns the build script when one changes, and
- * report warnings as `cargo:warning`. Errors go to stderr and fail the build script.
- */
-function reportCargo(config: Config, path: string, result: BuildResult) {
-	const root = resolve(config.root ?? '.');
-	const watched = new Set([
-		path,
-		// A directory reruns the script when any file in it changes, including added components.
-		resolve(root, config.srcDir ?? 'src'),
-		...result.components.keys(),
-		...result.inputs,
-		// xph itself: upgrading or rebuilding it can change the generated code.
-		...xphFiles(),
-	]);
-	const lines = [...watched].map((file) => `cargo::rerun-if-changed=${file}`);
-	const sources = new Map<string, string | undefined>();
-	const errors: string[] = [];
-	for (const d of result.diagnostics) {
-		const message = `${diagnosticLocation(d, sources)}: ${d.source}: ${d.message}`;
-		if (d.severity === 'error') errors.push(message);
-		// One warning per line: Cargo ends a directive at the newline.
-		else lines.push(...message.split('\n').map((line) => `cargo::warning=${line}`));
-	}
-	process.stdout.write(lines.join('\n') + '\n');
-	if (errors.length) {
-		console.error(errors.join('\n'));
-		process.exitCode = 1;
-	}
 }
 
 /** Rebuild on changes to srcDir or the config, and live reload open pages. */

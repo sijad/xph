@@ -1,24 +1,12 @@
-import {
-	readFile,
-	writeFile,
-	mkdir,
-	copyFile,
-	rename,
-	rm,
-	readdir,
-	realpath,
-} from 'node:fs/promises';
-import { dirname, resolve, relative, sep, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { randomUUID } from 'node:crypto';
+import { readFile, readdir, realpath } from 'node:fs/promises';
+import { resolve, relative, sep, join } from 'node:path';
 import { build as bundle } from 'rolldown';
 import { compile } from './compiler.js';
 import { bundleInputs, cssPlugin, errorInputs } from './bundle.js';
 import { componentImports, type ComponentBinding } from './components.js';
-import { analyzePHPBatch } from './php.js';
-import { phpLiteral } from './contracts.js';
-import { writeRust } from './rust/build.js';
-import type { CompileResult, Config, Diagnostic } from './types.js';
+import type { Manifest } from './target.js';
+import { targetOf } from './targets.js';
+import type { CompileResult, Config, Diagnostic, Target } from './types.js';
 export interface BuildOptions {
 	compactPHP?: boolean;
 	write?: boolean;
@@ -38,29 +26,25 @@ export interface BuildResult {
 	outDir: string;
 	/** Files besides the components that the build read, such as imported modules; dependencies are omitted. */
 	inputs: string[];
-	manifest: Record<
-		string,
-		{
-			file: string;
-			assets: { type: string; url: string; leading?: true }[];
-			dependencies: string[];
-		}
-	>;
+	manifest: Manifest;
+	/** The language the components compiled to. */
+	target: Target;
 }
-/** Whether a rebuild changed only stylesheets: every component renders the same PHP and loads the same scripts. */
+/** Whether a rebuild changed only stylesheets: every component renders the same code and loads the same scripts. */
 export function stylesOnly(before: BuildResult, after: BuildResult): boolean {
 	const scripts = (component: CompileResult) =>
 		component.assets
 			.filter((asset) => asset.type !== 'css')
 			.map((asset) => asset.filename)
 			.join();
-	if (before.components.size !== after.components.size) return false;
+	if (before.target !== after.target || before.components.size !== after.components.size)
+		return false;
+	const { output } = targetOf(after.target);
 	for (const [file, component] of after.components) {
 		const previous = before.components.get(file);
 		if (
 			!previous ||
-			previous.php !== component.php ||
-			previous.rust?.code !== component.rust?.code ||
+			output(previous) !== output(component) ||
 			scripts(previous) !== scripts(component)
 		)
 			return false;
@@ -68,9 +52,8 @@ export function stylesOnly(before: BuildResult, after: BuildResult): boolean {
 	return true;
 }
 
-/** The output directory: dist for PHP, or src/views, a Rust module, for the Rust target. */
-export const outDirOf = (config: Config) =>
-	config.outDir ?? (config.target === 'rust' ? 'src/views' : 'dist');
+/** The output directory: the config's, or the target's default. */
+export const outDirOf = (config: Config) => config.outDir ?? targetOf(config.target).defaultOutDir;
 
 export async function build(config: Config, options: BuildOptions = {}): Promise<BuildResult> {
 	return buildProject(config, options);
@@ -80,7 +63,8 @@ interface CachedComponent {
 	source: string;
 	bindings: string;
 	result: CompileResult;
-	phpDiagnostics?: Diagnostic[];
+	/** The target's clean check of this output, reused while the output is unchanged. */
+	checked?: Diagnostic[];
 }
 
 /** Keep compilation results between builds of one fixed project configuration. */
@@ -95,11 +79,9 @@ async function buildProject(
 	options: BuildOptions,
 	cache?: Map<string, CachedComponent>,
 ): Promise<BuildResult> {
+	const target = targetOf(config.target);
 	const root = resolve(config.root ?? '.'),
 		outDir = resolve(root, outDirOf(config));
-	const rust = config.target === 'rust';
-	if (config.target !== undefined && config.target !== 'php' && !rust)
-		throw new Error("target must be 'php' or 'rust'.");
 	if (outDir === root || root.startsWith(outDir + sep))
 		throw new Error('outDir must not contain the project root.');
 	const srcDir = resolve(root, config.srcDir ?? 'src');
@@ -194,9 +176,12 @@ async function buildProject(
 			source,
 			bindings: signature,
 			result,
-			// Only clean lint results are cached, so they hold for any identical PHP output,
+			// Only clean checks are cached, so they hold for any identical output,
 			// such as a component recompiled for its styles.
-			phpDiagnostics: result.php === previous?.result.php ? previous.phpDiagnostics : undefined,
+			checked:
+				previous && target.output(result) === target.output(previous.result)
+					? previous.checked
+					: undefined,
 		});
 		components.set(file, result);
 		active.delete(file);
@@ -273,132 +258,50 @@ async function buildProject(
 		}
 		inputs.push(...browserInputs);
 	}
-	if (rust) {
-		// Rust output is checked by rustc when the application builds.
-	} else if (options.skipPhpCheck) {
-		diagnostics.push({
-			source: 'php',
-			severity: 'warning',
-			start: 0,
-			end: 0,
-			message: 'PHP syntax validation skipped (--skip-php-check).',
-		});
-	} else {
+	const skipped = target.check?.skipped(options);
+	if (skipped) diagnostics.push(skipped);
+	else if (target.check) {
 		const entries = [...components];
-		const unchecked = entries.filter(([file]) => !nextCache.get(file)!.phpDiagnostics);
-		const checks = await analyzePHPBatch(
+		const unchecked = entries.filter(([file]) => !nextCache.get(file)!.checked);
+		const checks = await target.check.all(
 			unchecked.map(([, component]) => component),
 			config,
 		);
 		const checkedFiles = new Map(unchecked.map(([file], index) => [file, checks[index]]));
 		for (const [file] of entries) {
 			const entry = nextCache.get(file)!;
-			const checked = entry.phpDiagnostics ?? checkedFiles.get(file)!;
+			const checked = entry.checked ?? checkedFiles.get(file)!;
 			// Retry failed checks: an executable or other external condition may recover.
-			if (!checked.length) entry.phpDiagnostics = checked;
+			if (!checked.length) entry.checked = checked;
 			diagnostics.push(...checked.map((d) => ({ ...d, filename: file })));
 		}
 	}
-	const manifest: BuildResult['manifest'] = {};
 	if (options.write === false || diagnostics.some((d) => d.severity === 'error'))
-		return { compiled, components, diagnostics, outDir, inputs: [...new Set(inputs)], manifest };
-	if (rust) {
-		const manifest = await writeRust(config, components, id, outDir, (entries) =>
-			resolveAssets(entries, options.client),
-		);
-		return { compiled, components, diagnostics, outDir, inputs: [...new Set(inputs)], manifest };
-	}
-	const stage = outDir + '.xph-' + randomUUID();
-	await mkdir(join(stage, 'components'), { recursive: true });
-	await mkdir(join(stage, 'assets'), { recursive: true });
-	try {
-		for (const [file, result] of components) {
-			const key = id(file),
-				target = 'components/' + key + '.php';
-			await mkdir(dirname(join(stage, target)), { recursive: true });
-			await writeFile(join(stage, target), result.php);
-			for (const asset of result.assets)
-				await writeFile(join(stage, 'assets', asset.filename), asset.content);
-			manifest[key] = {
-				file: target,
-				...(result.renderless ? { renderless: true } : {}),
-				assets: result.assets
-					.filter((a) => !a.imported)
-					.map((a) => ({
-						type: a.type,
-						url: (config.assetBase ?? '/assets/').replace(/\/?$/, '/') + a.filename,
-						...(a.leading ? { leading: true as const } : {}),
-					})),
-				dependencies: componentImports(file, result).map((target) => id(target.file)),
-			};
-		}
-		await copyFile(
-			fileURLToPath(new URL('../runtime/runtime.php', import.meta.url)),
-			join(stage, 'runtime.php'),
-		);
-		const assets = resolveAssets(manifest, options.client);
-		const assetTable: { type: string; url: string }[] = [];
-		const assetIds = new Map<string, number>();
-		const intern = ({ type, url }: { type: string; url: string }) => {
-			const asset = { type, url };
-			const key = JSON.stringify(asset);
-			let index = assetIds.get(key);
-			if (index === undefined) {
-				index = assetTable.length;
-				assetIds.set(key, index);
-				assetTable.push(asset);
-			}
-			return index;
+		return {
+			compiled,
+			components,
+			diagnostics,
+			outDir,
+			inputs: [...new Set(inputs)],
+			manifest: {},
+			target: target.name,
 		};
-		const packedComponents = Object.fromEntries(
-			Object.entries(manifest).map(([key, entry]) => [
-				key,
-				{ ...entry, assets: entry.assets.map(intern) },
-			]),
-		);
-		const packedAssets = Object.fromEntries(
-			Object.entries(assets).map(([key, records]) => [key, records.map(intern)]),
-		);
-		await writeFile(
-			join(stage, 'manifest.php'),
-			`<?php\nreturn ${phpLiteral({ components: packedComponents, assets: packedAssets, assetTable })};\n`,
-		);
-		await writeFile(
-			join(stage, 'xph.php'),
-			"<?php\nrequire_once __DIR__ . '/runtime.php';\n\\Xph\\configure(__DIR__);\n",
-		);
-		// Only replace files owned by xph; callers may keep a preview entrypoint in outDir.
-		await mkdir(outDir, { recursive: true });
-		async function publishFile(source: string, target: string) {
-			try {
-				if ((await readFile(source)).equals(await readFile(target))) return;
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-			}
-			await rename(source, target);
-		}
-		async function publishDirectory(source: string, target: string) {
-			await mkdir(target, { recursive: true });
-			const entries = await readdir(source, { withFileTypes: true });
-			const names = new Set(entries.map((entry) => entry.name));
-			for (const name of await readdir(target))
-				if (!names.has(name)) await rm(join(target, name), { recursive: true, force: true });
-			for (const entry of entries) {
-				const from = join(source, entry.name),
-					to = join(target, entry.name);
-				if (entry.isDirectory()) await publishDirectory(from, to);
-				else await publishFile(from, to);
-			}
-		}
-		for (const name of ['components', 'assets'])
-			await publishDirectory(join(stage, name), join(outDir, name));
-		for (const name of ['runtime.php', 'manifest.php', 'xph.php'])
-			await publishFile(join(stage, name), join(outDir, name));
-		await rm(join(outDir, 'manifest.json'), { force: true });
-	} finally {
-		await rm(stage, { recursive: true, force: true });
-	}
-	return { compiled, components, diagnostics, outDir, inputs: [...new Set(inputs)], manifest };
+	const manifest = await target.write({
+		config,
+		components,
+		id,
+		outDir,
+		resolveAssets: (entries) => resolveAssets(entries, options.client),
+	});
+	return {
+		compiled,
+		components,
+		diagnostics,
+		outDir,
+		inputs: [...new Set(inputs)],
+		manifest,
+		target: target.name,
+	};
 }
 
 /**
@@ -407,7 +310,7 @@ async function buildProject(
  * Frontmatter CSS imports load before dependencies, so a layout's global stylesheet keeps its
  * import position, and `@layer` order statements in it apply first.
  */
-function resolveAssets(manifest: BuildResult['manifest'], client?: string) {
+function resolveAssets(manifest: Manifest, client?: string) {
 	const assets: Record<string, { type: string; url: string }[]> = {};
 	for (const component of Object.keys(manifest)) {
 		const seen = new Set<string>();

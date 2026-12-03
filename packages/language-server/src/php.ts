@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { position, offsetAt as offset, type CompileResult, type Config, type Mapping } from 'xph';
+import type { ServerLanguageClient } from './server-language.js';
 
 type Point = { line: number; character: number };
 type Range = { start: Point; end: Point };
@@ -11,7 +12,7 @@ type Virtual = {
 	version: number;
 	diagnostics?: any[];
 };
-export class PHPClient {
+export class PHPClient implements ServerLanguageClient {
 	private child?: ChildProcessWithoutNullStreams;
 	private ready?: Promise<unknown>;
 	private sequence = 0;
@@ -371,6 +372,7 @@ export class PHPClient {
 	}
 	/** Re-index PHP files changed on disk, such as generated theme files. */
 	filesChanged(changes: { uri: string; type: number }[]) {
+		changes = changes.filter((change) => change.uri.endsWith('.php'));
 		if (this.child && changes.length)
 			// A failed start is reported where `ready` is awaited; don't reject unhandled here.
 			this.ready?.then(
