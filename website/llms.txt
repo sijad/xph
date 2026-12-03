@@ -6,7 +6,7 @@ Install with `npm install --save-dev xph`. Write `.xph` components in `src/`,
 configure `xph.config.ts`, and run `npx xph build`. Run `npx xph dev` to rebuild
 on changes. Generated PHP is loaded through `xph.php` and the `\Xph\renderer()` API.
 
-Component frontmatter runs at build time (literal-only frontmatter is read without running it). `Props` defines component inputs;
+Component frontmatter runs at build time. `Props` defines component inputs;
 `Server` describes data returned by a PHP `<script is:server>` block at render time.
 Templates support slots, scoped styles, and bundled browser scripts. Output is
 escaped by default. Register page components before calling the renderer's

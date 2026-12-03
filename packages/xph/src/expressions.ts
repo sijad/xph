@@ -88,7 +88,7 @@ export class Expressions {
 			if (!right) return;
 			const a = left.value,
 				b = right.value;
-			// null and undefined are one value at request time (§4); folding agrees.
+			// null and undefined are one value at request time; folding agrees.
 			const same = a === b || (a == null && b == null);
 			if (op === ts.SyntaxKind.EqualsEqualsEqualsToken) return known(same);
 			if (op === ts.SyntaxKind.ExclamationEqualsEqualsToken) return known(!same);
@@ -255,7 +255,7 @@ export class Expressions {
 			: this.checker.getSymbolAtLocation(n);
 	}
 
-	// Rules shared by the PHP and Rust targets (spec §4): each target rejects what either one
+	// Rules shared by the PHP and Rust targets: each target rejects what either one
 	// cannot compile, with the same message.
 
 	/** `a.name`: only objects, dictionaries, unions, `any`/`unknown` and array `.length`. */

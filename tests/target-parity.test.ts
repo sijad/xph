@@ -19,7 +19,7 @@ const props = `interface Props {
   name: string;
 }`;
 
-// Each template expression rule applies to both targets, with the same message (spec §4).
+// Each template expression rule applies to both targets, with the same message.
 it.each([
 	[
 		'dynamic key on a struct',

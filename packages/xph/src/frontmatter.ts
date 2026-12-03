@@ -80,7 +80,7 @@ export async function analyzeFrontmatter(
 		});
 	};
 	const unexported = (node: ts.Node) => node.getText(sf).replace(/^export\s+/, '');
-	// A statement that also runs when the component needs a runtime (spec §2: runtime tier).
+	// A statement that also runs when the component needs a runtime (runtime tier).
 	const execute = (text: string, node: ts.Node) => {
 		fm.executable += text + '\n';
 		declare(text, node);
