@@ -114,3 +114,21 @@ describe.skipIf(!available('cargo') || !available('rust-analyzer'))('Rust langua
 		}
 	}, 200_000);
 });
+
+it('uses an editor-discovered rust-analyzer unless the project configures one', async () => {
+	const fallback = { command: '/editor/rust-analyzer', args: [] };
+	const initialize = async (config: ConstructorParameters<typeof LanguageServer>[1]) => {
+		const server = new LanguageServer(() => {}, config);
+		await server.handle({
+			id: 1,
+			method: 'initialize',
+			params: { initializationOptions: { rustLanguageServerFallback: fallback } },
+		});
+		return server.config;
+	};
+	expect((await initialize({ target: 'rust' })).rust?.languageServer).toEqual(fallback);
+	const own = { command: 'rust-analyzer' };
+	expect(
+		(await initialize({ target: 'rust', rust: { languageServer: own, serde: true } })).rust,
+	).toEqual({ languageServer: own, serde: true });
+});

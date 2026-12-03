@@ -378,9 +378,16 @@ export class LanguageServer {
 				case 'initialize':
 					this.rootUri = params.rootUri;
 					{
-						const { phpLanguageServerFallback, ...options } = params.initializationOptions ?? {};
+						const { phpLanguageServerFallback, rustLanguageServerFallback, ...options } =
+							params.initializationOptions ?? {};
 						this.config = { ...this.config, ...options };
 						this.config.phpLanguageServer ??= phpLanguageServerFallback;
+						// Only a Rust project starts it: the server-language table picks by target.
+						if (rustLanguageServerFallback && !this.config.rust?.languageServer)
+							this.config.rust = {
+								...this.config.rust,
+								languageServer: rustLanguageServerFallback,
+							};
 					}
 					value = {
 						capabilities: {

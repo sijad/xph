@@ -172,8 +172,13 @@ parameter types. Shared types are available as `types::Name` inside the block.
 ### Editor support
 
 `xph lsp` can proxy rust-analyzer for server blocks: completion, hover, go-to-definition and
-diagnostics, with the crate's types, imports and dependencies. It is opt-in, because it runs a
-second rust-analyzer beside your editor's:
+diagnostics, with the crate's types, imports and dependencies. It runs its own rust-analyzer
+process beside your editor's.
+
+In VS Code, the xph extension uses the rust-analyzer of the installed rust-analyzer extension
+(or its `rust-analyzer.server.path`) and your `rust-analyzer` settings. Set
+`xph.rust.autoDetect` to `false` to turn this off. Elsewhere, or to choose the executable,
+configure it in the project, which takes precedence:
 
 ```ts
 export default {
