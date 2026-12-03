@@ -31,6 +31,36 @@ Run `npx xph build` (or `npx xph dev`), then declare the module in your crate:
 mod views;
 ```
 
+### Building from `build.rs`
+
+To build with `cargo build` instead, with no separate step and no generated files in `src/`,
+use the `xph-build` crate from a build script. It runs the `xph` CLI, so Node.js and the `xph`
+npm package are still required:
+
+```toml
+[build-dependencies]
+xph-build = { git = "https://github.com/sijad/xph" } # packages/xph-build
+```
+
+```rust
+// build.rs
+fn main() {
+    xph_build::Builder::new().build();
+}
+```
+
+```rust
+// src/main.rs: declares `mod views`
+include!(concat!(env!("OUT_DIR"), "/xph.rs"));
+```
+
+The components are compiled into `OUT_DIR`, and the config's `outDir` is ignored. Cargo
+reruns the build when `xph.config.ts`, a file in `srcDir` or a file a component imports
+changes. xph warnings show up as Cargo warnings, and errors fail the build. The build script
+looks for `node_modules/.bin/xph` in the crate directory and its parents. Set `XPH_BIN` or call
+`Builder::program` to use another executable. `Builder::config` and `Builder::module` change
+the config path and the module name.
+
 The generated module contains:
 
 | Item              | Contents                                                                                                       |
@@ -74,19 +104,36 @@ if let Some(file) = views::MANIFEST.file(name) {
 }
 ```
 
-### Rendering by name
+### Props from other sources
 
-When the component is only known at runtime, as in a framework's view engine, render it by id
-with JSON props. Serde checks the JSON against `Props`:
+Components render only from typed props; there is no JSON or render-by-name entry point.
+Rendering needs no serde. To turn data from a request or a database into props, in your code
+where you choose how to handle bad input, use one of these:
 
-```rust
-let html = views::MANIFEST.render("Page", serde_json::json!({ "title": "Hello", "items": [] }))?;
-// Invalid props: missing field `title` (in Page.xph)
+- **`xph::Data`**: enable the `serde` feature of the `xph` crate, which implements
+  `Serialize`/`Deserialize` for `xph::Data`, and convert with the `FromData`/`ToData` impls
+  every generated type has:
+
+  ```rust
+  let data: xph::Data = serde_json::from_str(body)?;
+  let props = <views::page::Props as xph::FromData>::from_data(data)?; // checked against Props
+  let html = views::page::render(&props)?;
+  ```
+
+- **serde derives**: with `rust: { serde: true }` in `xph.config.ts` (and the `serde` feature),
+  generated types also derive `Serialize` and `Deserialize`, for code that needs the traits on
+  the types themselves, such as axum's `Json<views::page::Props>`. Both routes accept and
+  produce the same JSON.
+
+```toml
+[dependencies]
+xph = { git = "https://github.com/sijad/xph", features = ["serde"] }
 ```
 
 The runtime has no web-framework dependencies. Integrations, such as a view engine for a web
-framework, are built as separate crates on `xph::Component`, `xph::Manifest` (`render`,
-`assets`, `file`) and `xph::Renderer`.
+framework, are built as separate crates on `xph::Component`, `xph::Manifest` (`assets`,
+`file`, `ids`) and `xph::Renderer`. A view engine that picks a component by name matches the
+name to a component type itself.
 
 ## Server blocks
 
@@ -126,25 +173,27 @@ parameter types. Shared types are available as `types::Name` inside the block.
 
 Props and Server contracts map to Rust types:
 
-| TypeScript                                 | Rust                                                                       |
-| ------------------------------------------ | -------------------------------------------------------------------------- |
-| `string`, template literal types           | `String`                                                                   |
-| `number`, number literals                  | `f64`                                                                      |
-| `boolean`                                  | `bool`                                                                     |
-| `'a' \| 'b'`                               | an enum in `types`, serialized as `"a"`/`"b"`                              |
-| `T \| null`, `T \| undefined`, `x?: T`     | `Option<T>`                                                                |
-| `string \| number` and other scalar mixes  | `xph::Scalar`                                                              |
-| `T[]`                                      | `Vec<T>`                                                                   |
-| `Record<string, T>`, index signatures      | `xph::IndexMap<String, T>`, keeping key order                              |
-| `{ title: string; [key: string]: string }` | a struct with a `#[serde(flatten)] extra` map for the other keys           |
-| `{ kind: 'a'; … } \| { kind: 'b'; … }`     | an enum tagged by `kind`: `#[serde(tag = "kind")]`, one variant per member |
-| other unions of object or array types      | an untagged enum: serde picks the first variant that matches               |
-| object types and interfaces                | a struct in `types`, named after the interface when it has one             |
-| `unknown`, `any`                           | `serde_json::Value`                                                        |
-| Server methods                             | `Box<dyn Fn(…) -> … + 'a>`                                                 |
+| TypeScript                                 | Rust                                                           |
+| ------------------------------------------ | -------------------------------------------------------------- |
+| `string`, template literal types           | `String`                                                       |
+| `number`, number literals                  | `f64`                                                          |
+| `boolean`                                  | `bool`                                                         |
+| `'a' \| 'b'`                               | an enum in `types`, serialized as `"a"`/`"b"`                  |
+| `T \| null`, `T \| undefined`, `x?: T`     | `Option<T>`                                                    |
+| `string \| number` and other scalar mixes  | `xph::Scalar`                                                  |
+| `T[]`                                      | `Vec<T>`                                                       |
+| `Record<string, T>`, index signatures      | `xph::IndexMap<String, T>`, keeping key order                  |
+| `{ title: string; [key: string]: string }` | a struct with an `extra` map for the other keys                |
+| `{ kind: 'a'; … } \| { kind: 'b'; … }`     | an enum tagged by `kind`, one variant per member               |
+| other unions of object or array types      | an untagged enum: the first variant that matches is taken      |
+| object types and interfaces                | a struct in `types`, named after the interface when it has one |
+| `unknown`, `any`                           | `xph::Data`                                                    |
+| Server methods                             | `Box<dyn Fn(…) -> … + 'a>`                                     |
 
-Every generated type derives `Debug`, `Clone`, `PartialEq`, `Serialize` and `Deserialize`, and
-structs derive `Default` when all their fields have one. Structurally identical types share one
+Every generated type derives `Debug`, `Clone` and `PartialEq`, and implements `xph::ToData` and
+`xph::FromData`, which convert it to and from `xph::Data`, xph's dynamic value (JSON's shapes,
+keeping `NaN`, `±Infinity` and key order). Structs derive `Default` when all their fields have
+one. With `rust: { serde: true }`, they also derive `Serialize` and `Deserialize`. Structurally identical types share one
 Rust type across components; colliding names are numbered.
 
 A union is tagged when every member is an object with a required property whose single
@@ -162,13 +211,18 @@ Like the PHP target, the Rust target does not support tuples or recursive types.
 
 ## Differences from PHP
 
-- `null` and `undefined` are both `None`, so `x === null` is true for a missing optional value.
-- Props are checked when they are deserialized: JSON outside the declared types, such as an
-  unknown union tag, is an `Invalid props` error, where PHP renders what it can.
-- Struct fields serialize before index-signature keys, so spreading such an object orders its
-  declared properties first.
-- Reading a missing array index or dictionary key gives `undefined`, as in JavaScript.
-- Slot callback arguments pass through JSON: `xph.slots.render('row', [item])` serializes
-  `item`, and the callback deserializes it into its parameter type.
-- The `debug` option has no effect; render errors name the components they passed through.
+Templates accept the same expressions and render the same HTML on both targets: `null` and
+`undefined` compare equal, spreads put declared properties first, numbers print the same way
+(including `NaN` and `1e+21`), and build-time values are checked against their types. A render
+error displays as `Render failed for component Page.xph` on both, naming the outermost
+component; `Error::details()` (like PHP's `getPrevious()`) has the original message and the
+components it passed through. The differences that remain:
+
+- Props are typed structs, so they can only hold what `Props` declares. PHP accepts any array
+  and renders what it can. Undeclared keys can't be passed, so spreading `props` does not
+  forward them.
+- Slot callback arguments pass through `xph::Data`: `xph.slots.render('row', [item])`
+  converts `item`, and the callback converts it into its parameter type, so a missing
+  non-optional argument is an error.
+- The `debug` option has no effect, so render errors carry no source locations.
 - The language server checks templates but does not provide Rust IntelliSense in server blocks.

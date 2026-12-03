@@ -38,9 +38,20 @@ export interface Asset {
 export type ScopedStyleStrategy = 'where' | 'class' | 'attribute';
 /** The language components compile to. */
 export type Target = 'php' | 'rust';
+/** Options of the Rust target. */
+export interface RustOptions {
+	/**
+	 * Also derive serde's `Serialize`/`Deserialize` on generated types, for code that needs
+	 * the traits on the types themselves, such as axum's `Json<Props>`. Requires the `serde`
+	 * feature of the `xph` crate. Defaults to false; xph itself never uses serde.
+	 */
+	serde?: boolean;
+}
 export interface CompileOptions {
 	/** The output language. Defaults to php. */
 	target?: Target;
+	/** Rust target options. */
+	rust?: RustOptions;
 	/** Omit compiler-generated PHPDoc. Defaults to false. */
 	compactPHP?: boolean;
 	/** Include opt-in runtime diagnostic instrumentation. Defaults to false. */
@@ -77,6 +88,12 @@ export interface CompileResult {
 	ir: IR[];
 	/** Files besides the component that compiling it read, such as imported modules and the PostCSS config. */
 	inputs?: string[];
+	/**
+	 * Why compiling ran JavaScript, such as `import './labels'`, `function format` or
+	 * `call format(…)`. Unset for literal-tier components, which the Rust compiler builds
+	 * without Node.
+	 */
+	runtime?: string;
 }
 export type IR =
 	| { kind: 'php'; code: string; start: number; end: number }
@@ -109,6 +126,8 @@ export type IR =
 export interface Config {
 	/** The output language: php (default) or rust. */
 	target?: Target;
+	/** Rust target options. */
+	rust?: RustOptions;
 	/** Omit compiler-generated PHPDoc. WordPress defaults to true. */
 	compactPHP?: boolean;
 	/** Include opt-in runtime diagnostic instrumentation. Defaults to false. */

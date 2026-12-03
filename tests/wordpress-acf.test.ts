@@ -188,12 +188,9 @@ export interface Server {
 it('registers groups for block plugins too', async () => {
 	const root = await project();
 	await writeFile(join(root, 'src/acf.ts'), fieldsModule);
-	const helper = JSON.stringify(
-		fileURLToPath(new URL('../packages/xph-wordpress/src/index.ts', import.meta.url)),
-	);
 	await writeFile(
 		join(root, 'src/Card.xph'),
-		`---\nimport { defineBlock } from ${helper};\nexport const block = defineBlock({ name: 'test/card', title: 'Card' });\n---\n<p>Card</p>`,
+		`---\nexport const block = { name: 'test/card', title: 'Card' };\n---\n<p>Card</p>`,
 	);
 	expect(await errors(root)).toEqual([]);
 	expect(await readFile(join(root, 'theme/register.php'), 'utf8')).toContain(

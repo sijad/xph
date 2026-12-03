@@ -1,7 +1,9 @@
 //! Renders the `Page` component with typed props and serves it, with its assets, on
-//! <http://localhost:8080>. Run `npx xph build` first. `cargo run -- --print` prints the page.
+//! <http://localhost:8080>. `build.rs` compiles the components on `cargo build`; run
+//! `pnpm install` first. `cargo run -- --print` prints the page.
 
-mod views;
+// Declares `mod views`, the components compiled by build.rs.
+include!(concat!(env!("OUT_DIR"), "/xph.rs"));
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};

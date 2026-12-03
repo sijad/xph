@@ -1,63 +1,67 @@
 import { readFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
-import { build } from 'esbuild';
-import type { BlockDefinition, TemplateMetadata } from './index.js';
+import { build } from 'rolldown';
+import { frontmatterConstants } from 'xph';
+import { defineBlock } from './define.js';
+import type { BlockDefinition, BlockMetadata, TemplateMetadata } from './index.js';
 
-/** Evaluate metadata in this package, without adding exports or hooks to XPH. */
-async function exportsOf(
-	filename: string,
-	templateOnly = false,
-): Promise<{ block?: BlockDefinition; template?: TemplateMetadata | string }> {
+interface Exports {
+	block?: unknown;
+	template?: TemplateMetadata | string;
+}
+
+const FRONTMATTER = /^---[^\S\r\n]*\r?\n([\s\S]*?)^---[^\S\r\n]*(?:\r?\n|$)/m;
+
+/**
+ * A component's frontmatter constants. Literal-tier frontmatter is read without running
+ * anything; otherwise it is bundled and run, in this package, without adding exports or hooks
+ * to XPH.
+ */
+async function exportsOf(filename: string, templateOnly = false): Promise<Exports> {
 	const source = await readFile(filename, 'utf8');
-	const front = /^---[^\S\r\n]*\r?\n([\s\S]*?)^---[^\S\r\n]*(?:\r?\n|$)/m.exec(source);
+	try {
+		return frontmatterConstants(source, filename);
+	} catch {
+		return run(source, filename, templateOnly);
+	}
+}
+
+async function run(source: string, filename: string, templateOnly: boolean): Promise<Exports> {
+	const front = FRONTMATTER.exec(source);
 	if (!front || front.index !== 0) return {};
-	const result = await build({
-		stdin: {
-			contents:
-				front[1] +
-				(templateOnly
-					? '\n;if (!Object.prototype.hasOwnProperty.call(module.exports, "template")) module.exports.template = typeof template === "undefined" ? undefined : template;'
-					: ''),
-			resolveDir: dirname(filename),
-			loader: 'ts',
-		},
-		bundle: true,
-		write: false,
+	const entry = '\0xph-metadata';
+	const stub = '\0xph-metadata-stub';
+	const code =
+		front[1] +
+		(templateOnly
+			? '\n;if (!Object.prototype.hasOwnProperty.call(module.exports, "template")) module.exports.template = typeof template === "undefined" ? undefined : template;'
+			: '');
+	const { output } = await build({
+		input: entry,
 		platform: 'node',
-		format: 'cjs',
 		logLevel: 'silent',
 		plugins: [
 			{
-				name: 'component-imports',
-				setup(plugin) {
-					plugin.onResolve({ filter: /\.svg$/ }, (args) => ({
-						path: args.path,
-						namespace: 'xph-metadata-svg',
-					}));
-					plugin.onLoad({ filter: /.*/, namespace: 'xph-metadata-svg' }, () => ({
-						contents: 'export default undefined;',
-						loader: 'js',
-					}));
-					plugin.onResolve({ filter: /\.css$/ }, (args) => ({
-						path: args.path,
-						namespace: 'xph-metadata-css',
-					}));
-					plugin.onLoad({ filter: /.*/, namespace: 'xph-metadata-css' }, () => ({
-						contents: '',
-						loader: 'js',
-					}));
-					plugin.onLoad({ filter: /\.xph$/ }, () => ({ contents: 'export default undefined;' }));
+				name: 'xph-metadata',
+				resolveId(specifier, importer) {
+					if (specifier === entry) return entry;
+					// Components, SVGs and stylesheets mean nothing to metadata.
+					if (/\.(xph|svg|css)$/.test(specifier)) return stub + specifier;
+					if (importer === entry) return this.resolve(specifier, filename, { skipSelf: true });
+				},
+				load(id) {
+					if (id === entry) return { code, moduleType: 'ts' };
+					if (id.startsWith(stub)) return { code: 'export default undefined;', moduleType: 'js' };
 				},
 			},
 		],
+		write: false,
+		output: { format: 'cjs', codeSplitting: false },
 	});
-	const module = {
-		exports: {} as { block?: BlockDefinition; template?: TemplateMetadata | string },
-	};
+	const module = { exports: {} as Exports };
 	vm.runInNewContext(
-		result.outputFiles[0].text,
+		output[0].code,
 		{
 			module,
 			exports: module.exports,
@@ -81,10 +85,20 @@ export async function templateDefinition(filename: string): Promise<TemplateMeta
 export async function definition(filename: string): Promise<BlockDefinition | undefined> {
 	const value = (await exportsOf(filename)).block;
 	if (value === undefined) return;
-	if (!value || !value.metadata || !value.editor)
-		throw new Error('Export block using defineBlock(metadata).');
+	const object = value && typeof value === 'object' && !Array.isArray(value) ? value : undefined;
+	// `defineBlock(…)` already returns a definition; a literal is the metadata itself.
+	const block =
+		object && 'metadata' in object && 'editor' in object
+			? (object as BlockDefinition)
+			: object && 'name' in object
+				? defineBlock(object as BlockMetadata)
+				: undefined;
+	if (!block)
+		throw new Error(
+			'Export block as a literal (export const block = { name: … } satisfies Block<Props>) or with defineBlock(metadata).',
+		);
 	return JSON.parse(
-		JSON.stringify(value, (_key, value) => {
+		JSON.stringify(block, (_key, value) => {
 			if (
 				['function', 'symbol', 'bigint'].includes(typeof value) ||
 				(typeof value === 'number' && !Number.isFinite(value))

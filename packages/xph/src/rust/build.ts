@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { componentImports } from '../components.js';
-import type { CompileResult } from '../types.js';
+import type { CompileResult, RustOptions } from '../types.js';
 import { linkRust } from './link.js';
 import { moduleName } from './types.js';
 
@@ -25,7 +25,7 @@ async function publish(path: string, content: string | Buffer) {
  * Files xph no longer generates are removed; outDir belongs to the build.
  */
 export async function writeRust(
-	config: { assetBase?: string },
+	config: { assetBase?: string; rust?: RustOptions },
 	components: Map<string, CompileResult>,
 	id: (file: string) => string,
 	outDir: string,
@@ -68,7 +68,7 @@ export async function writeRust(
 			result,
 			assets: ordered[id(file)].map(intern),
 		})),
-		{ assets: table, files: [...assetFiles.keys()].sort() },
+		{ assets: table, files: [...assetFiles.keys()].sort(), serde: config.rust?.serde },
 	);
 
 	await mkdir(join(outDir, 'assets'), { recursive: true });

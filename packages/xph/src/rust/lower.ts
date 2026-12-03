@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import { Lowering } from '../lower.js';
 import type { IR } from '../types.js';
+import { dataLiteral } from './data.js';
 import type { RustExpressions } from './expressions.js';
 import {
 	contractType,
@@ -30,14 +31,24 @@ export class RustLowering extends Lowering {
 		if (typeof value === 'number') return rustNumber(value);
 		if (typeof value === 'boolean') return String(value);
 		if (value === null || value === undefined) return '::xph::Undefined';
-		return `::xph::serde_json::from_str::<::xph::serde_json::Value>(${rustString(JSON.stringify(value))}).unwrap()`;
+		return dataLiteral(value);
+	}
+
+	/** Rust structs already serialize in declaration order. */
+	protected override orderedSpread(
+		_node: ts.Expression,
+		_type: ts.Type,
+		_c: boolean,
+		code: string,
+	) {
+		return code;
 	}
 
 	protected override svgDefaults(attributes: { name: string; value: string | true }[]): string {
 		return `::xph::props([${attributes
 			.map(
 				(a) =>
-					`(${rustString(a.name)}, ::xph::serde_json::Value::from(${typeof a.value === 'string' ? rustString(a.value) : 'true'}))`,
+					`(${rustString(a.name)}, ::xph::Data::from(${typeof a.value === 'string' ? rustString(a.value) : 'true'}))`,
 			)
 			.join(', ')}])`;
 	}
@@ -54,16 +65,16 @@ export class RustLowering extends Lowering {
 			if (a.name === undefined) {
 				flush();
 				groups.push(
-					PROPS_CODE.test(a.code) ? a.code : `::xph::object(::xph::to_json(&(${a.code}))?)?`,
+					PROPS_CODE.test(a.code) ? a.code : `::xph::object(::xph::to_data(&(${a.code})))?`,
 				);
-			} else named.push(`(${rustString(a.name)}, ::xph::to_json(&(${a.code}))?)`);
+			} else named.push(`(${rustString(a.name)}, ::xph::to_data(&(${a.code})))`);
 		}
 		flush();
 		const classList = attributes.some((a) => a.name === 'class:list');
 		if (scopedClass !== undefined) {
 			if (classList)
 				return `::xph::scoped_class_props(${rustString(scopedClass)}, [${groups.join(', ')}])`;
-			return `::xph::class_props([${[...groups, `::xph::props([("class:list", ::xph::serde_json::Value::from(${rustString(scopedClass)}))])`].join(', ')}])`;
+			return `::xph::class_props([${[...groups, `::xph::props([("class:list", ::xph::Data::from(${rustString(scopedClass)}))])`].join(', ')}])`;
 		}
 		if (classList) return `::xph::class_props([${groups.join(', ')}])`;
 		if (groups.length === 0) return '::xph::Props::new()';
@@ -105,17 +116,17 @@ export class RustLowering extends Lowering {
 		if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return rx.emit(node);
 		if (rx.foldConstants && typeof rx.staticValue(node)?.value === 'string') return rx.emit(node);
 		if (ts.isArrayLiteralExpression(node))
-			return `::xph::class_list(&::xph::serde_json::Value::Array(vec![${node.elements
-				.map((item) => `::xph::to_json(&(${this.classCode(item as ts.Expression)}))?`)
+			return `::xph::class_list(&::xph::Data::List(vec![${node.elements
+				.map((item) => `::xph::to_data(&(${this.classCode(item as ts.Expression)}))`)
 				.join(', ')}]), false)`;
 		if (ts.isConditionalExpression(node))
-			return `(if ${rx.condition(node.condition)} { ::xph::to_json(&(${this.classCode(node.whenTrue)}))? } else { ::xph::to_json(&(${this.classCode(node.whenFalse)}))? })`;
+			return `(if ${rx.condition(node.condition)} { ::xph::to_data(&(${this.classCode(node.whenTrue)})) } else { ::xph::to_data(&(${this.classCode(node.whenFalse)})) })`;
 		const type = checker.getTypeAtLocation(node);
 		const types = type.isUnion() ? type.types : [type];
 		const list = (t: ts.Type) => checker.isArrayType(t) || checker.isTupleType(t);
 		const object =
 			!types.some(list) && types.some((t) => !!(t.flags & ts.TypeFlags.Object) && !list(t));
-		return `::xph::class_list(&::xph::to_json(&(${rx.emit(node)}))?, ${object})`;
+		return `::xph::class_list(&::xph::to_data(&(${rx.emit(node)})), ${object})`;
 	}
 
 	protected override logicalTest(n: ts.BinaryExpression) {

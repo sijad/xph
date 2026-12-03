@@ -1,6 +1,7 @@
 //! HTML serialization shared by generated templates. The rules mirror the PHP runtime and the
 //! compiler's static serialization, so a component renders the same HTML on every target.
 
+use crate::data::{Data, ToData};
 use crate::value::{Value, ValueRef, truthy};
 use crate::{Error, Html, Result};
 
@@ -296,14 +297,14 @@ fn attribute_value(
 }
 
 /// A CSS declaration list from a style object; numeric values get no units.
-pub fn style_string(styles: &serde_json::Map<String, serde_json::Value>) -> Result<String> {
+pub fn style_string(styles: &indexmap::IndexMap<String, Data>) -> Result<String> {
     let mut parts = Vec::new();
     for (key, value) in styles {
         let text = match value {
-            serde_json::Value::Null => continue,
-            serde_json::Value::String(text) if text.trim().is_empty() => continue,
-            serde_json::Value::String(text) => text.clone(),
-            serde_json::Value::Number(number) => number_text(number.as_f64().unwrap_or(f64::NAN)),
+            Data::Null => continue,
+            Data::Str(text) if text.trim().is_empty() => continue,
+            Data::Str(text) => text.clone(),
+            Data::Num(number) => number_text(*number),
             _ => return Err(Error::new("Style properties require strings or numbers")),
         };
         let name = if key.starts_with("--") {
@@ -326,11 +327,11 @@ pub fn style_string(styles: &serde_json::Map<String, serde_json::Value>) -> Resu
 }
 
 /// A `style` attribute value: a string, or a CSS property object.
-pub fn style(value: &(impl serde::Serialize + ?Sized)) -> Result<Option<String>> {
-    match crate::to_json(value)? {
-        serde_json::Value::Null => Ok(None),
-        serde_json::Value::String(text) => Ok(Some(text)),
-        serde_json::Value::Object(styles) => style_string(&styles).map(Some),
+pub fn style(value: &(impl ToData + ?Sized)) -> Result<Option<String>> {
+    match value.to_data() {
+        Data::Null => Ok(None),
+        Data::Str(text) => Ok(Some(text)),
+        Data::Map(styles) => style_string(&styles).map(Some),
         _ => Err(Error::new("Style requires a string or CSS property object")),
     }
 }
@@ -357,40 +358,35 @@ pub fn is_void(name: &str) -> bool {
     VOID.contains(&name.to_ascii_lowercase().as_str())
 }
 
-fn json_truthy(value: &serde_json::Value) -> bool {
-    truthy(value)
-}
-
 /// Flatten class values with clsx semantics: strings, arrays of class values, and objects
 /// mapping class names to conditions.
-pub fn class_list(value: &serde_json::Value, object: bool) -> String {
+pub fn class_list(value: &Data, object: bool) -> String {
     match value {
-        serde_json::Value::Bool(_) | serde_json::Value::Null => String::new(),
-        serde_json::Value::String(text) => text.clone(),
-        serde_json::Value::Number(number) => {
-            let value = number.as_f64().unwrap_or(f64::NAN);
-            if value == 0.0 || value.is_nan() {
+        Data::Bool(_) | Data::Null => String::new(),
+        Data::Str(text) => text.clone(),
+        Data::Num(value) => {
+            if *value == 0.0 || value.is_nan() {
                 String::new()
             } else {
-                number_text(value)
+                number_text(*value)
             }
         }
-        serde_json::Value::Array(items) if !object => items
+        Data::List(items) if !object => items
             .iter()
             .map(|item| class_list(item, false))
             .filter(|text| !text.is_empty())
             .collect::<Vec<_>>()
             .join(" "),
-        serde_json::Value::Array(items) => items
+        Data::List(items) => items
             .iter()
             .enumerate()
-            .filter(|(_, item)| json_truthy(item))
+            .filter(|(_, item)| truthy(*item))
             .map(|(i, _)| i.to_string())
             .collect::<Vec<_>>()
             .join(" "),
-        serde_json::Value::Object(entries) => entries
+        Data::Map(entries) => entries
             .iter()
-            .filter(|(_, item)| json_truthy(item))
+            .filter(|(_, item)| truthy(*item))
             .map(|(key, _)| key.clone())
             .collect::<Vec<_>>()
             .join(" "),
@@ -398,10 +394,10 @@ pub fn class_list(value: &serde_json::Value, object: bool) -> String {
 }
 
 /// Attribute or prop values by name, in source order.
-pub type Props = serde_json::Map<String, serde_json::Value>;
+pub type Props = indexmap::IndexMap<String, Data>;
 
 /// A group of named attributes.
-pub fn props<const N: usize>(entries: [(&str, serde_json::Value); N]) -> Props {
+pub fn props<const N: usize>(entries: [(&str, Data); N]) -> Props {
     entries
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value))
@@ -409,10 +405,10 @@ pub fn props<const N: usize>(entries: [(&str, serde_json::Value); N]) -> Props {
 }
 
 /// A spread object as an attribute group.
-pub fn object(value: serde_json::Value) -> Result<Props> {
+pub fn object(value: Data) -> Result<Props> {
     match value {
-        serde_json::Value::Object(props) => Ok(props),
-        serde_json::Value::Null => Ok(Props::new()),
+        Data::Map(props) => Ok(props),
+        Data::Null => Ok(Props::new()),
         _ => Err(Error::new("Spread attributes require an object.")),
     }
 }
@@ -434,16 +430,16 @@ fn combine_classes(mut props: Props, scope: Option<&str>) -> Props {
         props.get("class:list").cloned().unwrap_or_default(),
     ];
     if let Some(scope) = scope {
-        values.push(serde_json::Value::String(scope.to_owned()));
+        values.push(Data::Str(scope.to_owned()));
     }
-    let classes = class_list(&serde_json::Value::Array(values), false);
+    let classes = class_list(&Data::List(values), false);
     props.shift_remove("class:list");
     props.insert(
         "class".to_owned(),
         if classes.is_empty() {
-            serde_json::Value::Null
+            Data::Null
         } else {
-            serde_json::Value::String(classes)
+            Data::Str(classes)
         },
     );
     props
@@ -534,16 +530,13 @@ impl Out {
                 return Err(Error::new("Unsupported spread attribute"));
             }
             if lower == "srcdoc" {
-                if matches!(
-                    value,
-                    serde_json::Value::Array(_) | serde_json::Value::Object(_)
-                ) {
+                if matches!(value, Data::List(_) | Data::Map(_)) {
                     return Err(Error::new("Spread attributes require scalar values"));
                 }
                 return Err(Error::new(format!("Unsupported HTML attribute: {name}")));
             }
             let kind = attribute_kind(&lower);
-            if let (kind::STYLE, serde_json::Value::Object(styles)) = (kind, value) {
+            if let (kind::STYLE, Data::Map(styles)) = (kind, value) {
                 let text = style_string(styles)?;
                 attribute_value(
                     &mut self.buffer,
@@ -652,40 +645,60 @@ mod tests {
         );
     }
 
+    fn map<const N: usize>(entries: [(&str, Data); N]) -> Data {
+        Data::Map(
+            entries
+                .into_iter()
+                .map(|(k, v)| (k.to_owned(), v))
+                .collect(),
+        )
+    }
+
     #[test]
     fn merges_class_lists() {
         let props = class_props([
-            props([("class", serde_json::json!("a"))]),
+            props([("class", Data::from("a"))]),
             props([(
                 "class:list",
-                serde_json::json!(["b", {"c": true, "d": false}, 0, "", null]),
+                Data::List(vec![
+                    Data::from("b"),
+                    map([("c", Data::Bool(true)), ("d", Data::Bool(false))]),
+                    Data::Num(0.0),
+                    Data::from(""),
+                    Data::Null,
+                ]),
             )]),
         ]);
-        assert_eq!(props.get("class"), Some(&serde_json::json!("a b c")));
+        assert_eq!(props.get("class"), Some(&Data::from("a b c")));
         assert!(!props.contains_key("class:list"));
         let scoped = scoped_class_props("xph-1", [Props::new()]);
-        assert_eq!(scoped.get("class"), Some(&serde_json::json!("xph-1")));
+        assert_eq!(scoped.get("class"), Some(&Data::from("xph-1")));
     }
 
     #[test]
     fn serializes_spread_attributes() {
         let mut out = Out::new();
         let props = props([
-            ("id", serde_json::json!("x")),
+            ("id", Data::from("x")),
             (
                 "style",
-                serde_json::json!({"fontSize": 12, "--gap": "1rem", "color": null}),
+                map([
+                    ("fontSize", Data::Num(12.0)),
+                    ("--gap", Data::from("1rem")),
+                    ("color", Data::Null),
+                    ("width", Data::Num(f64::NAN)),
+                ]),
             ),
-            ("hidden", serde_json::json!(true)),
+            ("hidden", Data::Bool(true)),
         ]);
         out.attributes(&props, "div").unwrap();
         assert_eq!(
             out.as_str(),
-            r#" id="x" style="font-size:12;--gap:1rem" hidden"#
+            r#" id="x" style="font-size:12;--gap:1rem;width:NaN" hidden"#
         );
         assert!(
             Out::new()
-                .attributes(&self::props([("onclick", serde_json::json!("x"))]), "div")
+                .attributes(&self::props([("onclick", Data::from("x"))]), "div")
                 .is_err()
         );
     }

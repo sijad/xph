@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { CompileResult } from '../types.js';
+import { enumData, SERDE_DERIVE, serdeFieldAttributes, structData, unionData } from './data.js';
 import {
 	componentStruct,
 	moduleName,
@@ -19,6 +20,8 @@ export interface RustLinkOptions {
 	assets?: { type: 'css' | 'js'; url: string }[];
 	/** Asset files embedded with `include_bytes!`, relative to the module directory. */
 	files?: string[];
+	/** Derive serde's `Serialize`/`Deserialize` on generated types (`rust: { serde: true }`). */
+	serde?: boolean;
 }
 
 const RESERVED = new Set([
@@ -66,24 +69,30 @@ function nameTypes(defs: Map<string, TypeDef>): Map<string, string> {
 	return names;
 }
 
-function typeDecl(def: TypeDef, name: string): string {
+function typeDecl(def: TypeDef, name: string, serde: boolean): string {
+	const derive = (traits: string) => `#[derive(${traits}${serde ? ', ' + SERDE_DERIVE : ''})]\n`;
 	if (def.kind === 'enum') {
-		const variants = def.variants!;
-		let code = `#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ::xph::serde::Serialize, ::xph::serde::Deserialize)]\n#[serde(crate = "::xph::serde")]\npub enum ${name} {\n`;
-		for (const v of variants) code += `\t#[serde(rename = ${rustString(v.json!)})]\n\t${v.rust},\n`;
+		const variants = def.variants!.map((v) => ({ rust: v.rust, json: v.json! }));
+		let code = derive('Debug, Clone, Copy, PartialEq, Eq, Hash');
+		if (serde) code += '#[serde(crate = "::xph::serde")]\n';
+		code += `pub enum ${name} {\n`;
+		for (const v of variants)
+			code += `${serde ? `\t#[serde(rename = ${rustString(v.json)})]\n` : ''}\t${v.rust},\n`;
 		code += `}\n\nimpl ${name} {\n\tpub fn as_str(&self) -> &'static str {\n\t\tmatch self {\n`;
-		for (const v of variants) code += `\t\t\tSelf::${v.rust} => ${rustString(v.json!)},\n`;
+		for (const v of variants) code += `\t\t\tSelf::${v.rust} => ${rustString(v.json)},\n`;
 		code += `\t\t}\n\t}\n}\n\n`;
 		code += `impl ::xph::Value for ${name} {\n\tfn value(&self) -> ::xph::ValueRef<'_> {\n\t\t::xph::ValueRef::Str(self.as_str())\n\t}\n}\n\n`;
 		code += `impl ::std::fmt::Display for ${name} {\n\tfn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {\n\t\tf.write_str(self.as_str())\n\t}\n}\n\n`;
-		return code;
+		return code + enumData(name, variants);
 	}
 	if (def.kind === 'union') {
 		const variants = def.variants!;
-		const mode = def.tag === undefined ? 'untagged' : `tag = ${rustString(def.tag)}`;
-		let code = `#[derive(Debug, Clone, PartialEq, ::xph::serde::Serialize, ::xph::serde::Deserialize)]\n#[serde(crate = "::xph::serde", ${mode})]\npub enum ${name} {\n`;
+		let code = derive('Debug, Clone, PartialEq');
+		if (serde)
+			code += `#[serde(crate = "::xph::serde", ${def.tag === undefined ? 'untagged' : `tag = ${rustString(def.tag)}`})]\n`;
+		code += `pub enum ${name} {\n`;
 		for (const v of variants) {
-			if (v.json !== undefined) code += `\t#[serde(rename = ${rustString(v.json)})]\n`;
+			if (serde && v.json !== undefined) code += `\t#[serde(rename = ${rustString(v.json)})]\n`;
 			code += `\t${v.rust}(${v.type}),\n`;
 		}
 		code += `}\n\nimpl ::xph::Value for ${name} {\n\tfn value(&self) -> ::xph::ValueRef<'_> {\n\t\tmatch self {\n`;
@@ -95,20 +104,19 @@ function typeDecl(def: TypeDef, name: string): string {
 			for (const v of variants) code += `\t\t\tSelf::${v.rust}(_) => ${rustString(v.json!)},\n`;
 			code += `\t\t}\n\t}\n}\n\n`;
 		}
-		return code;
+		return code + unionData(name, variants, def.tag);
 	}
-	let code = `#[derive(Debug, Clone, PartialEq, ${def.default ? 'Default, ' : ''}::xph::serde::Serialize, ::xph::serde::Deserialize)]\n#[serde(crate = "::xph::serde")]\npub struct ${name} {\n`;
+	let code = derive(`Debug, Clone, PartialEq${def.default ? ', Default' : ''}`);
+	if (serde) code += '#[serde(crate = "::xph::serde")]\n';
+	code += `pub struct ${name} {\n`;
 	for (const f of def.fields!) {
-		const attrs = [];
-		if (f.rust.replace(/^r#/, '') !== f.json) attrs.push(`rename = ${rustString(f.json)}`);
-		if (f.optional) attrs.push('default', 'skip_serializing_if = "Option::is_none"');
-		if (attrs.length) code += `\t#[serde(${attrs.join(', ')})]\n`;
+		if (serde) code += serdeFieldAttributes(f);
 		code += `\tpub ${f.rust}: ${f.type},\n`;
 	}
 	if (def.extra)
-		code += `\t/// Keys of the index signature.\n\t#[serde(flatten)]\n\tpub ${def.extra.rust}: ${def.extra.type},\n`;
+		code += `\t/// Keys of the index signature.\n${serde ? '\t#[serde(flatten)]\n' : ''}\tpub ${def.extra.rust}: ${def.extra.type},\n`;
 	code += `}\n\nimpl ::xph::Value for ${name} {}\n\n`;
-	return code;
+	return code + structData(name, def.fields!, def.extra);
 }
 
 const contentTypes: Record<string, string> = {
@@ -150,7 +158,7 @@ export function linkRust(
 			y = names.get(typeToken(b.key))!;
 		return x < y ? -1 : x > y ? 1 : 0;
 	}))
-		types += resolve(typeDecl(def, names.get(typeToken(def.key))!), '');
+		types += resolve(typeDecl(def, names.get(typeToken(def.key))!, !!options.serde), '');
 	files.set('types.rs', types);
 
 	for (const { id, result } of components)
@@ -172,10 +180,8 @@ export function linkRust(
 	root +=
 		'\n/// Every component with its assets, for `xph::Renderer` and framework integrations.\n';
 	root += 'pub static MANIFEST: ::xph::Manifest = ::xph::Manifest {\n\tcomponents: &[\n';
-	for (const { id, assets = [] } of components) {
-		const name = componentStruct(id);
-		root += `\t\t::xph::Entry {\n\t\t\tid: ${rustString(id)},\n\t\t\tassets: &[${assets.join(', ')}],\n\t\t\trender: <${moduleName(id)}::${name} as ::xph::Component>::render_json,\n\t\t},\n`;
-	}
+	for (const { id, assets = [] } of components)
+		root += `\t\t::xph::Entry {\n\t\t\tid: ${rustString(id)},\n\t\t\tassets: &[${assets.join(', ')}],\n\t\t},\n`;
 	root += '\t],\n\tassets: &[\n';
 	for (const asset of options.assets ?? [])
 		root += `\t\t::xph::Asset { kind: ::xph::AssetKind::${asset.type === 'css' ? 'Css' : 'Js'}, url: ${rustString(asset.url)} },\n`;

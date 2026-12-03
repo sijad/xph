@@ -38,7 +38,7 @@ export class Expressions {
 		if (n.kind === ts.SyntaxKind.NullKeyword) return known(null);
 		if (ts.isCallExpression(n)) return this.buildTimeValues.get(n);
 		if (ts.isIdentifier(n)) {
-			const declaration = this.checker.getSymbolAtLocation(n)?.valueDeclaration;
+			const declaration = this.bindingSymbol(n)?.valueDeclaration;
 			if (declaration && ts.isParameter(declaration)) return;
 			if (n.text === 'undefined') return known(undefined);
 			if (Object.hasOwn(this.constants, n.text)) return known(this.constants[n.text]);
@@ -245,6 +245,139 @@ export class Expressions {
 		const type = this.checker.getTypeAtLocation(node);
 		return type.isUnion() ? type.types.every((t) => !!(t.flags & flag)) : !!(type.flags & flag);
 	}
+
+	/** The binding an identifier reads; in shorthand `{ name }`, the variable, not the property. */
+	protected bindingSymbol(n: ts.Identifier): ts.Symbol | undefined {
+		return ts.isShorthandPropertyAssignment(n.parent) && n.parent.name === n
+			? this.checker.getShorthandAssignmentValueSymbol(n.parent)
+			: this.checker.getSymbolAtLocation(n);
+	}
+
+	// Rules shared by the PHP and Rust targets (spec §4): each target rejects what either one
+	// cannot compile, with the same message.
+
+	/** `a.name`: only objects, dictionaries, unions, `any`/`unknown` and array `.length`. */
+	protected checkPropertyAccess(n: ts.PropertyAccessExpression) {
+		const t = this.checker.getNonNullableType(this.checker.getTypeAtLocation(n.expression));
+		if (t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return;
+		if (n.name.text === 'length') {
+			if (t.flags & ts.TypeFlags.StringLike)
+				this.fail(
+					n,
+					'String length is unsupported because PHP and JavaScript use different encodings.',
+				);
+			if (this.checker.isArrayType(t)) return;
+		}
+		const primitive =
+			ts.TypeFlags.StringLike |
+			ts.TypeFlags.NumberLike |
+			ts.TypeFlags.BooleanLike |
+			ts.TypeFlags.EnumLike;
+		if (t.flags & primitive || this.checker.isArrayType(t) || this.checker.isTupleType(t))
+			this.fail(n, 'Unsupported property access.');
+	}
+
+	/** `a[key]` with a key that is not a constant string needs an array or dictionary. */
+	protected checkElementAccess(n: ts.ElementAccessExpression) {
+		if (this.is(n.expression, ts.TypeFlags.StringLike))
+			this.fail(n, 'String indexing is unsupported.');
+		if (typeof this.staticValue(n.argumentExpression)?.value === 'string') return;
+		const t = this.checker.getNonNullableType(this.checker.getTypeAtLocation(n.expression));
+		if (
+			t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) ||
+			(!t.isUnion() &&
+				(this.checker.isArrayType(t) ||
+					this.checker.getIndexInfoOfType(t, ts.IndexKind.String) ||
+					this.checker.getIndexInfoOfType(t, ts.IndexKind.Number)))
+		)
+			return;
+		this.fail(n, 'Dynamic property access requires an array or dictionary.');
+	}
+
+	/** Array literals: no spreads or holes, and not tuples. */
+	protected checkArrayLiteral(n: ts.ArrayLiteralExpression) {
+		for (const element of n.elements)
+			if (ts.isSpreadElement(element) || ts.isOmittedExpression(element))
+				this.fail(element, 'Array spreads are unsupported.');
+		if (this.checker.isTupleType(this.checker.getTypeAtLocation(n)))
+			this.fail(n, 'Unsupported array literal.');
+	}
+
+	/** `xph.slots.render(name, args?)` with the request-time `xph` and no spreads. */
+	protected isSlotRender(n: ts.CallExpression): boolean {
+		const callee = n.expression;
+		if (
+			!(
+				ts.isPropertyAccessExpression(callee) &&
+				ts.isPropertyAccessExpression(callee.expression) &&
+				ts.isIdentifier(callee.expression.expression) &&
+				callee.expression.expression.text === 'xph' &&
+				callee.expression.name.text === 'slots' &&
+				callee.name.text === 'render'
+			)
+		)
+			return false;
+		const root = this.checker.getSymbolAtLocation(callee.expression.expression)?.valueDeclaration;
+		if (
+			!root ||
+			!ts.isVariableDeclaration(root) ||
+			root.initializer ||
+			n.arguments.length < 1 ||
+			n.arguments.length > 2 ||
+			n.arguments.some(ts.isSpreadElement) ||
+			n.typeArguments?.length ||
+			ts.isOptionalChain(n) ||
+			ts.isOptionalChain(callee) ||
+			ts.isOptionalChain(callee.expression)
+		)
+			return this.fail(n, 'xph.slots.render requires a slot name and an optional argument array.');
+		const list = n.arguments[1];
+		if (list && ts.isArrayLiteralExpression(list))
+			for (const item of list.elements)
+				if (ts.isSpreadElement(item) || ts.isOmittedExpression(item))
+					this.fail(item, 'Slot arguments cannot be spread.');
+		return true;
+	}
+
+	/**
+	 * A build-time value (a constant or a build-time call result) must fit the type the template
+	 * uses it as, since the Rust target converts it to that type.
+	 */
+	protected checkValue(value: unknown, type: ts.Type, at: ts.Node): void {
+		const { checker } = this;
+		if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return;
+		const members = type.isUnion() ? type.types : [type];
+		const nullable = members.some(
+			(t) => t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void),
+		);
+		if (value === null || value === undefined) {
+			if (!nullable) this.fail(at, 'A build-time value is missing.');
+			return;
+		}
+		const present = members.filter(
+			(t) => !(t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void)),
+		);
+		const literals = present.filter((t) => t.isStringLiteral());
+		if (literals.length && literals.length === present.length) {
+			if (!literals.some((t) => (t as ts.StringLiteralType).value === value))
+				this.fail(at, `Unexpected value ${String(value)}.`);
+			return;
+		}
+		if (present.length !== 1) return;
+		const t = present[0];
+		if (checker.isArrayType(t)) {
+			if (!Array.isArray(value)) this.fail(at, 'Expected an array build-time value.');
+			const element = checker.getTypeArguments(t as ts.TypeReference)[0];
+			for (const item of value as unknown[]) this.checkValue(item, element, at);
+			return;
+		}
+		if (t.flags & ts.TypeFlags.Object && typeof value === 'object' && !t.getCallSignatures().length)
+			for (const property of t.getProperties()) {
+				const item = (value as Record<string, unknown>)[property.getName()];
+				if (item === undefined && property.flags & ts.SymbolFlags.Optional) continue;
+				this.checkValue(item, checker.getTypeOfSymbolAtLocation(property, at), at);
+			}
+	}
 	condition(node: ts.Expression): string {
 		if (this.is(node, ts.TypeFlags.BooleanLike)) return this.emit(node);
 		const code = this.emit(node);
@@ -399,34 +532,7 @@ export class Expressions {
 			if (this.jsxValue) return this.jsxValue(n);
 			return this.fail(n, 'JSX values require a component prop.');
 		}
-		if (
-			ts.isCallExpression(n) &&
-			ts.isPropertyAccessExpression(n.expression) &&
-			ts.isPropertyAccessExpression(n.expression.expression) &&
-			ts.isIdentifier(n.expression.expression.expression) &&
-			n.expression.expression.expression.text === 'xph' &&
-			n.expression.expression.name.text === 'slots' &&
-			n.expression.name.text === 'render'
-		) {
-			const root = this.checker.getSymbolAtLocation(
-				n.expression.expression.expression,
-			)?.valueDeclaration;
-			if (
-				!root ||
-				!ts.isVariableDeclaration(root) ||
-				root.initializer ||
-				n.arguments.length < 1 ||
-				n.arguments.length > 2 ||
-				n.arguments.some(ts.isSpreadElement) ||
-				n.typeArguments?.length ||
-				ts.isOptionalChain(n) ||
-				ts.isOptionalChain(n.expression) ||
-				ts.isOptionalChain(n.expression.expression)
-			)
-				return this.fail(
-					n,
-					'xph.slots.render requires a slot name and an optional argument array.',
-				);
+		if (ts.isCallExpression(n) && this.isSlotRender(n)) {
 			return (
 				'\\Xph\\renderSlot($slot, ' +
 				this.emit(n.arguments[0]) +
@@ -470,6 +576,8 @@ export class Expressions {
 			const evaluate = this.buildTimeCalls.get(n);
 			if (evaluate) {
 				const code = evaluate();
+				const result = this.buildTimeValues.get(n);
+				if (result) this.checkValue(result.value, this.checker.getTypeAtLocation(n), n);
 				return code;
 			}
 		}
@@ -479,12 +587,14 @@ export class Expressions {
 		if (n.kind === ts.SyntaxKind.FalseKeyword) return 'false';
 		if (n.kind === ts.SyntaxKind.NullKeyword) return 'null';
 		if (ts.isIdentifier(n)) {
-			const symbol = this.checker.getSymbolAtLocation(n),
+			const symbol = this.bindingSymbol(n),
 				declaration = symbol?.valueDeclaration;
 			if (declaration && ts.isParameter(declaration)) return '$' + this.parameterName(declaration);
 			if (n.text === 'undefined') return '\\Xph\\Undefined::value()';
 			if (n.text === 'props' || n.text === 'server') return '$' + n.text;
 			this.constantNamesUsed.add(n.text);
+			if (Object.hasOwn(this.constants, n.text))
+				this.checkValue(this.constants[n.text], this.checker.getTypeAtLocation(n), n);
 			if (this.foldConstants && this.constantLiteral && Object.hasOwn(this.constants, n.text)) {
 				try {
 					return this.constantLiteral(n.text);
@@ -495,18 +605,17 @@ export class Expressions {
 			return '$constants[' + phpLiteral(n.text) + ']';
 		}
 		if (ts.isPropertyAccessExpression(n)) {
+			this.checkPropertyAccess(n);
 			if (!ts.isOptionalChain(n) && this.requiredArrayKey(n.expression, n.name.text)) {
 				return '(' + this.emit(n.expression) + ')[' + phpLiteral(n.name.text) + ']';
 			}
-			if (n.name.text === 'length') {
-				const t = this.checker.getNonNullableType(this.checker.getTypeAtLocation(n.expression));
-				if (t.flags & ts.TypeFlags.StringLike)
-					this.fail(
-						n,
-						'String length is unsupported because PHP and JavaScript use different encodings.',
-					);
-				if (this.checker.isArrayType(t)) return '\\Xph\\length(' + this.emit(n.expression) + ')';
-			}
+			if (
+				n.name.text === 'length' &&
+				this.checker.isArrayType(
+					this.checker.getNonNullableType(this.checker.getTypeAtLocation(n.expression)),
+				)
+			)
+				return '\\Xph\\length(' + this.emit(n.expression) + ')';
 			return (
 				'\\Xph\\get(' +
 				this.emit(n.expression) +
@@ -518,8 +627,7 @@ export class Expressions {
 			);
 		}
 		if (ts.isElementAccessExpression(n)) {
-			if (this.is(n.expression, ts.TypeFlags.StringLike))
-				this.fail(n, 'String indexing is unsupported.');
+			this.checkElementAccess(n);
 			const key = this.staticValue(n.argumentExpression)?.value;
 			if (
 				!ts.isOptionalChain(n) &&
@@ -538,13 +646,17 @@ export class Expressions {
 				')'
 			);
 		}
-		if (ts.isArrayLiteralExpression(n))
+		if (ts.isArrayLiteralExpression(n)) {
+			this.checkArrayLiteral(n);
 			return '[' + n.elements.map((x) => this.emit(x as ts.Expression)).join(', ') + ']';
+		}
 		if (ts.isObjectLiteralExpression(n))
 			return (
 				'[' +
 				n.properties
 					.map((p) => {
+						if (ts.isShorthandPropertyAssignment(p) && !p.objectAssignmentInitializer)
+							return phpLiteral(p.name.text) + ' => ' + this.emit(p.name);
 						if (!ts.isPropertyAssignment(p) || ts.isComputedPropertyName(p.name))
 							return this.fail(p, 'Only explicit object properties are supported.');
 						return phpLiteral((p.name as ts.Identifier).text) + ' => ' + this.emit(p.initializer);

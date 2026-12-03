@@ -18,26 +18,39 @@
 //! The crate has no web-framework dependencies; integrations build on [`Component`],
 //! [`Manifest`] and [`Renderer`].
 
+mod data;
 mod html;
 mod value;
 
 use std::collections::HashSet;
 use std::fmt;
 
+pub use data::{Data, FromData, ToData};
+#[doc(hidden)]
+pub use data::{de, invalid, unknown_variant};
 pub use html::{
     Out, Props, class_list, class_props, element_name, escape, escape_into, is_void, kind, merge,
     number_text, object, props, safe_url, scoped_class_props, style, style_string,
 };
 /// Dictionaries keep insertion order, as JavaScript objects and PHP arrays do.
 pub use indexmap::IndexMap;
-pub use value::{
-    Null, Scalar, Undefined, Value, ValueRef, arg, args, at, boolean, cast, concat, defined_scalar,
-    index, key, len, lookup, narrow, num, scalar, strict_equal, string, to_json, truthy,
-};
+/// serde, for the derives that `rust: { serde: true }` adds to generated types.
+#[cfg(feature = "serde")]
 #[doc(hidden)]
-pub use {serde, serde_json};
+pub use serde;
+pub use value::{
+    Null, Scalar, Undefined, Value, ValueRef, arg, args, at, boolean, cast, concat, data_at,
+    defined_scalar, index, key, len, lookup, narrow, num, scalar, strict_equal, string, to_data,
+    truthy,
+};
 
 /// A render failure, with the components it passed through, innermost first.
+///
+/// Like the PHP target outside debug mode, its `Display` does not repeat the original message
+/// once the error has passed through a component: it is `Render failed for component X.xph`,
+/// naming the outermost one, so details such as server data don't leak into pages or logs by
+/// accident. [`Error::message`] and [`Error::components`] keep the details, as PHP's
+/// `getPrevious()` does.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Error {
     message: String,
@@ -50,6 +63,19 @@ impl Error {
             message: message.into(),
             components: Vec::new(),
         }
+    }
+
+    /// The message and the component chain, such as `Missing value (in Child.xph < Page.xph)`.
+    pub fn details(&self) -> String {
+        let mut text = self.message.clone();
+        if let Some(component) = self.components.first() {
+            text.push_str(&format!(" (in {component}.xph"));
+            for parent in &self.components[1..] {
+                text.push_str(&format!(" < {parent}.xph"));
+            }
+            text.push(')');
+        }
+        text
     }
 
     /// Record a component the error passed through.
@@ -71,15 +97,12 @@ impl Error {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)?;
-        if let Some(component) = self.components.first() {
-            write!(f, " (in {component}.xph")?;
-            for parent in &self.components[1..] {
-                write!(f, " < {parent}.xph")?;
+        match self.components.last() {
+            Some(outermost) => {
+                write!(f, "Render failed for component {outermost}.xph")
             }
-            f.write_str(")")?;
+            _ => f.write_str(&self.details()),
         }
-        Ok(())
     }
 }
 
@@ -130,6 +153,7 @@ impl Value for Html {
     }
 }
 
+#[cfg(feature = "serde")]
 impl serde::Serialize for Html {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&self.0)
@@ -138,7 +162,7 @@ impl serde::Serialize for Html {
 
 /// Renders slot content into `out`, receiving the positional values a child passes to
 /// `xph.slots.render(name, args)`.
-pub type SlotFn<'a> = dyn Fn(&mut Out, &[serde_json::Value]) -> Result<()> + 'a;
+pub type SlotFn<'a> = dyn Fn(&mut Out, &[Data]) -> Result<()> + 'a;
 
 /// Named slot content passed to a component.
 #[derive(Clone, Copy)]
@@ -165,7 +189,7 @@ impl<'a> Slots<'a> {
     }
 
     /// Render a slot into `out`; `false` when no content was supplied for it.
-    pub fn render(&self, out: &mut Out, name: &str, args: &[serde_json::Value]) -> Result<bool> {
+    pub fn render(&self, out: &mut Out, name: &str, args: &[Data]) -> Result<bool> {
         match self.get(name) {
             Some(render) => render(out, args).map(|()| true),
             None => Ok(false),
@@ -173,7 +197,7 @@ impl<'a> Slots<'a> {
     }
 
     /// Render a slot to a string; empty when no content was supplied for it.
-    pub fn render_to_string(&self, name: &str, args: &[serde_json::Value]) -> Result<String> {
+    pub fn render_to_string(&self, name: &str, args: &[Data]) -> Result<String> {
         let mut out = Out::new();
         self.render(&mut out, name, args)?;
         Ok(out.into_string())
@@ -191,7 +215,7 @@ impl fmt::Debug for Slots<'_> {
 /// A compiled component. Generated modules implement it for a unit struct named after the
 /// component, such as `page::Page`.
 pub trait Component {
-    type Props: serde::Serialize + serde::de::DeserializeOwned;
+    type Props: ToData + FromData;
     /// The component id: its path in `srcDir` without `.xph`, such as `ui/Button`.
     const ID: &'static str;
 
@@ -201,14 +225,6 @@ pub trait Component {
         let mut out = Out::new();
         Self::render_into(props, &Slots::NONE, &mut out)?;
         Ok(out.into_html())
-    }
-
-    /// Render with props from JSON, checked against `Props` when deserialized.
-    fn render_json(props: serde_json::Value) -> Result<Html> {
-        let props: Self::Props = serde_json::from_value(props).map_err(|error| {
-            Error::new(format!("Invalid props: {error}")).in_component(Self::ID)
-        })?;
-        Self::render(&props)
     }
 }
 
@@ -260,7 +276,6 @@ pub struct Entry {
     pub id: &'static str,
     /// Indexes into [`Manifest::assets`]: the component's and its dependencies' assets in load order.
     pub assets: &'static [usize],
-    pub render: fn(serde_json::Value) -> Result<Html>,
 }
 
 impl fmt::Debug for Entry {
@@ -291,14 +306,6 @@ impl Manifest {
 
     pub fn ids(&self) -> impl Iterator<Item = &'static str> + use<> {
         self.components.iter().map(|entry| entry.id)
-    }
-
-    /// Render a component by id with props from JSON, as a view engine would.
-    pub fn render(&self, id: &str, props: serde_json::Value) -> Result<Html> {
-        let entry = self
-            .entry(id)
-            .ok_or_else(|| Error::new(format!("Unknown xph component: {id}")))?;
-        (entry.render)(props)
     }
 
     /// The assets a component needs, including its dependencies', in load order.
@@ -390,11 +397,6 @@ impl<'m> Renderer<'m> {
     pub fn render<C: Component>(&mut self, props: &C::Props) -> Result<Html> {
         self.prepare(&[C::ID])?;
         C::render(props)
-    }
-
-    pub fn render_json(&mut self, id: &str, props: serde_json::Value) -> Result<Html> {
-        self.prepare(&[id])?;
-        self.manifest.render(id, props)
     }
 
     /// `<link>` tags for prepared stylesheets not emitted yet.

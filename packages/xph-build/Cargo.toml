@@ -1,0 +1,13 @@
+[package]
+name = "xph-build"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Build xph components from a Cargo build script"
+homepage = "https://xph.js.org/"
+repository = "https://github.com/sijad/xph"
+license = "MIT"
+keywords = ["templates", "components", "html", "build"]
+categories = ["template-engine", "development-tools::build-utils"]
+
+[dependencies]

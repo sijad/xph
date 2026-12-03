@@ -2,24 +2,48 @@
 
 ## Component data
 
-### Build-time code
+### Frontmatter
 
-Put imports, constants, and helper functions between `---` fences.
-They run during compilation. Helper calls in templates also run at build time
-when all arguments are build-time values; their results must be serializable.
-Build-time code also supports expression statements, `if`,
-`for`, `for…of`, and `while`.
+Put imports, types, constants, and helper functions between `---` fences.
+
+Frontmatter that only holds the following is **read, never run**:
+
+- component imports (`import Card from './Card.xph'`), inline SVG imports
+  (`import Icon from './icon.svg'`), and stylesheet imports (`import './styles.css'`);
+- type imports (`import type { T } from './types'`), `interface` and `type` declarations;
+- `const` declarations whose value is literal data: strings, numbers, booleans, `null`,
+  and arrays or plain objects of them. String concatenation with `+`, `as const`,
+  `satisfies T`, and references to earlier constants are allowed.
 
 ```astro
 ---
+const name = 'xph';
+const links = [{ href: '/', label: 'Home' }];
+---
+
+<h1>{name}</h1>
+{links.map((link) => <a href={link.href}>{link.label}</a>)}
+```
+
+Anything else, such as value imports from `.ts`, `.js` or packages, functions, computed
+constants, expression statements, `if`, `for`, `for…of` and `while`, **runs during
+compilation** in Node. Helper calls in templates also run at build time when all arguments
+are build-time values. Their results, and constants the template reads, must be
+serializable.
+
+```astro
+---
+import { slugify } from './text';
 const name = 'xph';
 function upper(value: string) {
 	return value.toUpperCase();
 }
 ---
 
-<h1>{upper(name)}</h1>
+<h1 id={slugify(name)}>{upper(name)}</h1>
 ```
+
+Components whose frontmatter is only read run no JavaScript when they compile.
 
 ### Typed props
 
@@ -109,8 +133,11 @@ list, spread, or other supported expression.
 
 Use dot or bracket access, including array indexes. Optional access
 `?.` handles missing values; `??` supplies a fallback for
-null or undefined. Array `length` is supported; string indexing and
-string length are not.
+null or undefined. `null` and `undefined` compare equal (`x === null` is
+true for a missing value), on both the PHP and Rust targets. Array `length`
+is supported; string indexing and string length are not. Bracket access
+with a computed key needs an array or a dictionary (`Record` or an index
+signature).
 
 ```astro
 <p>{props.user?.name ?? 'Guest'}</p>

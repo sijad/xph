@@ -18,19 +18,21 @@ Create `src/Card.xph`:
 
 ```astro
 ---
-import { defineBlock } from 'xph-wordpress';
+import type { Block } from 'xph-wordpress';
 
 interface Props { title: string }
 
-export const block = defineBlock<Props>({
+export const block = {
   name: 'example/card',
   title: 'Card',
   category: 'widgets',
   attributes: { title: { default: 'Hello', control: 'Card title' } },
-});
+} satisfies Block<Props>;
 ---
 <h2>{props.title}</h2>
 ```
+
+Literal block and template metadata is read without running the frontmatter. For computed metadata, use `export const block = defineBlock<Props>({ … })`, which runs at build time like other frontmatter code.
 
 Run `npx xph-wordpress dev` while developing and `npx xph-wordpress build` to deploy, then include `dist/register.php` from your plugin or theme. See the [blocks example](https://github.com/sijad/xph/tree/main/examples/wordpress-blocks).
 

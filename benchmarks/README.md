@@ -52,7 +52,7 @@ Apple M4 Pro · PHP 8.6.0 · Node v22.23.1 · Rust 1.100.1 · Blade v13.38.0 · 
 
 Compilation includes xph's TypeScript checks; rendering uses warm caches and OPcache with debug instrumentation disabled.
 
-Inertia uses the React adapter with server-side rendering. Its compilation is esbuild's JSX transform, without type checks. Its rendering is in-process: Inertia's SSR render function and React's `renderToString` in Node, using React's production build, the way an Inertia SSR server renders each request. It includes Inertia's page JSON in the output but excludes the HTTP request Laravel makes to the SSR server.
+Inertia uses the React adapter with server-side rendering. Its compilation is oxc's JSX transform, without type checks. Its rendering is in-process: Inertia's SSR render function and React's `renderToString` in Node, using React's production build, the way an Inertia SSR server renders each request. It includes Inertia's page JSON in the output but excludes the HTTP request Laravel makes to the SSR server.
 
 The Rust tables are for [Laravel for Rust](https://github.com/laravel/laravel-rust):
 

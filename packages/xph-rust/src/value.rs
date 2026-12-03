@@ -4,8 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
-
+use crate::data::{Data, FromData, ToData, de};
 use crate::{Error, Result, html::number_text};
 
 /// A borrowed scalar view of a value.
@@ -82,17 +81,6 @@ impl<T> Value for Vec<T> {}
 impl<T> Value for [T] {}
 impl<K, V> Value for BTreeMap<K, V> {}
 impl<K, V, S> Value for indexmap::IndexMap<K, V, S> {}
-impl Value for serde_json::Value {
-    fn value(&self) -> ValueRef<'_> {
-        match self {
-            serde_json::Value::Null => ValueRef::Null,
-            serde_json::Value::Bool(value) => ValueRef::Bool(*value),
-            serde_json::Value::Number(value) => ValueRef::Num(value.as_f64().unwrap_or(f64::NAN)),
-            serde_json::Value::String(value) => ValueRef::Str(value),
-            _ => ValueRef::Other,
-        }
-    }
-}
 impl Value for ValueRef<'_> {
     fn value(&self) -> ValueRef<'_> {
         *self
@@ -108,12 +96,9 @@ impl Value for Undefined {
         ValueRef::Undefined
     }
 }
-impl Serialize for Undefined {
-    fn serialize<S: serde::Serializer>(
-        &self,
-        serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
-        serializer.serialize_unit()
+impl ToData for Undefined {
+    fn to_data(&self) -> Data {
+        Data::Null
     }
 }
 
@@ -126,18 +111,19 @@ impl Value for Null {
         ValueRef::Null
     }
 }
-impl Serialize for Null {
-    fn serialize<S: serde::Serializer>(
-        &self,
-        serializer: S,
-    ) -> std::result::Result<S::Ok, S::Error> {
-        serializer.serialize_unit()
+impl ToData for Null {
+    fn to_data(&self) -> Data {
+        Data::Null
     }
 }
 
 /// A value of a mixed scalar union, such as `string | number`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(untagged)
+)]
 pub enum Scalar {
     Bool(bool),
     Num(f64),
@@ -150,6 +136,25 @@ impl Value for Scalar {
             Scalar::Bool(value) => ValueRef::Bool(*value),
             Scalar::Num(value) => ValueRef::Num(*value),
             Scalar::Str(value) => ValueRef::Str(value),
+        }
+    }
+}
+impl ToData for Scalar {
+    fn to_data(&self) -> Data {
+        match self {
+            Scalar::Bool(value) => Data::Bool(*value),
+            Scalar::Num(value) => Data::Num(*value),
+            Scalar::Str(value) => Data::Str(value.clone()),
+        }
+    }
+}
+impl FromData for Scalar {
+    fn from_data(data: Data) -> Result<Self> {
+        match data {
+            Data::Bool(value) => Ok(Scalar::Bool(value)),
+            Data::Num(value) => Ok(Scalar::Num(value)),
+            Data::Str(value) => Ok(Scalar::Str(value)),
+            _ => Err(de::no_variant("Scalar")),
         }
     }
 }
@@ -285,54 +290,54 @@ pub fn key(value: &(impl Value + ?Sized)) -> String {
     string(value)
 }
 
-/// Serialize a value to JSON.
-pub fn to_json(value: &(impl Serialize + ?Sized)) -> Result<serde_json::Value> {
-    serde_json::to_value(value)
-        .map_err(|error| Error::new(format!("Unable to serialize a value: {error}")))
+/// `value[key]` on an `any`/`unknown` value: an array index or an object key; anything else
+/// is `null`, which templates treat like `undefined`.
+pub fn data_at(value: &Data, position: &(impl Value + ?Sized)) -> Data {
+    value.at(position).clone()
+}
+
+/// A value as [`Data`], for spreads, `class:list`, styles and slot arguments.
+pub fn to_data(value: &(impl ToData + ?Sized)) -> Data {
+    value.to_data()
 }
 
 /// Convert between two representations of the same data, such as a parent's prop value into
 /// the type a child component declares for it.
-pub fn cast<T: serde::de::DeserializeOwned>(value: &(impl Serialize + ?Sized)) -> Result<T> {
-    let json = to_json(value)?;
-    serde_json::from_value(json).map_err(|error| Error::new(format!("Invalid value: {error}")))
+pub fn cast<T: FromData>(value: &(impl ToData + ?Sized)) -> Result<T> {
+    T::from_data(value.to_data())
+        .map_err(|error| Error::new(format!("Invalid value: {}", error.message())))
 }
 
 /// `object[key]` for a dynamic key of an object with both properties and an index signature:
 /// declared properties and extra keys are both found.
-pub fn lookup<T: serde::de::DeserializeOwned>(
-    value: &(impl Serialize + ?Sized),
-    key: &str,
-) -> Result<Option<T>> {
-    match to_json(value)? {
-        serde_json::Value::Object(mut entries) => match entries.shift_remove(key) {
-            None | Some(serde_json::Value::Null) => Ok(None),
-            Some(found) => serde_json::from_value(found)
-                .map(Some)
-                .map_err(|error| Error::new(format!("Invalid value of {key}: {error}"))),
+pub fn lookup<T: FromData>(value: &(impl ToData + ?Sized), key: &str) -> Result<Option<T>> {
+    match value.to_data() {
+        Data::Map(mut entries) => match entries.shift_remove(key) {
+            None | Some(Data::Null) => Ok(None),
+            Some(found) => T::from_data(found).map(Some).map_err(|error| {
+                Error::new(format!("Invalid value of {key}: {}", error.message()))
+            }),
         },
         _ => Ok(None),
     }
 }
 
 /// A positional slot callback argument.
-pub fn arg<T: serde::de::DeserializeOwned>(
-    args: &[serde_json::Value],
-    position: usize,
-) -> Result<T> {
-    let value = args
-        .get(position)
-        .cloned()
-        .unwrap_or(serde_json::Value::Null);
-    serde_json::from_value(value)
-        .map_err(|error| Error::new(format!("Invalid slot argument {position}: {error}")))
+pub fn arg<T: FromData>(args: &[Data], position: usize) -> Result<T> {
+    let value = args.get(position).cloned().unwrap_or(Data::Null);
+    T::from_data(value).map_err(|error| {
+        Error::new(format!(
+            "Invalid slot argument {position}: {}",
+            error.message()
+        ))
+    })
 }
 
 /// Slot callback arguments from an array value.
-pub fn args(value: &(impl Serialize + ?Sized)) -> Result<Vec<serde_json::Value>> {
-    match to_json(value)? {
-        serde_json::Value::Array(items) => Ok(items),
-        serde_json::Value::Null => Ok(Vec::new()),
+pub fn args(value: &(impl ToData + ?Sized)) -> Result<Vec<Data>> {
+    match value.to_data() {
+        Data::List(items) => Ok(items),
+        Data::Null => Ok(Vec::new()),
         _ => Err(Error::new("Slot arguments must be an array")),
     }
 }

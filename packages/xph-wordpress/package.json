@@ -34,7 +34,7 @@
 		"acf-generator": "^0.3.0",
 		"ajv": "^8.17.1",
 		"chokidar": "^6.0.0",
-		"esbuild": "^0.28.2"
+		"rolldown": "^1.4.0"
 	},
 	"devDependencies": {
 		"xph": "workspace:^",

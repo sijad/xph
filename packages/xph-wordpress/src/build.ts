@@ -274,7 +274,9 @@ async function buildProject(
 		blocks += `  register_block_type(__DIR__ . ${phpValue('/' + directory)});\n`;
 	}
 	if (!theme && !Object.keys(result.signatures).length)
-		error('No blocks found. Export const block = defineBlock(...) from an XPH component.');
+		error(
+			'No blocks found. Export const block = { ... } satisfies Block<Props> (or defineBlock(...)) from an XPH component.',
+		);
 	files.set(
 		'register.php',
 		`<?php\nrequire_once __DIR__ . '/runtime.php';\n\\${namespace}\\configure(__DIR__);\n` +

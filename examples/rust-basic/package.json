@@ -3,9 +3,8 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"build": "xph build",
-		"dev": "xph dev",
-		"preview": "cargo run"
+		"start": "cargo run",
+		"print": "cargo run -- --print"
 	},
 	"dependencies": {
 		"xph": "workspace:^"

@@ -2,6 +2,7 @@ import { basename } from 'node:path';
 import ts from 'typescript';
 import { Expressions, ReportedError, type ExpressionInput } from '../expressions.js';
 import type { Mapping } from '../types.js';
+import { dataLiteral } from './data.js';
 import {
 	RustTypes,
 	UnsupportedType,
@@ -186,7 +187,7 @@ export class RustExpressions extends Expressions {
 			if (target.k === 'string') return `String::from(${text})`;
 			if (target.k === 'option') return `Some(${this.coerce(e, target.of)})`;
 			if (target.k === 'scalar') return `::xph::Scalar::from(${text})`;
-			if (target.k === 'json') return `::xph::serde_json::Value::from(${text})`;
+			if (target.k === 'json') return `::xph::Data::from(${text})`;
 			if (target.k === 'enum') {
 				const variant = t.variant(target, JSON.parse(text));
 				if (variant) return variant;
@@ -196,7 +197,7 @@ export class RustExpressions extends Expressions {
 		if (e.rt.k === 'unit') {
 			if (target.k === 'option') return 'None';
 			if (target.k === 'unit') return '()';
-			if (target.k === 'json') return '::xph::serde_json::Value::Null';
+			if (target.k === 'json') return '::xph::Data::Null';
 		}
 		if (sameType(e.rt, target)) return this.owned(e);
 		if (target.k === 'option') {
@@ -214,7 +215,7 @@ export class RustExpressions extends Expressions {
 			case 'scalar':
 				return `::xph::defined_scalar(&(${e.code}))?`;
 			case 'json':
-				return `::xph::to_json(&(${e.code}))?`;
+				return `::xph::to_data(&(${e.code}))`;
 			case 'unit':
 				return '()';
 		}
@@ -277,7 +278,7 @@ export class RustExpressions extends Expressions {
 		if (base.rt.k === 'json')
 			return { code: `${base.code}[${rustString(name)}]`, rt: { k: 'json' }, place: base.place };
 		if (base.rt.k === 'union') return this.unionMember(base, base.rt, name, n);
-		return this.fail(n, 'Unsupported property access for the Rust target.');
+		return this.fail(n, 'Unsupported property access.');
 	}
 
 	/**
@@ -363,7 +364,7 @@ export class RustExpressions extends Expressions {
 		if (value === null || value === undefined) {
 			if (rt.k === 'option') return 'None';
 			if (rt.k === 'unit') return '()';
-			if (rt.k === 'json') return '::xph::serde_json::Value::Null';
+			if (rt.k === 'json') return '::xph::Data::Null';
 			return this.fail(at, 'A build-time value is missing.');
 		}
 		switch (rt.k) {
@@ -384,7 +385,7 @@ export class RustExpressions extends Expressions {
 						? `::xph::Scalar::Num(${rustNumber(value)})`
 						: `::xph::Scalar::Bool(${!!value})`;
 			case 'json':
-				return `::xph::serde_json::from_str::<::xph::serde_json::Value>(${rustString(JSON.stringify(value))}).unwrap()`;
+				return dataLiteral(value);
 			case 'vec':
 				if (!Array.isArray(value)) return this.fail(at, 'Expected an array build-time value.');
 				return `vec![${value.map((item) => this.value(item, rt.of, at)).join(', ')}]`;
@@ -416,9 +417,9 @@ export class RustExpressions extends Expressions {
 			}
 			case 'union':
 				// Serde picks the variant, as it does for props.
-				return `::xph::serde_json::from_str::<${t.code(rt)}>(${rustString(JSON.stringify(value))}).expect("a build-time value")`;
+				return `<${t.code(rt)} as ::xph::FromData>::from_data(${dataLiteral(value)}).expect("a build-time value")`;
 			default:
-				return this.fail(at, 'Unsupported build-time value for the Rust target.');
+				return this.fail(at, 'Unsupported build-time value.');
 		}
 	}
 
@@ -426,7 +427,7 @@ export class RustExpressions extends Expressions {
 		return `vec![${n.elements
 			.map((element) => {
 				if (ts.isSpreadElement(element) || ts.isOmittedExpression(element))
-					return this.fail(element, 'Array spreads are unsupported by the Rust target.');
+					return this.fail(element, 'Array spreads are unsupported.');
 				return this.emitAs(element, rt.of);
 			})
 			.join(', ')}]`;
@@ -480,26 +481,7 @@ export class RustExpressions extends Expressions {
 				};
 			return this.fail(n, 'JSX values require a component prop.');
 		}
-		if (
-			ts.isCallExpression(n) &&
-			ts.isPropertyAccessExpression(n.expression) &&
-			ts.isPropertyAccessExpression(n.expression.expression) &&
-			ts.isIdentifier(n.expression.expression.expression) &&
-			n.expression.expression.expression.text === 'xph' &&
-			n.expression.expression.name.text === 'slots' &&
-			n.expression.name.text === 'render'
-		) {
-			if (
-				n.arguments.length < 1 ||
-				n.arguments.length > 2 ||
-				n.arguments.some(ts.isSpreadElement) ||
-				n.typeArguments?.length ||
-				ts.isOptionalChain(n)
-			)
-				return this.fail(
-					n,
-					'xph.slots.render requires a slot name and an optional argument array.',
-				);
+		if (ts.isCallExpression(n) && this.isSlotRender(n)) {
 			const name = this.typed(n.arguments[0]);
 			const list = n.arguments[1];
 			const args = !list
@@ -507,9 +489,7 @@ export class RustExpressions extends Expressions {
 				: ts.isArrayLiteralExpression(list)
 					? `&[${list.elements
 							.map((item) => {
-								if (ts.isSpreadElement(item) || ts.isOmittedExpression(item))
-									return this.fail(item, 'Slot arguments cannot be spread.');
-								return `::xph::to_json(&(${this.typed(item).code}))?`;
+								return `::xph::to_data(&(${this.typed(item).code}))`;
 							})
 							.join(', ')}]`
 					: `&::xph::args(&(${this.typed(list).code}))?`;
@@ -556,6 +536,7 @@ export class RustExpressions extends Expressions {
 			if (evaluate) {
 				evaluate();
 				const value = this.buildTimeValues.get(n)!.value;
+				this.checkValue(value, this.checker.getTypeAtLocation(n), n);
 				if (value === null || typeof value !== 'object') return this.literal(value);
 				const rt = this.typeAt(n);
 				return { code: this.value(value, rt, n), rt, place: false };
@@ -567,7 +548,7 @@ export class RustExpressions extends Expressions {
 		if (n.kind === ts.SyntaxKind.FalseKeyword) return this.literal(false);
 		if (n.kind === ts.SyntaxKind.NullKeyword) return this.literal(null);
 		if (ts.isIdentifier(n)) {
-			const declaration = this.checker.getSymbolAtLocation(n)?.valueDeclaration;
+			const declaration = this.bindingSymbol(n)?.valueDeclaration;
 			if (declaration && ts.isParameter(declaration)) {
 				const name = this.parameterName(declaration);
 				const { rt, ref } = this.parameter(declaration);
@@ -579,6 +560,7 @@ export class RustExpressions extends Expressions {
 			this.constantNamesUsed.add(n.text);
 			if (!Object.hasOwn(this.constants, n.text)) return this.literal(undefined);
 			const value = this.constants[n.text];
+			this.checkValue(value, this.checker.getTypeAtLocation(n), n);
 			if (value === null || typeof value !== 'object') return this.literal(value);
 			const rt = this.typeAt(n, false);
 			const name = `__XPH_${n.text.replace(/[^A-Za-z0-9_]/g, '_').toUpperCase()}`;
@@ -590,15 +572,11 @@ export class RustExpressions extends Expressions {
 			return { code: `(*${name})`, rt, place: true };
 		}
 		if (ts.isPropertyAccessExpression(n)) {
+			this.checkPropertyAccess(n);
 			const base = this.typed(n.expression);
 			const name = n.name.text;
 			const list = isOption(base.rt) ? base.rt.of : base.rt;
 			if (name === 'length') {
-				if (this.is(n.expression, ts.TypeFlags.StringLike))
-					this.fail(
-						n,
-						'String length is unsupported because PHP and JavaScript use different encodings.',
-					);
 				if (list.k === 'vec')
 					return this.access(base, ts.isOptionalChain(n), (value) => ({
 						code: `::xph::len(&(${value.code}))`,
@@ -609,8 +587,7 @@ export class RustExpressions extends Expressions {
 			return this.access(base, ts.isOptionalChain(n), (value) => this.member(value, name, n));
 		}
 		if (ts.isElementAccessExpression(n)) {
-			if (this.is(n.expression, ts.TypeFlags.StringLike))
-				this.fail(n, 'String indexing is unsupported.');
+			this.checkElementAccess(n);
 			const base = this.typed(n.expression);
 			const key = this.staticValue(n.argumentExpression)?.value;
 			return this.access(base, ts.isOptionalChain(n), (value) => {
@@ -627,6 +604,12 @@ export class RustExpressions extends Expressions {
 						place: false,
 					};
 				if (typeof key === 'string') return this.member(value, key, n);
+				if (value.rt.k === 'json')
+					return {
+						code: `::xph::data_at(&(${value.code}), &(${this.typed(n.argumentExpression).code}))`,
+						rt: { k: 'json' },
+						place: false,
+					};
 				const struct = structOf(value.rt);
 				if (struct?.extra) {
 					// Declared properties and index-signature keys are both found by key.
@@ -641,6 +624,7 @@ export class RustExpressions extends Expressions {
 			});
 		}
 		if (ts.isArrayLiteralExpression(n)) {
+			this.checkArrayLiteral(n);
 			const rt = this.typeAt(n);
 			if (rt.k !== 'vec') return this.fail(n, 'Unsupported array literal.');
 			return { code: this.arrayLiteral(n, rt), rt, place: false };
@@ -755,6 +739,16 @@ export class RustExpressions extends Expressions {
 			const rt = this.typeAt(n);
 			const left = this.typed(n.left);
 			if (left.rt.k === 'unit') return { code: this.emitAs(n.right, rt), rt, place: false };
+			if (left.rt.k === 'json') {
+				// A JSON `null` (from `any`/`unknown`) is nullish too, as on the PHP target.
+				const name = this.temp('v');
+				const kept = this.coerce({ code: name, rt: left.rt, place: true }, rt);
+				return {
+					code: `({ let ${name} = ${this.owned(left)}; if ${name}.is_null() { ${this.emitAs(n.right, rt)} } else { ${kept} } })`,
+					rt,
+					place: false,
+				};
+			}
 			if (!isOption(left.rt)) return { code: this.coerce(left, rt), rt, place: false };
 			const name = this.temp('v');
 			return {

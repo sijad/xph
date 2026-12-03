@@ -11,6 +11,12 @@ keywords = ["templates", "components", "html"]
 categories = ["template-engine", "web-programming"]
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
+indexmap = "2"
+serde = { version = "1", features = ["derive"], optional = true }
+
+[features]
+# Serialize/Deserialize for `xph::Data`, and the derives of `rust: { serde: true }`.
+serde = ["dep:serde", "indexmap/serde"]
+
+[dev-dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
-indexmap = { version = "2", features = ["serde"] }

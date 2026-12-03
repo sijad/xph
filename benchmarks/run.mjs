@@ -6,7 +6,8 @@ import { join, relative, resolve } from 'node:path';
 import { format } from 'prettier';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
-import { build as bundle, transform } from 'esbuild';
+import { build as bundle } from 'rolldown';
+import { transform } from 'oxc-transform';
 import { build as buildXph, compile } from '../packages/xph/dist/index.js';
 import { phpLiteral } from '../packages/xph/dist/contracts.js';
 
@@ -171,30 +172,29 @@ try {
 	const ssrFile = join(directory, 'inertia-ssr.mjs');
 	for (const fixture of fixtures)
 		await writeFile(join(directory, `${fixture.name}.jsx`), fixture.react);
-	await bundle({
-		stdin: {
-			contents: `import { createInertiaApp } from '@inertiajs/react';
+	const ssrEntry = join(directory, 'inertia-entry.jsx');
+	await writeFile(
+		ssrEntry,
+		`import { createInertiaApp } from '@inertiajs/react';
 import { renderToString } from 'react-dom/server';
 ${fixtures.map((f, i) => `import Page${i} from ${JSON.stringify(join(directory, `${f.name}.jsx`))};`).join('\n')}
 const pages = { ${fixtures.map((f, i) => `${JSON.stringify(f.name)}: Page${i}`).join(', ')} };
 const app = await createInertiaApp({ resolve: (name) => pages[name] });
 export const render = (page) => app(page, renderToString);
 export { default as createServer } from '@inertiajs/react/server';`,
-			resolveDir: workspace,
-			loader: 'jsx',
-		},
-		nodePaths: [join(workspace, 'node_modules')],
-		bundle: true,
+	);
+	await bundle({
+		input: ssrEntry,
+		// The fixtures live in a temporary directory; packages come from the workspace.
+		resolve: { modules: ['node_modules', join(workspace, 'node_modules')] },
 		platform: 'node',
-		format: 'esm',
-		jsx: 'automatic',
-		define: { 'process.env.NODE_ENV': '"production"' },
-		// Bundled CommonJS (react-dom/server) requires Node built-ins.
-		banner: {
-			js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",
+		transform: {
+			jsx: { runtime: 'automatic' },
+			define: { 'process.env.NODE_ENV': '"production"' },
 		},
-		outfile: ssrFile,
 		logLevel: 'silent',
+		// Rolldown gives bundled CommonJS (react-dom/server) a `require` for Node built-ins.
+		output: { file: ssrFile, format: 'esm', codeSplitting: false },
 	});
 	const inertia = await import(pathToFileURL(ssrFile).href);
 	const inertiaPage = (fixture) => ({
@@ -213,7 +213,8 @@ export { default as createServer } from '@inertiajs/react/server';`,
 	const inertiaResults = {};
 	for (const fixture of fixtures) {
 		const page = inertiaPage(fixture);
-		const compileJSX = () => transform(fixture.react, { loader: 'jsx', jsx: 'automatic' });
+		const compileJSX = () =>
+			transform(fixture.name + '.jsx', fixture.react, { jsx: { runtime: 'automatic' } });
 		const render = () => inertia.render(page);
 		for (let i = 0; i < 10; i++) {
 			await compileJSX();
@@ -428,7 +429,7 @@ ${environment.cpu} · PHP ${environment.php} · Node ${environment.node} · Rust
 
 Compilation includes xph's TypeScript checks; rendering uses warm caches and OPcache with debug instrumentation disabled.
 
-Inertia uses the React adapter with server-side rendering. Its compilation is esbuild's JSX transform, without type checks. Its rendering is in-process: Inertia's SSR render function and React's \`renderToString\` in Node, using React's production build, the way an Inertia SSR server renders each request. It includes Inertia's page JSON in the output but excludes the HTTP request Laravel makes to the SSR server.
+Inertia uses the React adapter with server-side rendering. Its compilation is oxc's JSX transform, without type checks. Its rendering is in-process: Inertia's SSR render function and React's \`renderToString\` in Node, using React's production build, the way an Inertia SSR server renders each request. It includes Inertia's page JSON in the output but excludes the HTTP request Laravel makes to the SSR server.
 
 The Rust tables are for [Laravel for Rust](https://github.com/laravel/laravel-rust):
 

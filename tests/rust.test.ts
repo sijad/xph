@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { build, compile, linkRust } from '../packages/xph/src/index.js';
+import { componentStruct, moduleName } from '../packages/xph/src/rust/types.js';
 
 const runtime = resolve('packages/xph-rust');
 const cargoPath = [
@@ -30,6 +31,26 @@ const cargo = (cwd: string, args: string[]) =>
 
 /** Components shared by the PHP and Rust builds; `{{SERVER}}` takes each target's server block. */
 const shared: Record<string, string> = {
+	'Parity.xph': `---
+import Numbers from './Numbers.xph';
+export interface Props {
+  value?: string | null;
+  extra: { b: string; a: string };
+  zero: number;
+  big: number;
+}
+---
+<p>{props.value === null ? 'null' : 'set'} {props.value === undefined ? 'undef' : 'def'} {props.value ?? 'fallback'}</p>
+<div {...props.extra} data-nan={props.zero / props.zero} data-inf={-1 / props.zero} data-big={props.big}>spread</div>
+<div style={{ width: props.big, height: props.zero, opacity: props.zero / props.zero, order: -1 / props.zero }}>style</div>
+<span set:html={props.big} />
+<Numbers n={props.zero / props.zero}>{(a: number, b: number) => <b>{a} {b}</b>}</Numbers>
+`,
+	'Numbers.xph': `---
+export interface Props { n: number }
+---
+<i set:html={xph.slots.render('default', [props.n, 1 / 0])} />
+`,
 	'Attrs.xph': `---
 export interface Props {
   href: string;
@@ -277,35 +298,101 @@ const cases: [string, Record<string, unknown>][] = [
 	['Unions', { blocks: [], meta: { title: 'T' }, value: 'single', pick: 'missing', shapes: [] }],
 
 	['Empty', {}],
+	['Parity', { extra: { a: 'A', b: 'B' }, zero: 0, big: 1e21 }],
+	['Parity', { value: null, extra: { a: 'A', b: 'B' }, zero: 0, big: 1.5 }],
+	['Parity', { value: 'v', extra: { a: '', b: 'B' }, zero: 0, big: -0 }],
 ];
 
-const MAIN = `use std::io::Read;
+/**
+ * The test app: renders each case by id. xph has no JSON entry point, so the app turns JSON
+ * into each component's typed `Props` itself, as an integration would: through `xph::Data`
+ * (the `serde` feature of xph), or with `rust: { serde: true }`, through the serde derives,
+ * also checking that both paths serialize props the same way.
+ */
+const MAIN = (ids: string[], serde: boolean) => `use std::io::Read;
 
 mod views;
+
+use serde_json::{Value, json};
+
+fn render(id: &str, props: Value) -> Value {
+    let result = match id {
+${ids
+	.map((id) => {
+		const path = `views::${moduleName(id)}`;
+		const props = serde
+			? `serde_json::from_value::<${path}::Props>(props).map_err(|e| e.to_string())`
+			: `serde_json::from_value::<xph::Data>(props).map_err(|e| e.to_string()).and_then(|data| <${path}::Props as xph::FromData>::from_data(data).map_err(|e| e.to_string()))`;
+		const same = serde
+			? `if serde_json::to_value(&props).unwrap() != serde_json::to_value(xph::ToData::to_data(&props)).unwrap() { return json!({ "mismatch": serde_json::to_value(&props).unwrap() }); }\n                `
+			: '';
+		return `        ${JSON.stringify(id)} => match ${props} {
+            Ok(props) => {
+                ${same}<${path}::${componentStruct(id)} as xph::Component>::render(&props)
+            }
+            Err(error) => return json!({ "invalid": error }),
+        },`;
+	})
+	.join('\n')}
+        _ => panic!("unknown component {id}"),
+    };
+    match result {
+        Ok(html) => json!({ "ok": html.into_string() }),
+        Err(error) => json!({ "error": error.to_string() }),
+    }
+}
 
 fn main() {
     let mut input = String::new();
     std::io::stdin().read_to_string(&mut input).unwrap();
-    let cases: Vec<(String, xph::serde_json::Value)> = xph::serde_json::from_str(&input).unwrap();
-    let results: Vec<xph::serde_json::Value> = cases
-        .into_iter()
-        .map(|(id, props)| match views::MANIFEST.render(&id, props) {
-            Ok(html) => xph::serde_json::json!({ "ok": html.into_string() }),
-            Err(error) => xph::serde_json::json!({ "error": error.to_string() }),
-        })
-        .collect();
-    print!("{}", xph::serde_json::to_string(&results).unwrap());
+    let cases: Vec<(String, Value)> = serde_json::from_str(&input).unwrap();
+    let results: Vec<_> = cases.into_iter().map(|(id, props)| render(&id, props)).collect();
+    print!("{}", serde_json::to_string(&results).unwrap());
 }
 `;
 
-async function project(target: 'php' | 'rust', root: string) {
+type Rendered = { ok?: string; error?: string; invalid?: string; mismatch?: unknown };
+
+/** Build a Rust app for the shared components and return its binary. */
+async function rustApp(root: string, name: string, serde: boolean) {
+	const built = await project('rust', root, serde);
+	expect(built.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+	const app = join(root, 'app');
+	await writeFile(
+		join(app, 'Cargo.toml'),
+		`[package]\nname = "${name}"\nversion = "0.0.0"\nedition = "2024"\n\n[dependencies]\nxph = { path = ${JSON.stringify(runtime)}, features = ["serde"] }\nserde_json = { version = "1", features = ["preserve_order"] }\n`,
+	);
+	await writeFile(
+		join(app, 'src', 'main.rs'),
+		MAIN(
+			Object.keys(shared).map((file) => file.replace(/\.xph$/, '')),
+			serde,
+		),
+	);
+	const compiled = cargo(app, ['build', '--quiet']);
+	expect(compiled.stderr).toBe('');
+	expect(compiled.status).toBe(0);
+	return join(runtime, 'target', 'debug', name);
+}
+
+const run = (binary: string, input: unknown): Rendered[] =>
+	JSON.parse(execFileSync(binary, { input: JSON.stringify(input), encoding: 'utf8' }));
+
+async function project(target: 'php' | 'rust', root: string, serde = false) {
 	await mkdir(join(root, 'src'), { recursive: true });
 	for (const [name, source] of Object.entries(shared))
 		await writeFile(join(root, 'src', name), source.replace('{{SERVER}}', servers[target]));
 	await writeFile(join(root, 'src', 'logo.svg'), svg);
 	return build(
 		target === 'rust'
-			? { target, root, srcDir: 'src', outDir: 'app/src/views', assetBase: '/assets/' }
+			? {
+					target,
+					root,
+					srcDir: 'src',
+					outDir: 'app/src/views',
+					assetBase: '/assets/',
+					rust: { serde },
+				}
 			: { root, srcDir: 'src', outDir: 'dist', assetBase: '/assets/' },
 	);
 }
@@ -313,24 +400,18 @@ async function project(target: 'php' | 'rust', root: string) {
 describe.skipIf(!hasCargo)('Rust target parity with PHP', () => {
 	let root: string;
 	let php: { ok?: string; error?: string }[];
-	let rust: { ok?: string; error?: string }[];
+	let rust: Rendered[];
+	let rustSerde: Rendered[];
+	let binary: string;
+	let serdeBinary: string;
 	beforeAll(async () => {
 		root = await mkdtemp(join(tmpdir(), 'xph-rust-'));
 		const phpBuild = await project('php', join(root, 'php'));
 		expect(phpBuild.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
-		const rustBuild = await project('rust', join(root, 'rust'));
-		expect(rustBuild.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
-		const app = join(root, 'rust', 'app');
-		await writeFile(
-			join(app, 'Cargo.toml'),
-			`[package]\nname = "xph-parity"\nversion = "0.0.0"\nedition = "2024"\n\n[dependencies]\nxph = { path = ${JSON.stringify(runtime)} }\n`,
-		);
-		await writeFile(join(app, 'src', 'main.rs'), MAIN);
-		const compiled = cargo(app, ['build', '--quiet']);
-		expect(compiled.stderr).toBe('');
-		expect(compiled.status).toBe(0);
-		const binary = join(runtime, 'target', 'debug', 'xph-parity');
-		rust = JSON.parse(execFileSync(binary, { input: JSON.stringify(cases), encoding: 'utf8' }));
+		binary = await rustApp(join(root, 'rust'), 'xph-parity', false);
+		serdeBinary = await rustApp(join(root, 'rust-serde'), 'xph-parity-serde', true);
+		rust = run(binary, cases);
+		rustSerde = run(serdeBinary, cases);
 		const script = `require 'dist/xph.php'; $out = []; foreach (json_decode(stream_get_contents(STDIN), true) as [$id, $props]) { try { $out[] = ['ok' => \\Xph\\render($id, $props)]; } catch (\\Throwable $e) { $out[] = ['error' => $e->getMessage()]; } } echo json_encode($out);`;
 		php = JSON.parse(
 			execFileSync('php', ['-r', script], {
@@ -344,6 +425,10 @@ describe.skipIf(!hasCargo)('Rust target parity with PHP', () => {
 		if (root) await rm(root, { recursive: true, force: true });
 	});
 
+	it('renders the same with rust: { serde: true }, and serializes props like ToData', () => {
+		expect(rustSerde).toEqual(rust);
+	});
+
 	it('renders the cases on both targets', () => {
 		if (process.env.XPH_DUMP) console.log(JSON.stringify({ php, rust }, null, 1));
 		expect(rust).toHaveLength(cases.length);
@@ -352,23 +437,22 @@ describe.skipIf(!hasCargo)('Rust target parity with PHP', () => {
 	});
 
 	it.each(cases.map((c, i) => [i, c[0]] as const))('renders case %i (%s) like PHP', (i) => {
-		if (php[i].error !== undefined) expect(rust[i].error).toBeDefined();
+		// Outside debug mode both targets hide the original message.
+		if (php[i].error !== undefined) expect(rust[i].error).toBe(php[i].error);
 		else {
 			expect(rust[i].error).toBeUndefined();
 			expect(rust[i].ok).toBe(php[i].ok);
 		}
 	});
 
-	it('reports invalid JSON props with the component', () => {
-		const binary = join(runtime, 'target', 'debug', 'xph-parity');
-		const [result] = JSON.parse(
-			execFileSync(binary, { input: JSON.stringify([['Server', { name: 1 }]]), encoding: 'utf8' }),
-		);
-		expect(result.error).toMatch(/^Invalid props: .*\(in Server\.xph\)$/);
+	it('lets the app reject JSON outside the generated Props types', () => {
+		for (const app of [binary, serdeBinary]) {
+			const [result] = run(app, [['Server', { name: 1 }]]);
+			expect(result.invalid).toMatch(/^invalid type: integer `1`, expected a string/);
+		}
 	});
 
-	it('rejects props outside the declared union, which PHP renders leniently', () => {
-		const binary = join(runtime, 'target', 'debug', 'xph-parity');
+	it('generates Props that reject an unknown union tag, which PHP renders leniently', () => {
 		const props = {
 			blocks: [{ kind: 'video' }],
 			meta: { title: 'T' },
@@ -376,12 +460,10 @@ describe.skipIf(!hasCargo)('Rust target parity with PHP', () => {
 			pick: 'x',
 			shapes: [],
 		};
-		const [result] = JSON.parse(
-			execFileSync(binary, { input: JSON.stringify([['Unions', props]]), encoding: 'utf8' }),
-		);
-		expect(result.error).toBe(
-			'Invalid props: unknown variant `video`, expected `image` or `text` (in Unions.xph)',
-		);
+		for (const app of [binary, serdeBinary]) {
+			const [result] = run(app, [['Unions', props]]);
+			expect(result.invalid).toBe('unknown variant `video`, expected `image` or `text`');
+		}
 	});
 
 	it('generates typed props, enums and server structs', async () => {
@@ -394,16 +476,30 @@ describe.skipIf(!hasCargo)('Rust target parity with PHP', () => {
 		expect(server).toContain("pub double: Box<dyn Fn(f64) -> f64 + 'a>,");
 		const types = await readFile(join(views, 'types.rs'), 'utf8');
 		expect(types).toContain('pub enum ExprsVariant {');
-		expect(types).toContain(
+		// Without rust: { serde: true }, types convert through xph::Data only.
+		expect(types).not.toContain('serde');
+		expect(types).toContain('impl ::xph::FromData for ImageOrText {');
+		expect(types).toContain('impl ::xph::ToData for ExprsVariant {');
+		const serdeTypes = await readFile(
+			join(root, 'rust-serde', 'app', 'src', 'views', 'types.rs'),
+			'utf8',
+		);
+		expect(serdeTypes).toContain('impl ::xph::FromData for ImageOrText {');
+		expect(serdeTypes).toContain(
 			'#[serde(rename = "data-x", default, skip_serializing_if = "Option::is_none")]',
 		);
-		expect(types).toContain(
+		expect(serdeTypes).toContain(
 			'#[serde(crate = "::xph::serde", tag = "kind")]\npub enum ImageOrText {',
 		);
-		expect(types).toContain('\t#[serde(rename = "image")]\n\tImage(Image),');
-		expect(types).toContain('#[serde(crate = "::xph::serde", untagged)]');
-		expect(types).toContain('\t#[serde(flatten)]\n\tpub extra: ::xph::IndexMap<String, String>,');
-		const tagged = await readFile(join(views, 'tagged.rs'), 'utf8');
+		expect(serdeTypes).toContain('\t#[serde(rename = "image")]\n\tImage(Image),');
+		expect(serdeTypes).toContain('#[serde(crate = "::xph::serde", untagged)]');
+		expect(serdeTypes).toContain(
+			'\t#[serde(flatten)]\n\tpub extra: ::xph::IndexMap<String, String>,',
+		);
+		const tagged = await readFile(
+			join(root, 'rust-serde', 'app', 'src', 'views', 'tagged.rs'),
+			'utf8',
+		);
 		expect(tagged).toContain('\t#[serde(flatten)]\n\tpub extra: ::xph::IndexMap<String, String>,');
 		const mod = await readFile(join(views, 'mod.rs'), 'utf8');
 		expect(mod).toContain('pub static MANIFEST: ::xph::Manifest');
@@ -445,7 +541,9 @@ describe('Rust target compilation', () => {
 	it('names fields in snake case and keeps JSON names', async () => {
 		const result = await rust(
 			'---\nexport interface Props { pageTitle: string; type: string; "aria-label"?: string }\n---\n<p title={props.type} aria-label={props["aria-label"]}>{props.pageTitle}</p>',
+			{ rust: { serde: true } },
 		);
+		expect(result.rust!.code).toContain('::xph::de::field(&mut __xph_map, "pageTitle")');
 		expect(result.diagnostics).toEqual([]);
 		expect(result.rust!.code).toContain(
 			'#[serde(rename = "pageTitle")]\n\tpub page_title: String,',

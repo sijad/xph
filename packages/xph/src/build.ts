@@ -11,9 +11,9 @@ import {
 import { dirname, resolve, relative, sep, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { build as bundle } from 'esbuild';
+import { build as bundle } from 'rolldown';
 import { compile } from './compiler.js';
-import { esbuildInputs } from './context.js';
+import { bundleInputs, cssPlugin, errorInputs } from './bundle.js';
 import { componentImports, type ComponentBinding } from './components.js';
 import { analyzePHPBatch } from './php.js';
 import { phpLiteral } from './contracts.js';
@@ -180,6 +180,7 @@ async function buildProject(
 				: await compile(source, {
 						filename: file,
 						target: config.target,
+						rust: config.rust,
 						deferScripts: true,
 						components: bindings,
 						scopeId: id(file),
@@ -215,53 +216,53 @@ async function buildProject(
 			if (asset.type === 'js')
 				entries.set(`entry-${entries.size}`, { file, content: asset.content });
 	if (entries.size && !diagnostics.some((d) => d.severity === 'error')) {
+		const browserInputs = new Set<string>();
 		try {
 			const output = await bundle({
-				entryPoints: [...entries.keys()],
-				outdir: resolve(root, '.xph-browser'),
-				entryNames: '[name]-[hash]',
-				chunkNames: 'shared-[hash]',
-				bundle: true,
-				splitting: true,
-				format: 'esm',
+				input: Object.fromEntries([...entries.keys()].map((key) => [key, '\0' + key])),
 				platform: 'browser',
-				minify: true,
-				write: false,
-				metafile: true,
 				logLevel: 'silent',
 				plugins: [
 					{
 						name: 'xph-browser',
-						setup(plugin) {
-							plugin.onResolve({ filter: /^entry-\d+$/ }, (args) =>
-								args.kind === 'entry-point'
-									? { path: args.path, namespace: 'xph-browser' }
-									: undefined,
-							);
-							plugin.onLoad({ filter: /.*/, namespace: 'xph-browser' }, (args) => {
-								const entry = entries.get(args.path)!;
-								return { contents: entry.content, loader: 'ts', resolveDir: dirname(entry.file) };
-							});
+						resolveId(source, importer) {
+							if (/^\0entry-\d+$/.test(source)) return source;
+							// Entries resolve their imports from their component's directory.
+							const entry = importer?.startsWith('\0') && entries.get(importer.slice(1));
+							if (entry) return this.resolve(source, entry.file, { skipSelf: true });
+						},
+						load(id) {
+							const entry = id.startsWith('\0') && entries.get(id.slice(1));
+							if (entry) return { code: entry.content, moduleType: 'ts' };
 						},
 					},
+					cssPlugin(browserInputs),
 				],
+				write: false,
+				output: {
+					format: 'esm',
+					minify: true,
+					entryFileNames: '[name]-[hash].js',
+					chunkFileNames: 'shared-[hash].js',
+					assetFileNames: '[name]-[hash][extname]',
+				},
 			});
-			inputs.push(...esbuildInputs(output));
+			inputs.push(...bundleInputs(output));
 			for (const [file, result] of components)
 				components.set(file, { ...result, assets: result.assets.filter((a) => a.type !== 'js') });
-			for (const asset of output.outputFiles) {
-				const filename = relative(resolve(root, '.xph-browser'), asset.path);
+			for (const asset of output.output) {
+				const filename = asset.fileName;
 				const key = filename.match(/^(entry-\d+)-/)?.[1];
 				const file = key ? entries.get(key)!.file : entries.values().next().value!.file;
 				components.get(file)!.assets.push({
 					type: filename.endsWith('.css') ? 'css' : 'js',
 					filename,
-					content: asset.text,
+					content: asset.type === 'chunk' ? asset.code : String(asset.source),
 					...(key ? {} : { imported: true }),
 				});
 			}
 		} catch (error) {
-			inputs.push(...esbuildInputs(error));
+			inputs.push(...errorInputs(error));
 			diagnostics.push({
 				source: 'xph',
 				severity: 'error',
@@ -270,6 +271,7 @@ async function buildProject(
 				message: `Asset: ${(error as Error).message}`,
 			});
 		}
+		inputs.push(...browserInputs);
 	}
 	if (rust) {
 		// Rust output is checked by rustc when the application builds.

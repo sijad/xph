@@ -1,6 +1,7 @@
 import { basename, resolve } from 'node:path';
 import { parseTemplate, templateChildren, type TemplateNode, type TemplateRoot } from './astro.js';
-import { evaluateBuildTime, serializable } from './build-time.js';
+import { evaluateBuildTime } from './build-time.js';
+import { serializable } from './literal.js';
 import { emptyContract, phpLiteral } from './contracts.js';
 import { addInputs, hash, type CompileContext } from './context.js';
 import { emitPHP, isInert } from './emit-php.js';
@@ -24,7 +25,8 @@ import type { CompileOptions, CompileResult, Diagnostic } from './types.js';
  * Compile one component. The stages are:
  * 1. extract `<script is:server>` PHP and parse the masked template;
  * 2. analyze the frontmatter into a virtual TypeScript prefix and Props/Server contracts;
- * 3. type-check every template expression in one virtual file and run build-time code;
+ * 3. type-check every template expression in one virtual file and run build-time code
+ *    (only for frontmatter outside the literal tier, or template calls to frontmatter functions);
  * 4. extract and scope styles and scripts;
  * 5. lower the template to IR, then emit PHP.
  */

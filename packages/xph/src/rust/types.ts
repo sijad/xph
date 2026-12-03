@@ -18,7 +18,7 @@ export type RT =
 	/**
 	 * A union of different object or array types. With `tag`, a property whose literal value
 	 * tells the variants apart, it is an internally tagged enum and the variants' structs
-	 * omit the tag; otherwise serde picks the first variant that matches.
+	 * omit the tag; otherwise the first variant that converts is taken.
 	 */
 	| { k: 'union'; variants: Variant[]; tag?: string; name?: string; hint: string }
 	| { k: 'fn'; params: { name: string; rt: RT }[]; returns: RT }
@@ -193,7 +193,7 @@ export class RustTypes {
 			case 'unit':
 				return '()';
 			case 'json':
-				return '::xph::serde_json::Value';
+				return '::xph::Data';
 			case 'scalar':
 				return '::xph::Scalar';
 			case 'option':

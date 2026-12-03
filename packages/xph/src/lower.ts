@@ -609,7 +609,17 @@ export class Lowering {
 					);
 			}
 		}
-		return expressions.emit(node);
+		return this.orderedSpread(node, type, component, expressions.emit(node));
+	}
+
+	/**
+	 * Order a spread object like the Rust target serializes its struct: declared properties
+	 * first, in declaration order. Unions and object literals spread as they are.
+	 */
+	protected orderedSpread(node: ts.Expression, type: ts.Type, component: boolean, code: string) {
+		if (component || type.isUnion() || ts.isObjectLiteralExpression(node)) return code;
+		const keys = type.getProperties().map((p) => p.getName());
+		return keys.length ? `\\Xph\\ordered(${code}, ${phpLiteral(keys)})` : code;
 	}
 
 	protected classCode(node: ts.Expression): string {

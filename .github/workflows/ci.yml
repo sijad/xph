@@ -32,6 +32,12 @@ jobs:
       - name: Rust runtime
         working-directory: packages/xph-rust
         run: cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+      - name: Rust build helper
+        working-directory: packages/xph-build
+        run: cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+      - name: Rust example
+        working-directory: examples/rust-basic
+        run: cargo fmt --check && cargo clippy -- -D warnings && cargo run -- --print
 
   release:
     needs: release-check

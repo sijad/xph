@@ -6,3 +6,6 @@ publish = false
 
 [dependencies]
 xph = { path = "../../packages/xph-rust" }
+
+[build-dependencies]
+xph-build = { path = "../../packages/xph-build" }
