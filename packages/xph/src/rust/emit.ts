@@ -21,6 +21,9 @@ type Element = Extract<IR, { kind: 'element' }>;
 
 const MARKUP = /__xph_markup_(\d+)__/g;
 const SERVER_FN = '__xph_server';
+/** Comments around the `<script is:server>` code in a generated module. */
+export const SERVER_BLOCK_START = '// <xph:server>';
+export const SERVER_BLOCK_END = '// </xph:server>';
 
 /**
  * Emit a component module: `Props` (and `Server`) structs, a `render_into` function that
@@ -343,7 +346,10 @@ export function emitRust(
 		const lt = serverLifetime ? "<'a>" : '';
 		rust += `#[allow(clippy::needless_return)]\nfn ${SERVER_FN}${lt}(props: &${lt ? "'a " : ''}Props) -> ${serverLifetime ? "Server<'a>" : 'Server'} {\n`;
 		rust += `\t#[allow(unused_imports)]\n\tuse super::types;\n`;
-		rust += (block?.code ?? '\tunreachable!()') + '\n}\n\n';
+		// The markers let xph lsp splice an edited block into the generated module.
+		rust += block
+			? `\t${SERVER_BLOCK_START}\n${block.code}\n\t${SERVER_BLOCK_END}\n}\n\n`
+			: '\tunreachable!()\n}\n\n';
 	}
 	rust += `/// Render the component into \`out\`.\n`;
 	rust += `pub fn render_into(props: &Props, slots: &::xph::Slots<'_>, out: &mut ::xph::Out) -> ::xph::Result<()> {\n`;

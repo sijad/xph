@@ -14,5 +14,8 @@ export {
 	extractServerScript,
 } from './source.js';
 export { targetOf } from './targets.js';
+export { outDirOf } from './build.js';
+export { moduleName as rustModuleName } from './rust/types.js';
+export { SERVER_BLOCK_END, SERVER_BLOCK_START } from './rust/emit.js';
 export type { ServerBlockLanguage, TargetBackend, Manifest } from './target.js';
 export type * from './types.js';

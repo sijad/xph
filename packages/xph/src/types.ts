@@ -38,8 +38,21 @@ export interface Asset {
 export type ScopedStyleStrategy = 'where' | 'class' | 'attribute';
 /** The language components compile to. */
 export type Target = 'php' | 'rust';
+/** An external language server that xph lsp runs and proxies for `<script is:server>` code. */
+export interface LanguageServerOptions {
+	command: string;
+	args?: string[];
+	initializationOptions?: Record<string, unknown>;
+	settings?: Record<string, unknown>;
+}
 /** Options of the Rust target. */
 export interface RustOptions {
+	/**
+	 * Proxy rust-analyzer for server blocks in xph lsp, for example `{ command: 'rust-analyzer' }`.
+	 * It overlays each component's generated module in the crate, so the crate must have been
+	 * built once. Off by default: it runs a second rust-analyzer beside the editor's.
+	 */
+	languageServer?: LanguageServerOptions;
 	/**
 	 * Also derive serde's `Serialize`/`Deserialize` on generated types, for code that needs
 	 * the traits on the types themselves, such as axum's `Json<Props>`. Requires the `serde`
@@ -144,10 +157,5 @@ export interface Config {
 	assetBase?: string;
 	php?: string;
 	/** Optional PHP language server, for example Intelephense over stdio. */
-	phpLanguageServer?: {
-		command: string;
-		args?: string[];
-		initializationOptions?: Record<string, unknown>;
-		settings?: Record<string, unknown>;
-	};
+	phpLanguageServer?: LanguageServerOptions;
 }

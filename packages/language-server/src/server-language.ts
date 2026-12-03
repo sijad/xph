@@ -1,6 +1,7 @@
 import type { CompileResult, Config, Target } from 'xph';
 import { targetOf } from 'xph';
 import { PHPClient } from './php.js';
+import { RustClient } from './rust.js';
 
 type Point = { line: number; character: number };
 type Range = { start: Point; end: Point };
@@ -52,8 +53,12 @@ const languages: Record<Target, ServerLanguage> = {
 		unavailable:
 			'No PHP language server is configured or detected by the editor. Configure phpLanguageServer in xph.config.ts or install an editor-supported PHP backend. PHP contents are preserved exactly.',
 	},
-	// Rust blocks compile into the application crate, where rust-analyzer already sees them.
-	rust: { client: () => undefined },
+	rust: {
+		// Opt-in: it runs a second rust-analyzer beside the editor's.
+		client: (config, host) =>
+			config.rust?.languageServer &&
+			new RustClient(config, config.rust.languageServer, host.rootUri, host.diagnostics, host.log),
+	},
 };
 
 export const serverLanguage = (config: Config): ServerLanguage =>

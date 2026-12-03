@@ -169,6 +169,25 @@ Field names are snake case (`itemCount` becomes `item_count`). Server methods ar
 closures (`Box<dyn Fn(String) -> String + 'a>`) that may borrow `props`; annotate their
 parameter types. Shared types are available as `types::Name` inside the block.
 
+### Editor support
+
+`xph lsp` can proxy rust-analyzer for server blocks: completion, hover, go-to-definition and
+diagnostics, with the crate's types, imports and dependencies. It is opt-in, because it runs a
+second rust-analyzer beside your editor's:
+
+```ts
+export default {
+	target: 'rust',
+	rust: { languageServer: { command: 'rust-analyzer' } },
+};
+```
+
+The client overlays the component's generated module with the block you are editing, so build
+the crate once first. It finds the module in `outDir` or, with `xph-build`, in cargo's
+`OUT_DIR`. rust-analyzer does not report diagnostics for files under `target/`, so with
+`xph-build` you get completion, hover and definitions; `cargo build` still reports errors.
+Server blocks are not formatted.
+
 ## Types
 
 Props and Server contracts map to Rust types:
@@ -225,4 +244,3 @@ components it passed through. The differences that remain:
   converts `item`, and the callback converts it into its parameter type, so a missing
   non-optional argument is an error.
 - The `debug` option has no effect, so render errors carry no source locations.
-- The language server checks templates but does not provide Rust IntelliSense in server blocks.
