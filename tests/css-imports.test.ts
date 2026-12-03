@@ -53,3 +53,27 @@ it('reports missing stylesheets and rejects CSS bindings', async () => {
 		).toBe(true);
 	}
 });
+
+it('bundles CSS that component scripts reach only through dynamic imports', async () => {
+	const root = await mkdtemp(join(tmpdir(), 'xph-css-dynamic-'));
+	try {
+		await mkdir(join(root, 'src'));
+		await writeFile(
+			join(root, 'src/Page.xph'),
+			`<p>Hello</p>\n<script>\nimport('./modal.ts').then((m) => m.open());\n</script>`,
+		);
+		await writeFile(
+			join(root, 'src/modal.ts'),
+			`import './modal.css';\nexport function open() { document.body.dataset.modal = '1'; }`,
+		);
+		await writeFile(join(root, 'src/modal.css'), '.modal { color: red }');
+		const result = await createBuilder({ root })({ skipPhpCheck: true });
+		expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+		const css = [...result.components.values()]
+			.flatMap((c) => c.assets)
+			.filter((a) => a.type === 'css');
+		expect(css.map((a) => a.content).join('')).toContain('.modal{color:red}');
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});

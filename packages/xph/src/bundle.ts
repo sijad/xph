@@ -86,7 +86,7 @@ export function minifyCSS(code: string, filename: string): string {
 /**
  * Rolldown no longer bundles CSS: this plugin bundles each imported stylesheet with
  * Lightning CSS and emits one `[entry].css` asset per entry chunk holding the CSS that
- * chunk reaches through its static imports.
+ * chunk reaches through its static and dynamic imports.
  */
 export function cssPlugin(inputs: Set<string>): Plugin {
 	const styles = new Map<string, string>();
@@ -106,10 +106,12 @@ export function cssPlugin(inputs: Set<string>): Plugin {
 				if (!chunk.isEntry) continue;
 				const seen = new Set<string>();
 				const css = new Set<string>();
-				const visit = (c: OutputChunk) => {
-					if (seen.has(c.fileName)) return;
+				const visit = (c: OutputChunk | undefined) => {
+					// External imports have no chunk in this bundle.
+					if (!c || seen.has(c.fileName)) return;
 					seen.add(c.fileName);
-					for (const file of c.imports) visit(chunks.get(file)!);
+					// Lazily loaded chunks' CSS goes in the entry's stylesheet too: nothing loads it later.
+					for (const file of [...c.imports, ...c.dynamicImports]) visit(chunks.get(file));
 					// Stylesheet stand-ins render no code, so chunks don't list them: find them as imports.
 					for (const id of c.moduleIds)
 						for (const imported of this.getModuleInfo(id)?.importedIds ?? [])
