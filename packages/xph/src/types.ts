@@ -96,7 +96,8 @@ export interface CompileResult {
 	runtime?: string;
 }
 export type IR =
-	| { kind: 'php'; code: string; start: number; end: number }
+	/** Target statements that run before the next node, such as a local binding. */
+	| { kind: 'statement'; code: string; start: number; end: number }
 	| { kind: 'slot-callback'; parameters: string[]; children: IR[]; start: number; end: number }
 	| { kind: 'text'; value: string; start: number; end: number }
 	| { kind: 'expression'; code: string; start: number; end: number }

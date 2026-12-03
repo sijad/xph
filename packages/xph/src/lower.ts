@@ -8,7 +8,6 @@ import {
 	type TemplateElement,
 	type TemplateNode,
 } from './astro.js';
-import { phpLiteral } from './contracts.js';
 import { ReportedError, type ExpressionInput, type Expressions } from './expressions.js';
 import { isFragment, type Frontmatter } from './frontmatter.js';
 import { expressionLength, type ServerBlock } from './source.js';
@@ -18,7 +17,7 @@ import type { IR } from './types.js';
 
 type Range = { start: number; end: number };
 type Attribute = Extract<IR, { kind: 'element' }>['attributes'][number];
-/** A JSX value lowered into a PHP closure, called where the markup is used as a value. */
+/** A JSX value lowered into a helper, rendered where the markup is used as a value. */
 export interface MarkupHelper {
 	name: string;
 	nodes: IR[];
@@ -115,8 +114,12 @@ export function isDynamicTag(ctx: CompileContext, fm: Frontmatter, name: string)
 	);
 }
 
-/** Lower the template and its JSX expressions to the IR consumed by the PHP emitter. */
-export class Lowering {
+/** Lower the template and its JSX expressions to the IR a target emits. */
+/**
+ * Template lowering: walks the template and its JSX expressions into IR, validating what every
+ * target supports. Subclasses supply the target code inside the IR.
+ */
+export abstract class Lowering {
 	readonly markupHelpers: MarkupHelper[] = [];
 	protected markupCache = new Map<ts.Node, string>();
 
@@ -141,24 +144,34 @@ export class Lowering {
 		return isFragment(this.ctx, this.fm, name);
 	}
 
-	/** A target literal. */
-	protected literal(value: unknown): string {
-		return phpLiteral(value);
-	}
-
+	/** A target literal of a value known at compile time. */
+	protected abstract literal(value: unknown): string;
 	/** An SVG import's root attributes, as an attribute group that later attributes override. */
-	protected svgDefaults(attributes: { name: string; value: string | true }[]): string {
-		return (
-			'[' +
-			attributes.map((a) => `${phpLiteral(a.name)} => ${phpLiteral(a.value)}`).join(', ') +
-			']'
-		);
-	}
-
-	/** Merge attribute groups; see attributeProps(). */
-	protected attributeProps(attributes: Attribute[], scopedClass?: string): string {
-		return attributeProps(attributes, scopedClass);
-	}
+	protected abstract svgDefaults(attributes: { name: string; value: string | true }[]): string;
+	/** Attribute groups and spreads merged in source order, with an optional scoped class. */
+	abstract attributeProps(attributes: Attribute[], scopedClass?: string): string;
+	/**
+	 * Keep the left operand of `a && <b/>` in a local: the branch renders it when it
+	 * short-circuits. `setup` holds statements that run before the branch.
+	 */
+	protected abstract logicalTest(n: ts.BinaryExpression): {
+		setup: string[];
+		test: string;
+		value: string;
+	};
+	/** JSX used as a value, such as a prop: lowered into a markup helper, referenced by the returned code. */
+	protected abstract markupValue(
+		node: ts.JsxElement | ts.JsxSelfClosingElement | ts.JsxFragment,
+	): string;
+	/** A spread object's code, ordered like the target serializes declared properties. */
+	protected abstract orderedSpread(
+		node: ts.Expression,
+		type: ts.Type,
+		component: boolean,
+		code: string,
+	): string;
+	/** A `class:list` value: strings, arrays, conditionals and class → condition objects. */
+	protected abstract classCode(node: ts.Expression): string;
 
 	/** A literal whose value is known, so emission can serialize it statically. */
 	constantCode(value: unknown) {
@@ -415,12 +428,12 @@ export class Lowering {
 		};
 	}
 
-	/** PHP for an attribute expression: class lists, style objects, component props, or scalars. */
+	/** Target code for an attribute expression: class lists, style objects, component props, or scalars. */
 	protected attributeCode(
 		name: string,
 		expression: ts.Expression,
 		component: boolean,
-		// The element or component name; the PHP target does not need it.
+		// The element or component name, for targets that type props.
 		_element?: string,
 	) {
 		if (name === 'class:list') return this.classCode(expression);
@@ -453,7 +466,7 @@ export class Lowering {
 				n.operatorToken.kind === ts.SyntaxKind.BarBarToken)
 		) {
 			// `a && <b/>` renders the left operand's value when it short-circuits, so keep
-			// it in a local: `if (truthy($v = a)) { <b/> } else { echo $v }`.
+			// it in a local: `if (truthy(v = a)) { <b/> } else { render v }`.
 			const and = n.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken;
 			const { setup, test, value } = this.logicalTest(n);
 			const constant = expressions.staticValue(n.left);
@@ -463,7 +476,7 @@ export class Lowering {
 			];
 			const right = this.expressionIR(n.right);
 			return [
-				...setup.map((code): IR => ({ kind: 'php', code, ...r })),
+				...setup.map((code): IR => ({ kind: 'statement', code, ...r })),
 				{ kind: 'branch', test, yes: and ? right : left, no: and ? left : right, ...r },
 			];
 		}
@@ -538,40 +551,10 @@ export class Lowering {
 		return [{ kind: 'expression', code: expressions.scalar(n), ...r }];
 	}
 
-	/**
-	 * Keep the left operand of `a && <b/>` in a local: the branch renders it when it
-	 * short-circuits. `setup` holds statements that run before the branch.
-	 */
-	protected logicalTest(n: ts.BinaryExpression): { setup: string[]; test: string; value: string } {
-		const value = '$__xph_logical_' + n.getStart();
-		return {
-			setup: [],
-			test: '\\Xph\\truthy(' + value + ' = ' + this.expressions.emit(n.left) + ')',
-			value,
-		};
-	}
-
 	protected jsxChild(n: ts.JsxChild): IR[] {
 		if (ts.isJsxText(n)) return [{ kind: 'text', value: n.text, ...this.expressions.range(n) }];
 		if (ts.isJsxExpression(n)) return n.expression ? this.expressionIR(n.expression) : [];
 		return this.expressionIR(n as ts.Expression);
-	}
-
-	/** Lower JSX used as a value (e.g. a prop) into a helper closure and return its call. */
-	protected markupValue(node: ts.JsxElement | ts.JsxSelfClosingElement | ts.JsxFragment) {
-		const cached = this.markupCache.get(node);
-		if (cached) return cached;
-		const parameters: string[] = [];
-		for (let parent: ts.Node | undefined = node.parent; parent; parent = parent.parent)
-			if (ts.isArrowFunction(parent))
-				for (const parameter of parent.parameters)
-					parameters.push(this.expressions.parameterName(parameter));
-		const nodes = this.expressionIR(node);
-		const name = '__xph_markup_' + this.markupHelpers.length;
-		this.markupHelpers.push({ name, nodes, parameters });
-		const call = `$${name}($props, $server, $slot${parameters.map((p) => ', $' + p).join('')})`;
-		this.markupCache.set(node, call);
-		return call;
 	}
 
 	protected spread(node: ts.Expression, component: boolean): string {
@@ -612,41 +595,6 @@ export class Lowering {
 		return this.orderedSpread(node, type, component, expressions.emit(node));
 	}
 
-	/**
-	 * Order a spread object like the Rust target serializes its struct: declared properties
-	 * first, in declaration order. Unions and object literals spread as they are.
-	 */
-	protected orderedSpread(node: ts.Expression, type: ts.Type, component: boolean, code: string) {
-		if (component || type.isUnion() || ts.isObjectLiteralExpression(node)) return code;
-		const keys = type.getProperties().map((p) => p.getName());
-		return keys.length ? `\\Xph\\ordered(${code}, ${phpLiteral(keys)})` : code;
-	}
-
-	protected classCode(node: ts.Expression): string {
-		const { expressions } = this;
-		const { checker } = expressions;
-		if (ts.isParenthesizedExpression(node)) return this.classCode(node.expression);
-		if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
-			return expressions.emit(node);
-		if (expressions.foldConstants && typeof expressions.staticValue(node)?.value === 'string')
-			return expressions.emit(node);
-		if (ts.isArrayLiteralExpression(node))
-			return (
-				'\\Xph\\classList([' +
-				node.elements.map((item) => this.classCode(item as ts.Expression)).join(', ') +
-				'])'
-			);
-		if (ts.isConditionalExpression(node))
-			return `(${expressions.condition(node.condition)} ? ${this.classCode(node.whenTrue)} : ${this.classCode(node.whenFalse)})`;
-		// Objects map class names to conditions; arrays and scalars are class values.
-		const type = checker.getTypeAtLocation(node);
-		const types = type.isUnion() ? type.types : [type];
-		const list = (t: ts.Type) => checker.isArrayType(t) || checker.isTupleType(t);
-		const object =
-			!types.some(list) && types.some((t) => !!(t.flags & ts.TypeFlags.Object) && !list(t));
-		return `\\Xph\\classList(${expressions.emit(node)}, ${object ? 'true' : 'false'})`;
-	}
-
 	protected scopeAttributes(attributes: Attribute[]) {
 		const { strategy, scopeAttribute, scopeClass } = this.ctx;
 		if (strategy === 'attribute') {
@@ -682,33 +630,6 @@ export class Lowering {
 	}
 }
 
-/** PHP for an attribute array: named groups and spreads merged in source order. */
-export function attributeProps(attributes: Attribute[], scopedClass?: string): string {
-	const groups: string[] = [];
-	let named: string[] = [];
-	const flush = () => {
-		if (named.length) groups.push('[' + named.join(', ') + ']');
-		named = [];
-	};
-	for (const a of attributes) {
-		if (a.name === undefined) {
-			flush();
-			groups.push(a.code);
-		} else named.push(phpLiteral(a.name) + ' => ' + a.code);
-	}
-	flush();
-	const classList = attributes.some((a) => a.name === 'class:list');
-	if (scopedClass !== undefined) {
-		if (classList)
-			return `\\Xph\\scopedClassProps(${phpLiteral(scopedClass)}, ${groups.join(', ')})`;
-		return `\\Xph\\classProps(${[...groups, "['class:list' => " + phpLiteral(scopedClass) + ']'].join(', ')})`;
-	}
-	if (classList) return '\\Xph\\classProps(' + groups.join(', ') + ')';
-	if (groups.length === 0) return '[]';
-	if (groups.length === 1) return groups[0];
-	return '\\Xph\\mergeProps(' + groups.join(', ') + ')';
-}
-
 /** Collapse whitespace in static text, except opaque text and whitespace-sensitive elements. */
 export function compressWhitespace(nodes: IR[], opaque: Set<number>) {
 	for (const node of nodes) {
@@ -721,7 +642,7 @@ export function compressWhitespace(nodes: IR[], opaque: Set<number>) {
 		} else if (node.kind === 'branch') {
 			compressWhitespace(node.yes, opaque);
 			compressWhitespace(node.no, opaque);
-		} else if (node.kind !== 'expression' && node.kind !== 'php')
+		} else if (node.kind !== 'expression' && node.kind !== 'statement')
 			compressWhitespace(node.children, opaque);
 	}
 }
@@ -755,4 +676,19 @@ export function validateSlots(
 			validateSlots(node.no, error);
 		} else if (node.kind === 'loop' || node.kind === 'slot') validateSlots(node.children, error);
 	}
+}
+
+/** A component that renders nothing, so callers can skip loading and calling it. */
+export function isInert(nodes: IR[], options: CompileContext['options']): boolean {
+	return nodes.every((n) => {
+		if (n.kind === 'text') return n.value === '';
+		if (n.kind !== 'element' || n.html !== undefined || n.tag) return false;
+		if (n.fragment) return isInert(n.children, options);
+		return (
+			!!n.component &&
+			!n.attributes.length &&
+			!n.children.length &&
+			Object.values(options.components ?? {}).some((c) => c.id === n.component && c.renderless)
+		);
+	});
 }

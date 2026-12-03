@@ -3,7 +3,6 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import { build as bundle } from 'rolldown';
 import { bundleInputs, errorInputs } from './bundle.js';
-import { phpLiteral } from './contracts.js';
 import { addInputs, type CompileContext } from './context.js';
 import { serializable } from './literal.js';
 import type { Expressions } from './expressions.js';
@@ -126,18 +125,16 @@ export async function evaluateBuildTime(
 		});
 		vm.runInContext(output.output[0].code, context, { timeout: TIMEOUT });
 		for (const [index, node] of calls.entries()) {
-			let cached: string | undefined;
 			// Calls run on first emission, in lowering order, and never twice: a helper may
 			// mutate an object exported by the frontmatter.
 			expressions.buildTimeCalls.set(node, () => {
-				if (cached !== undefined) return cached;
+				if (expressions.buildTimeValues.has(node)) return;
 				try {
 					const value = vm.runInContext(`__xphCalls[${index}]()`, context, { timeout: TIMEOUT });
 					serializable(value);
 					expressions.buildTimeValues.set(node, { value: structuredClone(value) });
-					return (cached = phpLiteral(value));
 				} catch (e) {
-					return expressions.fail(node, `Build-time call: ${(e as Error).message}`);
+					expressions.fail(node, `Build-time call: ${(e as Error).message}`);
 				}
 			});
 		}

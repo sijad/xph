@@ -103,7 +103,7 @@ export function emitRust(
 			} else if (n.kind === 'branch') {
 				validateStaticAttributes(n.yes);
 				validateStaticAttributes(n.no);
-			} else if (n.kind !== 'text' && n.kind !== 'expression' && n.kind !== 'php')
+			} else if (n.kind !== 'text' && n.kind !== 'expression' && n.kind !== 'statement')
 				validateStaticAttributes(n.children);
 		}
 	}
@@ -311,7 +311,7 @@ export function emitRust(
 					} else line(`slots.render(out, ${rustString(name)}, &[])?;`);
 					break;
 				}
-				case 'php':
+				case 'statement':
 					line(code(n.code));
 					break;
 				case 'element':

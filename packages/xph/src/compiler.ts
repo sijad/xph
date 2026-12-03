@@ -2,12 +2,17 @@ import { resolve } from 'node:path';
 import { parseTemplate, templateChildren, type TemplateNode, type TemplateRoot } from './astro.js';
 import { evaluateBuildTime } from './build-time.js';
 import { serializable } from './literal.js';
-import { emptyContract, phpLiteral } from './contracts.js';
+import { emptyContract } from './contracts.js';
 import { addInputs, hash, type CompileContext } from './context.js';
-import { isInert } from './php/emit.js';
 import { ReportedError } from './expressions.js';
 import { analyzeFrontmatter } from './frontmatter.js';
-import { compressWhitespace, gatherExpressions, isDynamicTag, validateSlots } from './lower.js';
+import {
+	compressWhitespace,
+	gatherExpressions,
+	isDynamicTag,
+	isInert,
+	validateSlots,
+} from './lower.js';
 import { extractServerScript } from './source.js';
 import { Assets } from './styles.js';
 import { targetOf } from './targets.js';
@@ -15,7 +20,7 @@ import type { CompileOptions, CompileResult, Diagnostic } from './types.js';
 
 /**
  * Compile one component. The stages are:
- * 1. extract `<script is:server>` PHP and parse the masked template;
+ * 1. extract the `<script is:server>` block and parse the masked template;
  * 2. analyze the frontmatter into a virtual TypeScript prefix and Props/Server contracts;
  * 3. type-check every template expression in one virtual file and run build-time code
  *    (only for frontmatter outside the literal tier, or template calls to frontmatter functions);
@@ -103,10 +108,6 @@ export async function compile(
 	);
 	const constants = await evaluateBuildTime(ctx, fm, expressions);
 	expressions.constants = constants;
-	expressions.constantLiteral = (name) => {
-		serializable(constants[name]);
-		return phpLiteral(constants[name]);
-	};
 	result.virtual = { code: expressions.code, mappings: expressions.mappings };
 	diagnostics.push(...expressions.diagnostics);
 

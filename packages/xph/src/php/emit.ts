@@ -1,10 +1,11 @@
 import { basename } from 'node:path';
 import { phpDoc, phpLiteral } from '../contracts.js';
 import { attributeKind, escapeHTML, staticAttribute } from '../static-html.js';
-import { attributeProps, type MarkupHelper } from '../lower.js';
+import type { MarkupHelper } from '../lower.js';
+import { attributeProps } from './lower.js';
 import { lineAt, position, type ServerBlock } from '../source.js';
 import type { CompileContext } from '../context.js';
-import type { Expressions } from '../expressions.js';
+import type { PhpExpressions } from './expressions.js';
 import type { IR } from '../types.js';
 
 type Range = { start: number; end: number };
@@ -29,7 +30,7 @@ const helperReferences = (() => {
 			for (const n of list)
 				switch (n.kind) {
 					case 'expression':
-					case 'php':
+					case 'statement':
 						scan(n.code);
 						break;
 					case 'branch':
@@ -70,7 +71,7 @@ export function emitPHP(
 	ctx: CompileContext,
 	ir: IR[],
 	markupHelpers: MarkupHelper[],
-	expressions: Expressions,
+	expressions: PhpExpressions,
 	block: ServerBlock | undefined,
 ): string {
 	const { source, options, debug, result, error } = ctx;
@@ -241,7 +242,7 @@ export function emitPHP(
 			} else if (n.kind === 'branch') {
 				validateStaticAttributes(n.yes);
 				validateStaticAttributes(n.no);
-			} else if (n.kind !== 'text' && n.kind !== 'expression' && n.kind !== 'php')
+			} else if (n.kind !== 'text' && n.kind !== 'expression' && n.kind !== 'statement')
 				validateStaticAttributes(n.children);
 		}
 	}
@@ -388,7 +389,7 @@ export function emitPHP(
 					append('\n');
 					break;
 				}
-				case 'php':
+				case 'statement':
 					append(n.code + '\n', n);
 					break;
 				case 'element':
@@ -432,19 +433,4 @@ export function emitPHP(
 	emit(ir);
 	append(closeBuffered(';\n'));
 	return php;
-}
-
-/** A component that renders nothing, so callers can skip loading and calling it. */
-export function isInert(nodes: IR[], options: CompileContext['options']): boolean {
-	return nodes.every((n) => {
-		if (n.kind === 'text') return n.value === '';
-		if (n.kind !== 'element' || n.html !== undefined || n.tag) return false;
-		if (n.fragment) return isInert(n.children, options);
-		return (
-			!!n.component &&
-			!n.attributes.length &&
-			!n.children.length &&
-			Object.values(options.components ?? {}).some((c) => c.id === n.component && c.renderless)
-		);
-	});
 }

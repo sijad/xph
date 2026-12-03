@@ -101,11 +101,6 @@ export class RustExpressions extends Expressions {
 		return `__xph_${name}${this.counter++}`;
 	}
 
-	// The base class's PHP emission is replaced by typed Rust emission.
-	protected override emitDynamic(n: ts.Expression): string {
-		return this.typed(n).code;
-	}
-
 	override emit(n: ts.Expression): string {
 		return this.typed(n).code;
 	}
