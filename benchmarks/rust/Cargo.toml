@@ -8,7 +8,7 @@ publish = false
 [workspace]
 
 [dependencies]
-xph = { path = "../../packages/xph-rust" }
+xph = { path = "../../packages/xph-rust", features = ["serde"] }
 serde_json = "1"
 # Configured as Laravel for Rust configures its default HTML views.
 minijinja = { version = "2", features = ["json", "loop_controls", "preserve_order"] }

@@ -15,13 +15,14 @@ use http::{HeaderMap, Method, Uri};
 use inertia::{Config, Inertia, Request, ssr::HttpGateway};
 use minijinja::{AutoEscape, Environment, Output, State, UndefinedBehavior, Value};
 use serde_json::json;
-use xph::Component;
+use xph::{Component, Data, FromData};
 
 type Render = Box<dyn Fn() -> String>;
 
 /// Typed props for a component, deserialized once like a handler's data, and its render.
 fn xph<C: Component + 'static>(data: &serde_json::Value) -> Render {
-    let props: C::Props = serde_json::from_value(data.clone()).expect("valid fixture props");
+    let data: Data = serde_json::from_value(data.clone()).expect("fixture data");
+    let props = C::Props::from_data(data).expect("valid fixture props");
     Box::new(move || C::render(&props).expect("xph render").into())
 }
 
