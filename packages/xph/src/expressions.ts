@@ -88,8 +88,10 @@ export class Expressions {
 			if (!right) return;
 			const a = left.value,
 				b = right.value;
-			if (op === ts.SyntaxKind.EqualsEqualsEqualsToken) return known(a === b);
-			if (op === ts.SyntaxKind.ExclamationEqualsEqualsToken) return known(a !== b);
+			// null and undefined are one value at request time (§4); folding agrees.
+			const same = a === b || (a == null && b == null);
+			if (op === ts.SyntaxKind.EqualsEqualsEqualsToken) return known(same);
+			if (op === ts.SyntaxKind.ExclamationEqualsEqualsToken) return known(!same);
 			if (op === ts.SyntaxKind.PlusToken && typeof a === 'string' && typeof b === 'string')
 				return known(a + b);
 			if (typeof a !== 'number' || typeof b !== 'number') return;
