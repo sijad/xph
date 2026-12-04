@@ -33,7 +33,7 @@ async function main() {
 			? false
 			: undefined;
 	const skipPhpCheck = args.includes('--skip-php-check');
-	// Overrides the config's outDir, as the xph-build crate does to build into cargo's OUT_DIR.
+	// Overrides the config's outDir, as xph::build does to build into cargo's OUT_DIR.
 	const outDirArg = args.find((arg) => arg.startsWith('--out-dir='))?.slice('--out-dir='.length);
 	// Machine output for Cargo build scripts: rerun-if-changed lines and warnings on stdout.
 	const cargo = args.includes('--cargo');

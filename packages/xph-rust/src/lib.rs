@@ -17,7 +17,11 @@
 //!
 //! The crate has no web-framework dependencies; integrations build on [`Component`],
 //! [`Manifest`] and [`Renderer`].
+//!
+//! With the `build` feature, [`build::Builder`] compiles the components from a build script.
 
+#[cfg(feature = "build")]
+pub mod build;
 mod data;
 mod html;
 mod value;

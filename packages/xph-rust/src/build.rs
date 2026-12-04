@@ -1,10 +1,19 @@
 //! Build xph components from a Cargo build script, so a crate renders them without a separate
-//! `xph build` step or generated files in `src/`.
+//! `xph build` step or generated files in `src/`. Needs the `build` feature, which only the
+//! build dependency has to enable:
+//!
+//! ```toml
+//! [dependencies]
+//! xph = "0.1"
+//!
+//! [build-dependencies]
+//! xph = { version = "0.1.1", features = ["build"] }
+//! ```
 //!
 //! ```ignore
 //! // build.rs
 //! fn main() {
-//!     xph_build::Builder::new().build();
+//!     xph::build::Builder::new().build();
 //! }
 //! ```
 //!
@@ -153,7 +162,7 @@ fn flag(name: &str, path: &Path) -> OsString {
 }
 
 fn env_var(name: &str) -> Result<String, String> {
-    env::var(name).map_err(|_| format!("xph: {name} is not set; call xph_build from build.rs"))
+    env::var(name).map_err(|_| format!("xph: {name} is not set; call xph::build from build.rs"))
 }
 
 fn is_ident(name: &str) -> bool {

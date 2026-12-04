@@ -22,7 +22,7 @@ Add the runtime crate:
 
 ```toml
 [dependencies]
-xph = { git = "https://github.com/sijad/xph" } # packages/xph-rust
+xph = "0.1"
 ```
 
 Run `npx xph build` (or `npx xph dev`), then declare the module in your crate:
@@ -34,18 +34,18 @@ mod views;
 ### Building from `build.rs`
 
 To build with `cargo build` instead, with no separate step and no generated files in `src/`,
-use the `xph-build` crate from a build script. It runs the `xph` CLI, so Node.js and the `xph`
-npm package are still required:
+enable the runtime crate's `build` feature for a build script. It runs the `xph` CLI, so
+Node.js and the `xph` npm package are still required:
 
 ```toml
 [build-dependencies]
-xph-build = { git = "https://github.com/sijad/xph" } # packages/xph-build
+xph = { version = "0.1.1", features = ["build"] }
 ```
 
 ```rust
 // build.rs
 fn main() {
-    xph_build::Builder::new().build();
+    xph::build::Builder::new().build();
 }
 ```
 
@@ -127,7 +127,7 @@ where you choose how to handle bad input, use one of these:
 
 ```toml
 [dependencies]
-xph = { git = "https://github.com/sijad/xph", features = ["serde"] }
+xph = { version = "0.1", features = ["serde"] }
 ```
 
 The runtime has no web-framework dependencies. Integrations, such as a view engine for a web
@@ -188,9 +188,9 @@ export default {
 ```
 
 The client overlays the component's generated module with the block you are editing, so build
-the crate once first. It finds the module in `outDir` or, with `xph-build`, in cargo's
+the crate once first. It finds the module in `outDir` or, with `xph::build`, in cargo's
 `OUT_DIR`. rust-analyzer does not report diagnostics for files under `target/`, so with
-`xph-build` you get completion, hover and definitions; `cargo build` still reports errors.
+`xph::build` you get completion, hover and definitions; `cargo build` still reports errors.
 Server blocks are not formatted.
 
 ## Types

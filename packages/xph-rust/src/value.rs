@@ -249,7 +249,11 @@ fn string_number(value: &str) -> f64 {
     }
     let unsigned = value.strip_prefix(['+', '-']).unwrap_or(value);
     if unsigned == "Infinity" {
-        return if value.starts_with('-') { f64::NEG_INFINITY } else { f64::INFINITY };
+        return if value.starts_with('-') {
+            f64::NEG_INFINITY
+        } else {
+            f64::INFINITY
+        };
     }
     // StrDecimalLiteral: digits with an optional fraction, then an optional exponent.
     let bytes = unsigned.as_bytes();
@@ -429,7 +433,9 @@ mod tests {
         for &(text, expected) in cases {
             assert_eq!(string_number(text), expected, "{text:?}");
         }
-        for text in ["inf", "infinity", "nan", "NaN", "-0x10", "0x", "1e", "1_000", ".", "12px"] {
+        for text in [
+            "inf", "infinity", "nan", "NaN", "-0x10", "0x", "1e", "1_000", ".", "12px",
+        ] {
             assert!(string_number(text).is_nan(), "{text:?}");
         }
     }

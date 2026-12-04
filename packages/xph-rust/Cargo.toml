@@ -1,14 +1,14 @@
 [package]
 name = "xph"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.85"
 description = "Runtime for xph components compiled to Rust"
 homepage = "https://xph.js.org/"
 repository = "https://github.com/sijad/xph"
 license = "MIT"
-keywords = ["templates", "components", "html"]
-categories = ["template-engine", "web-programming"]
+keywords = ["templates", "components", "html", "build"]
+categories = ["template-engine", "web-programming", "development-tools::build-utils"]
 
 [dependencies]
 indexmap = "2"
@@ -17,6 +17,11 @@ serde = { version = "1", features = ["derive"], optional = true }
 [features]
 # Serialize/Deserialize for `xph::Data`, and the derives of `rust: { serde: true }`.
 serde = ["dep:serde", "indexmap/serde"]
+# `xph::build`, to compile the components from a build script into OUT_DIR.
+build = []
 
 [dev-dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
+
+[package.metadata.docs.rs]
+all-features = true

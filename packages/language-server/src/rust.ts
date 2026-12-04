@@ -26,7 +26,7 @@ const LOAD_TIMEOUT = 120_000;
  * in place: with the crate's types, imports and dependencies.
  *
  * The module is either in the configured outDir, a module of the crate, or in cargo's OUT_DIR
- * when xph-build compiles the components. Only the file rust-analyzer loaded answers requests,
+ * when xph::build compiles the components. Only the file rust-analyzer loaded answers requests,
  * so each candidate is asked for its parent module, which only a file in the crate has.
  */
 export class RustClient extends ProxyClient {

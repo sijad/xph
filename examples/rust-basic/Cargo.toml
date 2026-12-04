@@ -8,4 +8,4 @@ publish = false
 xph = { path = "../../packages/xph-rust" }
 
 [build-dependencies]
-xph-build = { path = "../../packages/xph-build" }
+xph = { path = "../../packages/xph-rust", features = ["build"] }
