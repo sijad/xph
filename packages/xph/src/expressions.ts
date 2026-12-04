@@ -140,7 +140,7 @@ export class Expressions {
 			});
 			this.code += '); }\n';
 		}
-		const virtualName = filename + '.tsx';
+		const virtualName = resolve(filename + '.tsx');
 		const options: ts.CompilerOptions = {
 			strict: true,
 			target: ts.ScriptTarget.ES2022,
@@ -164,7 +164,7 @@ export class Expressions {
 		const host = compilerHost(options),
 			original = host.getSourceFile;
 		host.getSourceFile = (name, languageVersion, ...rest) =>
-			name === virtualName ? this.file : original(name, languageVersion, ...rest);
+			resolve(name) === virtualName ? this.file : original(name, languageVersion, ...rest);
 		let program: ts.Program | undefined;
 		this.getProgram = () => (program ??= expressionProgram(this.file, options, host));
 		this.files = () =>
