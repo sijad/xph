@@ -111,6 +111,36 @@ export interface Server {
 <h1>{server.upper('hello')}</h1>
 ```
 
+### Rust server data
+
+With `target: 'rust'`, the server script is the body of a Rust function
+that receives `props: &Props` and returns a `Server` struct. Field names
+are snake case (`itemCount` becomes `item_count`), and server methods are
+boxed closures with annotated parameter types. The Rust guide in
+`docs/rust.md` covers setup and type mapping.
+
+```astro rust
+---
+export interface Props {
+	items: string[];
+}
+
+export interface Server {
+	itemCount: number;
+	label(name: string): string;
+}
+---
+
+<script is:server>
+	Server {
+		item_count: props.items.len() as f64,
+		label: Box::new(|name: String| format!("{name}:")),
+	}
+</script>
+
+<p>{server.label('Items')} {server.itemCount}</p>
+```
+
 ## Expressions & control flow
 
 ### Text & expressions
