@@ -20,8 +20,11 @@ export function buildTimeCalls(
 	expressions: Expressions,
 	prefixLength: number,
 ): ts.CallExpression[] {
-	const { checker, file } = expressions;
 	const calls: ts.CallExpression[] = [];
+	// Reading the checker creates the TypeScript program; a template without expressions has
+	// no calls, so it never needs one.
+	if (!expressions.nodes.length) return calls;
+	const { checker, file } = expressions;
 	const isArrayMap = (node: ts.CallExpression) =>
 		ts.isPropertyAccessExpression(node.expression) &&
 		node.expression.name.text === 'map' &&

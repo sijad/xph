@@ -5,6 +5,8 @@ import { dirname, isAbsolute, resolve, sep } from 'node:path';
 // files must be read afresh so rebuilds see edits and deleted imports.
 const libraryPrefix = dirname(ts.getDefaultLibFilePath({})) + sep;
 const libraries = new Map<string, ts.SourceFile>();
+const typescriptPackage = dirname(libraryPrefix) + sep;
+const packageFiles = new Map<string, { exists: boolean; text?: string }>();
 const programs = new Map<string, { options: string; program: ts.Program }>();
 export const isLibrary = (path: string) =>
 	path.startsWith(libraryPrefix) && /^lib\.[^/\\]+\.d\.ts$/.test(path.slice(libraryPrefix.length));
@@ -44,6 +46,26 @@ export function expressionProgram(
 
 export function compilerHost(options: ts.CompilerOptions): ts.CompilerHost {
 	const host = ts.createCompilerHost(options);
+	// Bundled libraries live under node_modules, so every new program looks up their package
+	// scope (TypeScript's own package.json) again. That package is immutable for this process.
+	const { fileExists, readFile } = host;
+	host.fileExists = (name) => {
+		const path = isAbsolute(name) ? name : resolve(name);
+		if (!path.startsWith(typescriptPackage)) return fileExists.call(host, name);
+		let exists = packageFiles.get(path)?.exists;
+		if (exists === undefined)
+			packageFiles.set(path, { exists: (exists = fileExists.call(host, name)) });
+		return exists;
+	};
+	host.readFile = (name) => {
+		const path = isAbsolute(name) ? name : resolve(name);
+		if (!path.startsWith(typescriptPackage)) return readFile.call(host, name);
+		const cached = packageFiles.get(path);
+		if (cached && 'text' in cached) return cached.text;
+		const text = readFile.call(host, name);
+		packageFiles.set(path, { exists: text !== undefined, text });
+		return text;
+	};
 	const original = host.getSourceFile;
 	// Program source-file options also contain package metadata. Serializing that
 	// for every library load dominated cache hits; compiler options are fixed here.
