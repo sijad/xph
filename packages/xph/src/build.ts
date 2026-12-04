@@ -1,23 +1,14 @@
-import {
-	readFile,
-	writeFile,
-	mkdir,
-	copyFile,
-	rename,
-	rm,
-	readdir,
-	realpath,
-} from 'node:fs/promises';
-import { dirname, resolve, relative, sep, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { randomUUID } from 'node:crypto';
-import { build as bundle } from 'esbuild';
-import { compile } from './compiler.js';
-import { esbuildInputs } from './context.js';
+import { readFile, readdir, realpath } from 'node:fs/promises';
+import { resolve, relative, sep, join } from 'node:path';
+import { build as bundle } from 'rolldown';
+import type ts from 'typescript';
+import { compile, finish, prepare, type Prepared } from './compiler.js';
+import { SharedExpressionPrograms } from './typescript-host.js';
+import { bundleInputs, cssPlugin, errorInputs } from './bundle.js';
 import { componentImports, type ComponentBinding } from './components.js';
-import { analyzePHPBatch } from './php.js';
-import { phpLiteral } from './contracts.js';
-import type { CompileResult, Config, Diagnostic } from './types.js';
+import type { Manifest } from './target.js';
+import { targetOf } from './targets.js';
+import type { CompileResult, Config, Diagnostic, Target } from './types.js';
 export interface BuildOptions {
 	compactPHP?: boolean;
 	write?: boolean;
@@ -37,30 +28,34 @@ export interface BuildResult {
 	outDir: string;
 	/** Files besides the components that the build read, such as imported modules; dependencies are omitted. */
 	inputs: string[];
-	manifest: Record<
-		string,
-		{
-			file: string;
-			assets: { type: string; url: string; leading?: true }[];
-			dependencies: string[];
-		}
-	>;
+	manifest: Manifest;
+	/** The language the components compiled to. */
+	target: Target;
 }
-/** Whether a rebuild changed only stylesheets: every component renders the same PHP and loads the same scripts. */
+/** Whether a rebuild changed only stylesheets: every component renders the same code and loads the same scripts. */
 export function stylesOnly(before: BuildResult, after: BuildResult): boolean {
 	const scripts = (component: CompileResult) =>
 		component.assets
 			.filter((asset) => asset.type !== 'css')
 			.map((asset) => asset.filename)
 			.join();
-	if (before.components.size !== after.components.size) return false;
+	if (before.target !== after.target || before.components.size !== after.components.size)
+		return false;
+	const { output } = targetOf(after.target);
 	for (const [file, component] of after.components) {
 		const previous = before.components.get(file);
-		if (!previous || previous.php !== component.php || scripts(previous) !== scripts(component))
+		if (
+			!previous ||
+			output(previous) !== output(component) ||
+			scripts(previous) !== scripts(component)
+		)
 			return false;
 	}
 	return true;
 }
+
+/** The output directory: the config's, or the target's default. */
+export const outDirOf = (config: Config) => config.outDir ?? targetOf(config.target).defaultOutDir;
 
 export async function build(config: Config, options: BuildOptions = {}): Promise<BuildResult> {
 	return buildProject(config, options);
@@ -69,9 +64,15 @@ export async function build(config: Config, options: BuildOptions = {}): Promise
 interface CachedComponent {
 	source: string;
 	bindings: string;
+	/** `bindings` without `renderless`: what the component's virtual TypeScript file reads. */
+	typeBindings: string;
 	result: CompileResult;
-	phpDiagnostics?: Diagnostic[];
+	/** The target's clean check of this output, reused while the output is unchanged. */
+	checked?: Diagnostic[];
 }
+
+/** The shared expression program of a builder's previous build, reused when it may be. */
+const programs = new WeakMap<Map<string, CachedComponent>, ts.Program>();
 
 /** Keep compilation results between builds of one fixed project configuration. */
 export function createBuilder(config: Config) {
@@ -85,8 +86,9 @@ async function buildProject(
 	options: BuildOptions,
 	cache?: Map<string, CachedComponent>,
 ): Promise<BuildResult> {
+	const target = targetOf(config.target);
 	const root = resolve(config.root ?? '.'),
-		outDir = resolve(root, config.outDir ?? 'dist');
+		outDir = resolve(root, outDirOf(config));
 	if (outDir === root || root.startsWith(outDir + sep))
 		throw new Error('outDir must not contain the project root.');
 	const srcDir = resolve(root, config.srcDir ?? 'src');
@@ -131,63 +133,122 @@ async function buildProject(
 			.split(sep)
 			.join('/')
 			.replace(/\.xph$/, '');
-	async function visit(file: string): Promise<CompileResult> {
+	const sourceText = new Map<string, string>();
+	const unchangedOf = (file: string) => {
+		const previous = cache?.get(file);
+		return (
+			previous?.source === sourceText.get(file) &&
+			!previous!.result.inputs?.some((input) => changed.has(input))
+		);
+	};
+	// 1. Discover components in dependency order from their imports and contracts.
+	const firsts = new Map<string, CompileResult>(),
+		order: string[] = [];
+	async function visit(file: string): Promise<void> {
 		if (active.has(file)) throw new Error('Circular component dependency: ' + file);
-		const cached = components.get(file);
-		if (cached) return cached;
+		if (firsts.has(file)) return;
 		if (!discovered.has(file) || !inside(realSource, await realpath(file)))
 			throw new Error(
 				'Components must be .xph files inside srcDir and outside excluded directories: ' + file,
 			);
 		active.add(file);
 		const source = await readFile(file, 'utf8');
-		const previous = cache?.get(file);
-		const unchanged =
-			previous?.source === source && !previous.result.inputs?.some((input) => changed.has(input));
+		sourceText.set(file, source);
 		// First pass discovers imports and contracts; component checking runs after dependencies resolve.
-		const first = unchanged
-			? previous.result
-			: await compile(source, { filename: file, contractsOnly: true });
-		const bindings: Record<string, ComponentBinding> = {};
-		for (const { name, file: target } of componentImports(file, first)) {
-			const child = await visit(target);
-			bindings[name] = { id: id(target), props: child.props, renderless: child.renderless };
-		}
-		const signature = JSON.stringify({
+		const first = unchangedOf(file)
+			? cache!.get(file)!.result
+			: await compile(source, { filename: file, contractsOnly: true, target: config.target });
+		for (const { file: child } of componentImports(file, first)) await visit(child);
+		firsts.set(file, first);
+		order.push(file);
+		active.delete(file);
+	}
+	for (const file of sources) await visit(file);
+
+	// Styles can depend on PostCSS configuration and plugin inputs outside the component.
+	const reusable = (file: string) =>
+		unchangedOf(file) &&
+		(options.sourceOnly ||
+			(!/<style\b/.test(sourceText.get(file)!) && !/\.(css|svg)['"]/.test(sourceText.get(file)!)));
+	const compileOptions = (file: string, bindings: Record<string, ComponentBinding>) => ({
+		filename: file,
+		target: config.target,
+		rust: config.rust,
+		deferScripts: true,
+		components: bindings,
+		scopeId: id(file),
+		compressHTML: config.compressHTML,
+		compactPHP: options.compactPHP ?? config.compactPHP,
+		debug: config.debug,
+		scopedStyleStrategy: config.scopedStyleStrategy,
+	});
+	const signatureOf = (bindings: Record<string, ComponentBinding>) =>
+		JSON.stringify({
+			target: config.target,
 			bindings,
 			compactPHP: options.compactPHP ?? config.compactPHP ?? false,
 		});
-		const result =
-			// Styles can depend on PostCSS configuration and plugin inputs outside the component.
-			unchanged &&
-			previous.bindings === signature &&
-			(options.sourceOnly || (!/<style\b/.test(source) && !/\.(css|svg)['"]/.test(source)))
-				? previous.result
-				: await compile(source, {
-						filename: file,
-						deferScripts: true,
-						components: bindings,
-						scopeId: id(file),
-						compressHTML: config.compressHTML,
-						compactPHP: options.compactPHP ?? config.compactPHP,
-						debug: config.debug,
-						scopedStyleStrategy: config.scopedStyleStrategy,
-					});
+
+	// 2. Prepare every component whose virtual TypeScript file may have changed, so one
+	// program type-checks them all. Child props are known from discovery; whether a child
+	// renders nothing is only known once it is compiled, and only lowering reads it.
+	const shared = new SharedExpressionPrograms(cache && programs.get(cache));
+	const prepared = new Map<string, Prepared>();
+	for (const file of order) {
+		const bindings: Record<string, ComponentBinding> = {};
+		for (const { name, file: child } of componentImports(file, firsts.get(file)!))
+			bindings[name] = { id: id(child), props: firsts.get(child)!.props };
+		const previous = cache?.get(file);
+		if (reusable(file) && previous?.typeBindings === signatureOf(bindings)) continue;
+		prepared.set(
+			file,
+			await prepare(sourceText.get(file)!, compileOptions(file, bindings), shared),
+		);
+	}
+
+	// 3. Finish each component after its dependencies.
+	for (const file of order) {
+		const source = sourceText.get(file)!;
+		const previous = cache?.get(file);
+		const bindings: Record<string, ComponentBinding> = {};
+		for (const { name, file: child } of componentImports(file, firsts.get(file)!)) {
+			const result = components.get(child)!;
+			bindings[name] = { id: id(child), props: result.props, renderless: result.renderless };
+		}
+		const signature = signatureOf(bindings);
+		const ready = prepared.get(file);
+		let result: CompileResult;
+		if (ready) {
+			// The prepared options hold the same bindings without `renderless`.
+			if (!ready.done) ready.ctx.options.components = bindings;
+			result = await finish(ready);
+		} else if (reusable(file) && previous!.bindings === signature) result = previous!.result;
+		else result = await compile(source, compileOptions(file, bindings));
 		if (result !== previous?.result) compiled++;
 		nextCache.set(file, {
 			source,
 			bindings: signature,
+			typeBindings: signatureOf(
+				Object.fromEntries(
+					Object.entries(bindings).map(([name, b]) => [name, { id: b.id, props: b.props }]),
+				),
+			),
 			result,
-			// Only clean lint results are cached, so they hold for any identical PHP output,
+			// Only clean checks are cached, so they hold for any identical output,
 			// such as a component recompiled for its styles.
-			phpDiagnostics: result.php === previous?.result.php ? previous.phpDiagnostics : undefined,
+			checked:
+				previous && target.output(result) === target.output(previous.result)
+					? previous.checked
+					: undefined,
 		});
 		components.set(file, result);
-		active.delete(file);
 		diagnostics.push(...result.diagnostics.map((d) => ({ ...d, filename: file })));
-		return result;
 	}
-	for (const file of sources) await visit(file);
+	if (cache) {
+		const program = shared.reusable;
+		if (program) programs.set(cache, program);
+		else programs.delete(cache);
+	}
 	if (cache) {
 		cache.clear();
 		for (const [file, entry] of nextCache) cache.set(file, entry);
@@ -200,53 +261,53 @@ async function buildProject(
 			if (asset.type === 'js')
 				entries.set(`entry-${entries.size}`, { file, content: asset.content });
 	if (entries.size && !diagnostics.some((d) => d.severity === 'error')) {
+		const browserInputs = new Set<string>();
 		try {
 			const output = await bundle({
-				entryPoints: [...entries.keys()],
-				outdir: resolve(root, '.xph-browser'),
-				entryNames: '[name]-[hash]',
-				chunkNames: 'shared-[hash]',
-				bundle: true,
-				splitting: true,
-				format: 'esm',
+				input: Object.fromEntries([...entries.keys()].map((key) => [key, '\0' + key])),
 				platform: 'browser',
-				minify: true,
-				write: false,
-				metafile: true,
 				logLevel: 'silent',
 				plugins: [
 					{
 						name: 'xph-browser',
-						setup(plugin) {
-							plugin.onResolve({ filter: /^entry-\d+$/ }, (args) =>
-								args.kind === 'entry-point'
-									? { path: args.path, namespace: 'xph-browser' }
-									: undefined,
-							);
-							plugin.onLoad({ filter: /.*/, namespace: 'xph-browser' }, (args) => {
-								const entry = entries.get(args.path)!;
-								return { contents: entry.content, loader: 'ts', resolveDir: dirname(entry.file) };
-							});
+						resolveId(source, importer) {
+							if (/^\0entry-\d+$/.test(source)) return source;
+							// Entries resolve their imports from their component's directory.
+							const entry = importer?.startsWith('\0') && entries.get(importer.slice(1));
+							if (entry) return this.resolve(source, entry.file, { skipSelf: true });
+						},
+						load(id) {
+							const entry = id.startsWith('\0') && entries.get(id.slice(1));
+							if (entry) return { code: entry.content, moduleType: 'ts' };
 						},
 					},
+					cssPlugin(browserInputs),
 				],
+				write: false,
+				output: {
+					format: 'esm',
+					minify: true,
+					entryFileNames: '[name]-[hash].js',
+					chunkFileNames: 'shared-[hash].js',
+					assetFileNames: '[name]-[hash][extname]',
+				},
 			});
-			inputs.push(...esbuildInputs(output));
+			inputs.push(...bundleInputs(output));
 			for (const [file, result] of components)
 				components.set(file, { ...result, assets: result.assets.filter((a) => a.type !== 'js') });
-			for (const asset of output.outputFiles) {
-				const filename = relative(resolve(root, '.xph-browser'), asset.path);
+			for (const asset of output.output) {
+				const filename = asset.fileName;
 				const key = filename.match(/^(entry-\d+)-/)?.[1];
 				const file = key ? entries.get(key)!.file : entries.values().next().value!.file;
 				components.get(file)!.assets.push({
 					type: filename.endsWith('.css') ? 'css' : 'js',
 					filename,
-					content: asset.text,
+					content: asset.type === 'chunk' ? asset.code : String(asset.source),
 					...(key ? {} : { imported: true }),
 				});
 			}
 		} catch (error) {
-			inputs.push(...esbuildInputs(error));
+			inputs.push(...errorInputs(error));
 			diagnostics.push({
 				source: 'xph',
 				severity: 'error',
@@ -255,150 +316,84 @@ async function buildProject(
 				message: `Asset: ${(error as Error).message}`,
 			});
 		}
+		inputs.push(...browserInputs);
 	}
-	if (options.skipPhpCheck) {
-		diagnostics.push({
-			source: 'php',
-			severity: 'warning',
-			start: 0,
-			end: 0,
-			message: 'PHP syntax validation skipped (--skip-php-check).',
-		});
-	} else {
+	const skipped = target.check?.skipped(options);
+	if (skipped) diagnostics.push(skipped);
+	else if (target.check) {
 		const entries = [...components];
-		const unchecked = entries.filter(([file]) => !nextCache.get(file)!.phpDiagnostics);
-		const checks = await analyzePHPBatch(
+		const unchecked = entries.filter(([file]) => !nextCache.get(file)!.checked);
+		const checks = await target.check.all(
 			unchecked.map(([, component]) => component),
 			config,
 		);
 		const checkedFiles = new Map(unchecked.map(([file], index) => [file, checks[index]]));
 		for (const [file] of entries) {
 			const entry = nextCache.get(file)!;
-			const checked = entry.phpDiagnostics ?? checkedFiles.get(file)!;
+			const checked = entry.checked ?? checkedFiles.get(file)!;
 			// Retry failed checks: an executable or other external condition may recover.
-			if (!checked.length) entry.phpDiagnostics = checked;
+			if (!checked.length) entry.checked = checked;
 			diagnostics.push(...checked.map((d) => ({ ...d, filename: file })));
 		}
 	}
-	const manifest: BuildResult['manifest'] = {};
 	if (options.write === false || diagnostics.some((d) => d.severity === 'error'))
-		return { compiled, components, diagnostics, outDir, inputs: [...new Set(inputs)], manifest };
-	const stage = outDir + '.xph-' + randomUUID();
-	await mkdir(join(stage, 'components'), { recursive: true });
-	await mkdir(join(stage, 'assets'), { recursive: true });
-	try {
-		for (const [file, result] of components) {
-			const key = id(file),
-				target = 'components/' + key + '.php';
-			await mkdir(dirname(join(stage, target)), { recursive: true });
-			await writeFile(join(stage, target), result.php);
-			for (const asset of result.assets)
-				await writeFile(join(stage, 'assets', asset.filename), asset.content);
-			manifest[key] = {
-				file: target,
-				...(result.renderless ? { renderless: true } : {}),
-				assets: result.assets
-					.filter((a) => !a.imported)
-					.map((a) => ({
-						type: a.type,
-						url: (config.assetBase ?? '/assets/').replace(/\/?$/, '/') + a.filename,
-						...(a.leading ? { leading: true as const } : {}),
-					})),
-				dependencies: componentImports(file, result).map((target) => id(target.file)),
-			};
-		}
-		await copyFile(
-			fileURLToPath(new URL('../runtime/runtime.php', import.meta.url)),
-			join(stage, 'runtime.php'),
-		);
-		// Resolve each root independently: shared dependencies must retain DFS order
-		// even when a parent's own assets overlap those of its dependencies. Frontmatter
-		// CSS imports load before dependencies, so a layout's global stylesheet keeps its
-		// import position, and `@layer` order statements in it apply first.
-		const assets: Record<string, { type: string; url: string }[]> = {};
-		for (const component of Object.keys(manifest)) {
-			const seen = new Set<string>();
-			const urls = new Set<string>();
-			const records: { type: string; url: string }[] = [];
-			const visit = (id: string): void => {
-				if (seen.has(id)) return;
-				seen.add(id);
-				const entry = manifest[id];
-				const add = (leading: boolean) => {
-					for (const asset of entry.assets) {
-						if (!asset.leading !== !leading || urls.has(asset.url)) continue;
-						urls.add(asset.url);
-						records.push({ type: asset.type, url: asset.url });
-					}
-				};
-				add(true);
-				for (const dependency of entry.dependencies) visit(dependency);
-				add(false);
-			};
-			visit(component);
-			if (options.client) records.push({ type: 'js', url: options.client });
-			assets[component] = records;
-		}
-		const assetTable: { type: string; url: string }[] = [];
-		const assetIds = new Map<string, number>();
-		const intern = ({ type, url }: { type: string; url: string }) => {
-			const asset = { type, url };
-			const key = JSON.stringify(asset);
-			let index = assetIds.get(key);
-			if (index === undefined) {
-				index = assetTable.length;
-				assetIds.set(key, index);
-				assetTable.push(asset);
-			}
-			return index;
+		return {
+			compiled,
+			components,
+			diagnostics,
+			outDir,
+			inputs: [...new Set(inputs)],
+			manifest: {},
+			target: target.name,
 		};
-		const packedComponents = Object.fromEntries(
-			Object.entries(manifest).map(([key, entry]) => [
-				key,
-				{ ...entry, assets: entry.assets.map(intern) },
-			]),
-		);
-		const packedAssets = Object.fromEntries(
-			Object.entries(assets).map(([key, records]) => [key, records.map(intern)]),
-		);
-		await writeFile(
-			join(stage, 'manifest.php'),
-			`<?php\nreturn ${phpLiteral({ components: packedComponents, assets: packedAssets, assetTable })};\n`,
-		);
-		await writeFile(
-			join(stage, 'xph.php'),
-			"<?php\nrequire_once __DIR__ . '/runtime.php';\n\\Xph\\configure(__DIR__);\n",
-		);
-		// Only replace files owned by xph; callers may keep a preview entrypoint in outDir.
-		await mkdir(outDir, { recursive: true });
-		async function publishFile(source: string, target: string) {
-			try {
-				if ((await readFile(source)).equals(await readFile(target))) return;
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-			}
-			await rename(source, target);
-		}
-		async function publishDirectory(source: string, target: string) {
-			await mkdir(target, { recursive: true });
-			const entries = await readdir(source, { withFileTypes: true });
-			const names = new Set(entries.map((entry) => entry.name));
-			for (const name of await readdir(target))
-				if (!names.has(name)) await rm(join(target, name), { recursive: true, force: true });
-			for (const entry of entries) {
-				const from = join(source, entry.name),
-					to = join(target, entry.name);
-				if (entry.isDirectory()) await publishDirectory(from, to);
-				else await publishFile(from, to);
-			}
-		}
-		for (const name of ['components', 'assets'])
-			await publishDirectory(join(stage, name), join(outDir, name));
-		for (const name of ['runtime.php', 'manifest.php', 'xph.php'])
-			await publishFile(join(stage, name), join(outDir, name));
-		await rm(join(outDir, 'manifest.json'), { force: true });
-	} finally {
-		await rm(stage, { recursive: true, force: true });
+	const manifest = await target.write({
+		config,
+		components,
+		id,
+		outDir,
+		resolveAssets: (entries) => resolveAssets(entries, options.client),
+	});
+	return {
+		compiled,
+		components,
+		diagnostics,
+		outDir,
+		inputs: [...new Set(inputs)],
+		manifest,
+		target: target.name,
+	};
+}
+
+/**
+ * Each component's assets in load order. Each root resolves independently: shared dependencies
+ * must retain DFS order even when a parent's own assets overlap those of its dependencies.
+ * Frontmatter CSS imports load before dependencies, so a layout's global stylesheet keeps its
+ * import position, and `@layer` order statements in it apply first.
+ */
+function resolveAssets(manifest: Manifest, client?: string) {
+	const assets: Record<string, { type: string; url: string }[]> = {};
+	for (const component of Object.keys(manifest)) {
+		const seen = new Set<string>();
+		const urls = new Set<string>();
+		const records: { type: string; url: string }[] = [];
+		const visit = (id: string): void => {
+			if (seen.has(id)) return;
+			seen.add(id);
+			const entry = manifest[id];
+			const add = (leading: boolean) => {
+				for (const asset of entry.assets) {
+					if (!asset.leading !== !leading || urls.has(asset.url)) continue;
+					urls.add(asset.url);
+					records.push({ type: asset.type, url: asset.url });
+				}
+			};
+			add(true);
+			for (const dependency of entry.dependencies) visit(dependency);
+			add(false);
+		};
+		visit(component);
+		if (client) records.push({ type: 'js', url: client });
+		assets[component] = records;
 	}
-	return { compiled, components, diagnostics, outDir, inputs: [...new Set(inputs)], manifest };
+	return assets;
 }

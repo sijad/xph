@@ -1,40 +1,14 @@
 import { createRequire } from 'node:module';
-import { dirname } from 'node:path';
 import vm from 'node:vm';
 import ts from 'typescript';
-import { build as bundle } from 'esbuild';
-import { phpLiteral } from './contracts.js';
-import { addInputs, esbuildInputs, type CompileContext } from './context.js';
+import { build as bundle } from 'rolldown';
+import { bundleInputs, errorInputs } from './bundle.js';
+import { addInputs, type CompileContext } from './context.js';
+import { serializable } from './literal.js';
 import type { Expressions } from './expressions.js';
 import type { Frontmatter } from './frontmatter.js';
 
 const TIMEOUT = 2000;
-
-/** Throw unless a value can be emitted as a PHP literal: plain data without cycles. */
-export function serializable(v: unknown, seen = new Set<unknown>()): void {
-	if (
-		v === null ||
-		typeof v === 'string' ||
-		typeof v === 'boolean' ||
-		(typeof v === 'number' && Number.isFinite(v))
-	)
-		return;
-	if (typeof v !== 'object' || seen.has(v))
-		throw new Error('Template build-time bindings must be serializable constants.');
-	seen.add(v);
-	if (Array.isArray(v)) {
-		for (const value of v) serializable(value, new Set(seen));
-		return;
-	}
-	if (
-		Object.prototype.toString.call(v) === '[object Object]' &&
-		(Object.getPrototypeOf(v) === null || Object.getPrototypeOf(v)?.constructor?.name === 'Object')
-	) {
-		for (const value of Object.values(v!)) serializable(value, new Set(seen));
-		return;
-	}
-	throw new Error('Template build-time bindings must be serializable constants.');
-}
 
 /**
  * Template calls that only reach frontmatter bindings, such as `{format(title)}` with a
@@ -42,9 +16,15 @@ export function serializable(v: unknown, seen = new Set<unknown>()): void {
  * A call is dynamic when it reads props, server or xph, contains markup, is an array map
  * (lowered to a loop), or reads a binding declared outside the call itself in the template.
  */
-function buildTimeCalls(expressions: Expressions, prefixLength: number): ts.CallExpression[] {
-	const { checker, file } = expressions;
+export function buildTimeCalls(
+	expressions: Expressions,
+	prefixLength: number,
+): ts.CallExpression[] {
 	const calls: ts.CallExpression[] = [];
+	// Reading the checker creates the TypeScript program; a template without expressions has
+	// no calls, so it never needs one.
+	if (!expressions.nodes.length) return calls;
+	const { checker, file } = expressions;
 	const isArrayMap = (node: ts.CallExpression) =>
 		ts.isPropertyAccessExpression(node.expression) &&
 		node.expression.name.text === 'map' &&
@@ -100,7 +80,9 @@ function buildTimeCalls(expressions: Expressions, prefixLength: number): ts.Call
 }
 
 /**
- * Run the frontmatter and register lazy build-time calls on `expressions`.
+ * Run the frontmatter and register lazy build-time calls on `expressions`, when the component
+ * needs a runtime: frontmatter outside the literal tier, or template calls to frontmatter
+ * functions. A literal-tier component returns its literal constants and runs nothing.
  * The VM context is not a security boundary: frontmatter is trusted project code with
  * real `require` and `process`, exactly as in the build tool that loads it.
  */
@@ -110,24 +92,31 @@ export async function evaluateBuildTime(
 	expressions: Expressions,
 ): Promise<Record<string, unknown>> {
 	const calls = buildTimeCalls(expressions, fm.prefix.length);
-	if (!fm.executable.trim() && !calls.length) return {};
+	if (!fm.runtime && !calls.length) return fm.constants;
+	ctx.result.runtime = fm.runtime ?? `call ${calls[0].expression.getText(expressions.file)}(…)`;
 	try {
-		const code = await bundle({
-			stdin: {
-				contents:
-					fm.executable +
-					`\nglobalThis.__xphConstants={${fm.constantNames.join(',')}};\nglobalThis.__xphCalls=[${calls.map((node) => `() => (${node.getText(expressions.file)})`).join(',')}];`,
-				resolveDir: dirname(ctx.filename),
-				loader: 'ts',
-			},
-			logLevel: 'silent',
-			bundle: true,
-			write: false,
-			metafile: true,
+		const entry = '\0xph-frontmatter';
+		const contents =
+			fm.executable +
+			`\nglobalThis.__xphConstants={${fm.constantNames.join(',')}};\nglobalThis.__xphCalls=[${calls.map((node) => `() => (${node.getText(expressions.file)})`).join(',')}];`;
+		const output = await bundle({
+			input: entry,
 			platform: 'node',
-			format: 'cjs',
+			logLevel: 'silent',
+			plugins: [
+				{
+					name: 'xph-frontmatter',
+					resolveId(source, importer) {
+						if (source === entry) return entry;
+						if (importer === entry) return this.resolve(source, ctx.filename, { skipSelf: true });
+					},
+					load: (id) => (id === entry ? { code: contents, moduleType: 'ts' } : undefined),
+				},
+			],
+			write: false,
+			output: { format: 'cjs', codeSplitting: false },
 		});
-		addInputs(ctx, esbuildInputs(code));
+		addInputs(ctx, bundleInputs(output));
 		const context: any = vm.createContext({
 			__xphConstants: {},
 			require: createRequire(ctx.filename),
@@ -137,27 +126,25 @@ export async function evaluateBuildTime(
 			TextEncoder,
 			TextDecoder,
 		});
-		vm.runInContext(code.outputFiles[0].text, context, { timeout: TIMEOUT });
+		vm.runInContext(output.output[0].code, context, { timeout: TIMEOUT });
 		for (const [index, node] of calls.entries()) {
-			let cached: string | undefined;
 			// Calls run on first emission, in lowering order, and never twice: a helper may
 			// mutate an object exported by the frontmatter.
 			expressions.buildTimeCalls.set(node, () => {
-				if (cached !== undefined) return cached;
+				if (expressions.buildTimeValues.has(node)) return;
 				try {
 					const value = vm.runInContext(`__xphCalls[${index}]()`, context, { timeout: TIMEOUT });
 					serializable(value);
 					expressions.buildTimeValues.set(node, { value: structuredClone(value) });
-					return (cached = phpLiteral(value));
 				} catch (e) {
-					return expressions.fail(node, `Build-time call: ${(e as Error).message}`);
+					expressions.fail(node, `Build-time call: ${(e as Error).message}`);
 				}
 			});
 		}
 		return context.__xphConstants;
 	} catch (e) {
 		// A broken import is still an input: fixing it rebuilds the component.
-		addInputs(ctx, esbuildInputs(e));
+		addInputs(ctx, errorInputs(e));
 		ctx.error(`Frontmatter: ${(e as Error).message}`, fm.start, fm.start + fm.code.length);
 		return {};
 	}

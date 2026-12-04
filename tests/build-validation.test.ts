@@ -1,12 +1,12 @@
 import { mkdtemp, mkdir, writeFile, readFile, rm, readdir, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { expect, it } from 'vitest';
 import { build, createBuilder } from '../packages/xph/src/build.js';
 import { check } from '../packages/xph/src/check.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { build as bundle } from 'esbuild';
+import { build as bundle } from 'rolldown';
 
 it('detects errors beyond the first file when PHP only supports single-file linting', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'xph-old-php-'));
@@ -81,13 +81,12 @@ it('parses CLI skip flags with default and explicit configs and rejects unsuppor
 		);
 		const cli = join(root, 'cli.mjs');
 		await bundle({
-			entryPoints: ['packages/xph/src/cli.ts'],
-			outfile: cli,
-			bundle: true,
+			input: 'packages/xph/src/cli.ts',
 			platform: 'node',
-			format: 'esm',
-			packages: 'external',
-			external: ['./lsp.js', './dev.js'],
+			// Packages stay external, as do the CLI's bundled siblings.
+			external: [/^[^./]/, './lsp.js', './dev.js'],
+			logLevel: 'silent',
+			output: { file: cli, format: 'esm', codeSplitting: false },
 		});
 		// Keep the bundled CLI next to dependencies and runtime resources.
 		const bundled = await readFile(cli, 'utf8');
@@ -97,7 +96,7 @@ it('parses CLI skip flags with default and explicit configs and rejects unsuppor
 		);
 		await writeFile(
 			localCli,
-			bundled.replaceAll('../runtime/runtime.php', './runtime/runtime.php'),
+			bundled.replaceAll('../../runtime/runtime.php', './runtime/runtime.php'),
 		);
 		try {
 			const invoke = async (args: string[]) => {
@@ -117,6 +116,23 @@ it('parses CLI skip flags with default and explicit configs and rejects unsuppor
 			expect((await invoke(['build', '--skip-php-check', config])).code).toBe(0);
 			expect((await invoke(['check', config, '--skip-php-check'])).stderr).toContain('Usage:');
 			expect((await invoke(['build', config, '--unknown'])).code).toBe(1);
+			const cargo = (await invoke([
+				'build',
+				config,
+				'--skip-php-check',
+				'--cargo',
+				'--out-dir=elsewhere',
+			])) as { code: number; stdout: string };
+			expect(cargo.code).toBe(0);
+			expect(cargo.stdout).toContain(`cargo::rerun-if-changed=${config}\n`);
+			expect(cargo.stdout).toContain(`cargo::rerun-if-changed=${join(root, 'src')}\n`);
+			expect(cargo.stdout).toContain(`cargo::rerun-if-changed=${join(root, 'src/Page.xph')}\n`);
+			// The CLI's own code, so upgrading or rebuilding xph reruns the build script.
+			expect(cargo.stdout).toContain(`cargo::rerun-if-changed=${dirname(localCli)}\n`);
+			expect(cargo.stdout).toMatch(/^cargo::warning=.*PHP/m);
+			expect(await readdir(join(root, 'elsewhere/components'))).toEqual(['Page.php']);
+			expect((await invoke(['check', config, '--cargo'])).stderr).toContain('Usage:');
+			expect((await invoke(['build', config, '--out-dir='])).stderr).toContain('Usage:');
 		} finally {
 			await rm(localCli, { force: true });
 		}

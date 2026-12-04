@@ -17,6 +17,13 @@ export async function buildWebsite({
 	const grammar = JSON.parse(
 		await readFile(resolve(root, 'packages/vscode/syntaxes/xph.tmLanguage.json'), 'utf8'),
 	);
+	// The grammar embeds PHP in server blocks; the website's Rust examples need Rust there.
+	const rustGrammar = JSON.parse(
+		JSON.stringify(grammar)
+			.replaceAll('"source.php"', '"source.rust"')
+			.replace('"source.xph"', '"source.xph-rust"'),
+	);
+	rustGrammar.name = 'xph-rust';
 	const highlighter = await createHighlighter({
 		themes: ['github-light', 'github-dark'],
 		langs: [
@@ -28,7 +35,10 @@ export async function buildWebsite({
 			'json',
 			'shellscript',
 			'html',
+			'rust',
+			'toml',
 			grammar,
+			rustGrammar,
 		],
 	});
 	try {

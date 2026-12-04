@@ -138,7 +138,9 @@ function numberText(float $value): string {
 }
 
 function raw(mixed $value): string {
-  return $value === null || $value === Undefined::value() ? '' : (string) $value;
+  if ($value === null || $value === Undefined::value()) return '';
+  if (is_int($value) || is_float($value)) return numberText((float) $value);
+  return (string) $value;
 }
 
 /** Validate a URL before HTML encoding; encoding is not URL validation. */
@@ -233,7 +235,7 @@ function styleString(array $styles): string {
       throw new \InvalidArgumentException('Style properties require strings or numbers');
     }
     $name = str_starts_with($key, '--') ? $key : preg_replace_callback('/[A-Z]/', static fn($match) => '-' . strtolower($match[0]), $key);
-    $out[] = $name . ':' . $value;
+    $out[] = $name . ':' . (is_string($value) ? $value : numberText((float) $value));
   }
   return implode(';', $out);
 }
@@ -286,8 +288,11 @@ function divide(int|float $a, int|float $b): float {
   return fdiv((float) $a, (float) $b);
 }
 
+/** `===` on scalars. `null` and `undefined` are both "no value", as on the Rust target. */
 function strictEqual(mixed $a, mixed $b): bool {
   if ((is_int($a) || is_float($a)) && (is_int($b) || is_float($b))) return (float) $a === (float) $b;
+  $none = static fn($v) => $v === null || $v === Undefined::value();
+  if ($none($a) || $none($b)) return $none($a) && $none($b);
   return $a === $b;
 }
 
@@ -402,6 +407,18 @@ function elementName(mixed $value): string {
     throw new \InvalidArgumentException('Unsafe dynamic element name.');
   }
   return $value;
+}
+
+/**
+ * A spread object in the order the Rust target serializes it: declared keys first, in
+ * declaration order, then the other keys (such as a forwarded scope attribute).
+ * @param list<string> $keys
+ */
+function ordered(mixed $value, array $keys): mixed {
+  if (!is_array($value)) return $value;
+  $out = [];
+  foreach ($keys as $key) if (array_key_exists($key, $value)) $out[$key] = $value[$key];
+  return $out + $value;
 }
 
 /** Merge attribute groups in source order, with the last value winning. */

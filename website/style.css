@@ -191,11 +191,85 @@ h1 .serif {
 	background: #cce75f;
 	text-decoration: none;
 }
+html:not([data-target='rust']) [data-only='rust'],
+html[data-target='rust'] [data-only='php'] {
+	display: none !important;
+}
+.target-switch {
+	display: inline-flex;
+	padding: 3px;
+	gap: 2px;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	background: #eceee3;
+}
+.target-switch button {
+	font: 500 11px var(--mono);
+	letter-spacing: 0.5px;
+	padding: 9px 14px;
+	border: 0;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--muted);
+	cursor: pointer;
+}
+.target-switch button:hover {
+	color: var(--ink);
+}
+.target-switch button[aria-pressed='true'] {
+	background: #fff;
+	color: var(--ink);
+	box-shadow: 0 1px 2px #272e2420;
+}
+.editor-bar .target-switch {
+	justify-self: end;
+	margin-block: -6px;
+	padding: 2px;
+	border-color: #41473b;
+	background: #252b24;
+}
+.editor-bar .target-switch button {
+	font-size: 10px;
+	padding: 4px 10px;
+	color: #b6bcaa;
+}
+.editor-bar .target-switch button:hover {
+	color: #e5e8dc;
+}
+.editor-bar .target-switch button[aria-pressed='true'] {
+	background: #41473b;
+	color: #e5e8dc;
+	box-shadow: none;
+}
+.code-stack {
+	min-width: 0;
+	display: grid;
+	gap: 16px;
+	align-self: start;
+}
 .hero-note {
 	font-family: var(--mono);
 	font-size: 10px;
 	color: var(--muted);
 	margin-top: 24px;
+}
+.lede sup {
+	font-size: 13px;
+	font-weight: 700;
+	margin-left: 3px;
+	vertical-align: 8px;
+	line-height: 0;
+}
+.nowrap {
+	white-space: nowrap;
+}
+.lede sup a {
+	color: #5f7124;
+	padding: 2px;
+}
+.lede sup a:hover {
+	text-decoration: none;
+	color: var(--ink);
 }
 .editor {
 	min-width: 0;
@@ -259,7 +333,7 @@ h2 {
 	font-weight: 500;
 	margin: 22px 0;
 }
-.section-heading > p:last-child {
+.section-heading > h2 + p {
 	color: var(--muted);
 	line-height: 1.75;
 	max-width: 560px;

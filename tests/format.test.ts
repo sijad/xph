@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { formatAstro } from '../packages/language-server/src/format.js';
-import { extractPHP } from '../packages/xph/src/source.js';
+import { extractServerScript } from '../packages/xph/src/source.js';
 import { LanguageServer } from '../packages/language-server/src/index.js';
 import { PHPClient } from '../packages/language-server/src/php.js';
 import { pathToFileURL } from 'node:url';
@@ -143,7 +143,9 @@ return ['title'=>$message];
 	expect(result).toContain('const title = "hello";');
 	expect(result).toContain('const answer = { value: 42 };');
 	expect(result).toContain('color: red;');
-	expect(extractPHP(result).blocks[0].code).toBe(extractPHP(source).blocks[0].code);
+	expect(extractServerScript(result).blocks[0].code).toBe(
+		extractServerScript(source).blocks[0].code,
+	);
 	expect(await formatAstro(result, resolve('Format.xph'), options)).toBe(result);
 });
 
@@ -257,9 +259,9 @@ TEXT,
 </section>`;
 	const result = await formatAstro(source, resolve('Indent.xph'), options);
 	expect(result).toContain('  <script is:server>');
-	const block = extractPHP(source).blocks[0];
+	const block = extractServerScript(source).blocks[0];
 	expect(result).toContain(source.slice(block.start, block.end));
-	expect(extractPHP(result).blocks[0].code).toBe(block.code);
+	expect(extractServerScript(result).blocks[0].code).toBe(block.code);
 	expect(await formatAstro(result, resolve('Indent.xph'), options)).toBe(result);
 });
 

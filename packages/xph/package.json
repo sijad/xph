@@ -35,10 +35,11 @@
 		"@astrojs/compiler-rs": "^0.5.2",
 		"chokidar": "^6.0.0",
 		"entities": "^8.1.0",
-		"esbuild": "^0.28.2",
+		"lightningcss": "^1.33.0",
 		"postcss": "^8.5.31",
 		"postcss-load-config": "^6.0.1",
 		"postcss-selector-parser": "^7.1.7",
+		"rolldown": "^1.4.0",
 		"typescript": "npm:@typescript/typescript6@^6.0.2"
 	},
 	"devDependencies": {

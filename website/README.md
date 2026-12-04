@@ -33,8 +33,15 @@ Markdown and generates the website navigation, cards, and code blocks.
 
 Edit landing-page examples as escaped plain text in `website/index.html`, inside
 `<pre><code data-language="xph">…</code></pre>`. Supported languages include
-`xph`, `typescript`, `javascript`, `php`, `css`, `json`, `shellscript`, and `html`.
+`xph`, `xph-rust`, `typescript`, `javascript`, `php`, `rust`, `toml`, `css`, `json`,
+`shellscript`, and `html`. `xph-rust` highlights `<script is:server>` as Rust instead of
+PHP; in the reference, mark such an example with a ` ```astro rust ` fence.
 Use `data-theme="dark"` on a code block for a dark background.
+
+The page switches between PHP and Rust. Mark content for one server language with
+`data-only="php"` or `data-only="rust"`; the PHP version shows by default and without
+JavaScript. Visitors choose with any `.target-switch`, the choice is remembered, and
+`?target=rust` links to the Rust version.
 
 Examples keep their exact text and whitespace; formatting is manual. Shiki uses
 the VS Code extension's xph grammar, including embedded PHP, TypeScript, and CSS.

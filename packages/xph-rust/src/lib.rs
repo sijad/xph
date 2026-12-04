@@ -1,0 +1,431 @@
+//! Runtime for [xph](https://xph.js.org/) components compiled to Rust.
+//!
+//! `xph build` with `target: 'rust'` writes a Rust module: one submodule per component with
+//! typed `Props` (and `Server`) structs, shared types in `types`, and a [`Manifest`] named
+//! `MANIFEST` that lists every component with its stylesheets and scripts.
+//!
+//! ```ignore
+//! mod views; // the generated module
+//!
+//! let html = views::page::render(&views::page::Props { title: "Hello".into() })?;
+//!
+//! // Collect the assets of everything rendered for one response.
+//! let mut renderer = xph::Renderer::new(&views::MANIFEST);
+//! let body = renderer.render::<views::page::Page>(&props)?;
+//! let head = renderer.styles();
+//! ```
+//!
+//! The crate has no web-framework dependencies; integrations build on [`Component`],
+//! [`Manifest`] and [`Renderer`].
+//!
+//! With the `build` feature, [`build::Builder`] compiles the components from a build script.
+
+#[cfg(feature = "build")]
+pub mod build;
+mod data;
+mod html;
+mod value;
+
+use std::collections::HashSet;
+use std::fmt;
+
+pub use data::{Data, FromData, ToData};
+#[doc(hidden)]
+pub use data::{de, invalid, unknown_variant};
+pub use html::{
+    Out, Props, class_list, class_props, element_name, escape, escape_into, is_void, kind, merge,
+    number_text, object, props, safe_url, scoped_class_props, style, style_string,
+};
+/// Dictionaries keep insertion order, as JavaScript objects and PHP arrays do.
+pub use indexmap::IndexMap;
+/// serde, for the derives that `rust: { serde: true }` adds to generated types.
+#[cfg(feature = "serde")]
+#[doc(hidden)]
+pub use serde;
+pub use value::{
+    Null, Scalar, Undefined, Value, ValueRef, arg, args, at, boolean, cast, concat, data_at,
+    defined_scalar, index, key, len, lookup, narrow, num, scalar, strict_equal, string, to_data,
+    truthy,
+};
+
+/// A render failure, with the components it passed through, innermost first.
+///
+/// Like the PHP target outside debug mode, its `Display` does not repeat the original message
+/// once the error has passed through a component: it is `Render failed for component X.xph`,
+/// naming the outermost one, so details such as server data don't leak into pages or logs by
+/// accident. [`Error::message`] and [`Error::components`] keep the details, as PHP's
+/// `getPrevious()` does.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Error {
+    message: String,
+    components: Vec<&'static str>,
+}
+
+impl Error {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            components: Vec::new(),
+        }
+    }
+
+    /// The message and the component chain, such as `Missing value (in Child.xph < Page.xph)`.
+    pub fn details(&self) -> String {
+        let mut text = self.message.clone();
+        if let Some(component) = self.components.first() {
+            text.push_str(&format!(" (in {component}.xph"));
+            for parent in &self.components[1..] {
+                text.push_str(&format!(" < {parent}.xph"));
+            }
+            text.push(')');
+        }
+        text
+    }
+
+    /// Record a component the error passed through.
+    #[must_use]
+    pub fn in_component(mut self, id: &'static str) -> Self {
+        self.components.push(id);
+        self
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// Component ids from the failing component outward.
+    pub fn components(&self) -> &[&'static str] {
+        &self.components
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.components.last() {
+            Some(outermost) => {
+                write!(f, "Render failed for component {outermost}.xph")
+            }
+            _ => f.write_str(&self.details()),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// Rendered, trusted HTML.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct Html(String);
+
+impl Html {
+    /// Wrap markup that is already safe to output.
+    pub fn from_trusted(markup: impl Into<String>) -> Self {
+        Self(markup.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl fmt::Display for Html {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl From<Html> for String {
+    fn from(html: Html) -> Self {
+        html.0
+    }
+}
+
+impl AsRef<str> for Html {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Value for Html {
+    fn value(&self) -> ValueRef<'_> {
+        ValueRef::Str(&self.0)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for Html {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+/// Renders slot content into `out`, receiving the positional values a child passes to
+/// `xph.slots.render(name, args)`.
+pub type SlotFn<'a> = dyn Fn(&mut Out, &[Data]) -> Result<()> + 'a;
+
+/// Named slot content passed to a component.
+#[derive(Clone, Copy)]
+pub struct Slots<'a> {
+    entries: &'a [(&'a str, &'a SlotFn<'a>)],
+}
+
+impl<'a> Slots<'a> {
+    pub const NONE: Slots<'static> = Slots { entries: &[] };
+
+    pub fn new(entries: &'a [(&'a str, &'a SlotFn<'a>)]) -> Self {
+        Self { entries }
+    }
+
+    pub fn get(&self, name: &str) -> Option<&'a SlotFn<'a>> {
+        self.entries
+            .iter()
+            .find(|(slot, _)| *slot == name)
+            .map(|(_, render)| *render)
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.get(name).is_some()
+    }
+
+    /// Render a slot into `out`; `false` when no content was supplied for it.
+    pub fn render(&self, out: &mut Out, name: &str, args: &[Data]) -> Result<bool> {
+        match self.get(name) {
+            Some(render) => render(out, args).map(|()| true),
+            None => Ok(false),
+        }
+    }
+
+    /// Render a slot to a string; empty when no content was supplied for it.
+    pub fn render_to_string(&self, name: &str, args: &[Data]) -> Result<String> {
+        let mut out = Out::new();
+        self.render(&mut out, name, args)?;
+        Ok(out.into_string())
+    }
+}
+
+impl fmt::Debug for Slots<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list()
+            .entries(self.entries.iter().map(|(name, _)| name))
+            .finish()
+    }
+}
+
+/// A compiled component. Generated modules implement it for a unit struct named after the
+/// component, such as `page::Page`.
+pub trait Component {
+    type Props: ToData + FromData;
+    /// The component id: its path in `srcDir` without `.xph`, such as `ui/Button`.
+    const ID: &'static str;
+
+    fn render_into(props: &Self::Props, slots: &Slots<'_>, out: &mut Out) -> Result<()>;
+
+    fn render(props: &Self::Props) -> Result<Html> {
+        let mut out = Out::new();
+        Self::render_into(props, &Slots::NONE, &mut out)?;
+        Ok(out.into_html())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AssetKind {
+    Css,
+    Js,
+}
+
+/// A stylesheet or browser script.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Asset {
+    pub kind: AssetKind,
+    pub url: &'static str,
+}
+
+impl Asset {
+    /// The `<link>` or `<script>` tag that loads the asset.
+    pub fn tag(&self) -> String {
+        let mut out = Out::new();
+        match self.kind {
+            AssetKind::Css => {
+                out.raw("<link rel=\"stylesheet\"");
+                let _ = out.attr("href", kind::URL, "link", self.url);
+                out.raw(">");
+            }
+            AssetKind::Js => {
+                out.raw("<script type=\"module\"");
+                let _ = out.attr("src", kind::URL, "script", self.url);
+                out.raw("></script>");
+            }
+        }
+        out.into_string()
+    }
+}
+
+/// A built asset file, embedded so integrations can serve it without the build directory.
+#[derive(Debug, Clone, Copy)]
+pub struct File {
+    /// The file name under the build's `assets` directory.
+    pub name: &'static str,
+    pub content_type: &'static str,
+    pub bytes: &'static [u8],
+}
+
+/// A generated component entry.
+#[derive(Clone, Copy)]
+pub struct Entry {
+    pub id: &'static str,
+    /// Indexes into [`Manifest::assets`]: the component's and its dependencies' assets in load order.
+    pub assets: &'static [usize],
+}
+
+impl fmt::Debug for Entry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Entry")
+            .field("id", &self.id)
+            .field("assets", &self.assets)
+            .finish()
+    }
+}
+
+/// Every component of a build, generated as `MANIFEST`.
+#[derive(Debug, Clone, Copy)]
+pub struct Manifest {
+    pub components: &'static [Entry],
+    pub assets: &'static [Asset],
+    pub files: &'static [File],
+}
+
+impl Manifest {
+    pub fn entry(&self, id: &str) -> Option<&'static Entry> {
+        self.components.iter().find(|entry| entry.id == id)
+    }
+
+    pub fn contains(&self, id: &str) -> bool {
+        self.entry(id).is_some()
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = &'static str> + use<> {
+        self.components.iter().map(|entry| entry.id)
+    }
+
+    /// The assets a component needs, including its dependencies', in load order.
+    pub fn assets(&self, id: &str) -> Result<Vec<Asset>> {
+        let entry = self
+            .entry(id)
+            .ok_or_else(|| Error::new(format!("Unknown xph component: {id}")))?;
+        Ok(entry
+            .assets
+            .iter()
+            .map(|&index| self.assets[index])
+            .collect())
+    }
+
+    /// An embedded asset file by name, such as the last segment of an asset URL.
+    pub fn file(&self, name: &str) -> Option<&'static File> {
+        self.files.iter().find(|file| file.name == name)
+    }
+}
+
+/// The assets of several components, each once, in load order.
+#[derive(Debug, Clone, Default)]
+pub struct AssetCollection {
+    records: Vec<Asset>,
+    urls: HashSet<&'static str>,
+}
+
+impl AssetCollection {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn prepare(&mut self, manifest: &Manifest, ids: &[&str]) -> Result<()> {
+        let mut next = self.clone();
+        for id in ids {
+            for asset in manifest.assets(id)? {
+                if next.urls.insert(asset.url) {
+                    next.records.push(asset);
+                }
+            }
+        }
+        *self = next;
+        Ok(())
+    }
+
+    pub fn all(&self) -> &[Asset] {
+        &self.records
+    }
+}
+
+/// Renders components for one response and emits the `<link>` and `<script>` tags they need.
+#[derive(Debug, Clone)]
+pub struct Renderer<'m> {
+    manifest: &'m Manifest,
+    assets: AssetCollection,
+    emitted: HashSet<&'static str>,
+    styles_closed: bool,
+}
+
+impl<'m> Renderer<'m> {
+    pub fn new(manifest: &'m Manifest) -> Self {
+        Self {
+            manifest,
+            assets: AssetCollection::new(),
+            emitted: HashSet::new(),
+            styles_closed: false,
+        }
+    }
+
+    /// Include components' assets before rendering them, such as every page component before
+    /// the layout emits styles.
+    pub fn prepare(&mut self, ids: &[&str]) -> Result<()> {
+        let mut next = self.assets.clone();
+        next.prepare(self.manifest, ids)?;
+        if self.styles_closed
+            && next
+                .all()
+                .iter()
+                .any(|asset| asset.kind == AssetKind::Css && !self.emitted.contains(asset.url))
+        {
+            return Err(Error::new(
+                "Cannot prepare new CSS after styles() has been called. Prepare components before emitting styles.",
+            ));
+        }
+        self.assets = next;
+        Ok(())
+    }
+
+    pub fn render<C: Component>(&mut self, props: &C::Props) -> Result<Html> {
+        self.prepare(&[C::ID])?;
+        C::render(props)
+    }
+
+    /// `<link>` tags for prepared stylesheets not emitted yet.
+    pub fn styles(&mut self) -> String {
+        self.styles_closed = true;
+        self.tags(AssetKind::Css)
+    }
+
+    /// `<script>` tags for prepared scripts not emitted yet.
+    pub fn scripts(&mut self) -> String {
+        self.tags(AssetKind::Js)
+    }
+
+    /// Prepared assets, for integrations that place tags themselves.
+    pub fn assets(&self) -> &[Asset] {
+        self.assets.all()
+    }
+
+    fn tags(&mut self, kind: AssetKind) -> String {
+        let mut tags = String::new();
+        for asset in self.assets.all() {
+            if asset.kind == kind && self.emitted.insert(asset.url) {
+                tags.push_str(&asset.tag());
+            }
+        }
+        tags
+    }
+}

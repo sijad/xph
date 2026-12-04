@@ -40,6 +40,8 @@ export default {
 
 Restart the xph extension host after configuration changes or installing Intelephense. Set `xph.php.autoDetect` to `false` to disable automatic discovery. For an explicit backend, the configured command must be available on the extension host's PATH (or use an absolute path). The bridge maps PHP results to `.xph` and preserves completion snippets and edits within server blocks. Rename, signature help and completion resolution are not supported yet.
 
+For Rust projects (`target: 'rust'`), Rust completion, hover, go-to-definition and diagnostics inside server blocks use rust-analyzer. If the rust-analyzer VS Code extension is installed, xph uses the same executable it does (its bundled server, or `rust-analyzer.server.path`) and your `rust-analyzer` settings. xph runs it as a second process for the generated Rust modules, so build the crate once first. Set `xph.rust.autoDetect` to `false` to disable this, or configure `rust.languageServer` in `xph.config.ts`, which takes precedence.
+
 At startup, the extension automatically finds the nearest `xph.config.ts` above the active or open `.xph` file, stopping at the workspace folder. If no parent config exists, it uses the sole config found inside that workspace folder. No VS Code config-path setting is needed. For workspaces containing multiple projects, open a `.xph` file in the desired project before reloading the window.
 
 The xph Output panel shows the selected configuration, discovery of the installed Intelephense server, and PHP backend launch errors. An absolute backend command, such as a Mason executable path, works even when Mason's bin directory is absent from VS Code's PATH. Rebuild and reinstall the VSIX after changing the extension source.
