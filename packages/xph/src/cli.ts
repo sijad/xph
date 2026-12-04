@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Must stay the first import: it enables the compile cache before TypeScript loads.
+import './compile-cache.js';
 import { existsSync, realpathSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
