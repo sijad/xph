@@ -409,7 +409,6 @@ function elementName(mixed $value): string {
   return $value;
 }
 
-/** Merge attribute groups in source order, with the last value winning. */
 /**
  * A spread object in the order the Rust target serializes it: declared keys first, in
  * declaration order, then the other keys (such as a forwarded scope attribute).
@@ -422,6 +421,7 @@ function ordered(mixed $value, array $keys): mixed {
   return $out + $value;
 }
 
+/** Merge attribute groups in source order, with the last value winning. */
 function mergeProps(array ...$groups): array {
   return array_replace([], ...$groups);
 }
