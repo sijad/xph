@@ -77,3 +77,38 @@ it('bundles CSS that component scripts reach only through dynamic imports', asyn
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+it('bundles stylesheets that scripts import dynamically', async () => {
+	const root = await mkdtemp(join(tmpdir(), 'xph-css-dynamic-direct-'));
+	try {
+		await mkdir(join(root, 'src'));
+		// Component scripts type-check `import('./x.css')`; script modules can use it too.
+		// Each stylesheet is imported lazily, so Rolldown gives it a chunk of its own.
+		await writeFile(
+			join(root, 'src/Page.xph'),
+			`<p>Hello</p>\n<script>\nimport { openModal } from './modal.ts';\nif (document.body.dataset.page) import('./page.css');\nopenModal();\n</script>`,
+		);
+		await writeFile(
+			join(root, 'src/modal.ts'),
+			`export function openModal() { if (document.body.dataset.modal) import('./modal.css'); }`,
+		);
+		await writeFile(join(root, 'src/modal.css'), '.modal { color: red }');
+		await writeFile(join(root, 'src/page.css'), '.page { color: blue }');
+		const result = await createBuilder({ root })({ skipPhpCheck: true });
+		expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+		const css = [...result.components.values()]
+			.flatMap((c) => c.assets)
+			.filter((a) => a.type === 'css')
+			.map((a) => a.content)
+			.join('');
+		expect(css).toContain('.modal{color:red}');
+		expect(css).toContain('.page{color:#00f}');
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+it('still reports dynamic imports of missing scripts', async () => {
+	const result = await compile(`<p>Hello</p>\n<script>\nimport('./missing.ts');\n</script>`);
+	expect(result.diagnostics.some((d) => /Cannot find module/.test(d.message))).toBe(true);
+});

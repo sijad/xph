@@ -112,10 +112,18 @@ export function cssPlugin(inputs: Set<string>): Plugin {
 					seen.add(c.fileName);
 					// Lazily loaded chunks' CSS goes in the entry's stylesheet too: nothing loads it later.
 					for (const file of [...c.imports, ...c.dynamicImports]) visit(chunks.get(file));
-					// Stylesheet stand-ins render no code, so chunks don't list them: find them as imports.
-					for (const id of c.moduleIds)
-						for (const imported of this.getModuleInfo(id)?.importedIds ?? [])
+					// Stylesheet stand-ins render no code, so chunks don't list them: find them as
+					// static or dynamic imports, or as modules of the chunk itself (a dynamically
+					// imported stylesheet gets a chunk of its own).
+					for (const id of c.moduleIds) {
+						if (styles.has(id)) css.add(id);
+						const info = this.getModuleInfo(id);
+						for (const imported of [
+							...(info?.importedIds ?? []),
+							...(info?.dynamicallyImportedIds ?? []),
+						])
 							if (styles.has(imported)) css.add(imported);
+					}
 				};
 				visit(chunk);
 				if (css.size)
