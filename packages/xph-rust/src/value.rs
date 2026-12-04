@@ -211,16 +211,81 @@ pub fn num(value: &(impl Value + ?Sized)) -> f64 {
         ValueRef::Num(value) => value,
         ValueRef::Bool(value) => f64::from(u8::from(value)),
         ValueRef::Null => 0.0,
-        ValueRef::Str(value) => {
-            let value = value.trim();
-            if value.is_empty() {
-                0.0
-            } else {
-                value.parse().unwrap_or(f64::NAN)
-            }
-        }
+        ValueRef::Str(value) => string_number(value),
         ValueRef::Undefined | ValueRef::Other => f64::NAN,
     }
+}
+
+/// JavaScript `StringToNumber`: decimal literals, `Infinity`, and unsigned `0x`, `0o`
+/// and `0b` integers, with surrounding whitespace ignored. Anything else is NaN.
+fn string_number(value: &str) -> f64 {
+    let value = value.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    if value.is_empty() {
+        return 0.0;
+    }
+    let radix = match value.get(..2) {
+        Some("0x" | "0X") => 16,
+        Some("0o" | "0O") => 8,
+        Some("0b" | "0B") => 2,
+        _ => 0,
+    };
+    if radix != 0 {
+        let digits = &value[2..];
+        if digits.is_empty() {
+            return f64::NAN;
+        }
+        if let Ok(n) = u128::from_str_radix(digits, radix) {
+            return n as f64;
+        }
+        // Too large for u128 (or invalid): accumulate, rejecting stray characters.
+        let mut n = 0.0;
+        for c in digits.chars() {
+            match c.to_digit(radix) {
+                Some(d) => n = n * f64::from(radix) + f64::from(d),
+                None => return f64::NAN,
+            }
+        }
+        return n;
+    }
+    let unsigned = value.strip_prefix(['+', '-']).unwrap_or(value);
+    if unsigned == "Infinity" {
+        return if value.starts_with('-') { f64::NEG_INFINITY } else { f64::INFINITY };
+    }
+    // StrDecimalLiteral: digits with an optional fraction, then an optional exponent.
+    let bytes = unsigned.as_bytes();
+    let mut i = 0;
+    let mut mantissa = 0;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+        mantissa += 1;
+    }
+    if i < bytes.len() && bytes[i] == b'.' {
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+            mantissa += 1;
+        }
+    }
+    if mantissa == 0 {
+        return f64::NAN;
+    }
+    if i < bytes.len() && (bytes[i] == b'e' || bytes[i] == b'E') {
+        i += 1;
+        if i < bytes.len() && (bytes[i] == b'+' || bytes[i] == b'-') {
+            i += 1;
+        }
+        let start = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == start {
+            return f64::NAN;
+        }
+    }
+    if i != bytes.len() {
+        return f64::NAN;
+    }
+    value.parse().unwrap_or(f64::NAN)
 }
 
 /// A boolean value; non-booleans use JavaScript truthiness.
@@ -339,5 +404,33 @@ pub fn args(value: &(impl ToData + ?Sized)) -> Result<Vec<Data>> {
         Data::List(items) => Ok(items),
         Data::Null => Ok(Vec::new()),
         _ => Err(Error::new("Slot arguments must be an array")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::string_number;
+
+    #[test]
+    fn strings_convert_like_javascript_number() {
+        let cases: &[(&str, f64)] = &[
+            ("", 0.0),
+            ("  42  ", 42.0),
+            ("1.5e3", 1500.0),
+            (".5", 0.5),
+            ("5.", 5.0),
+            ("-12", -12.0),
+            ("0x10", 16.0),
+            ("0B11", 3.0),
+            ("0o17", 15.0),
+            ("Infinity", f64::INFINITY),
+            ("-Infinity", f64::NEG_INFINITY),
+        ];
+        for &(text, expected) in cases {
+            assert_eq!(string_number(text), expected, "{text:?}");
+        }
+        for text in ["inf", "infinity", "nan", "NaN", "-0x10", "0x", "1e", "1_000", ".", "12px"] {
+            assert!(string_number(text).is_nan(), "{text:?}");
+        }
     }
 }
