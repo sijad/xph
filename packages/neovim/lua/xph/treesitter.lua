@@ -1,6 +1,13 @@
 local M = {}
 local registered = false
 
+-- Parser for `<script is:server>` bodies, by the project's target.
+local server_parsers = { php = 'php_only', rust = 'rust' }
+
+local function server_parser(bufnr)
+  return server_parsers[vim.b[bufnr].xph_target or 'php'] or 'php_only'
+end
+
 local function attributes(tag, source)
   local attrs = {}
   for child in tag:iter_children() do
@@ -30,7 +37,9 @@ local function register()
       return
     end
     local attrs = attributes(tag, source)
-    metadata['injection.language'] = attrs['is:server'] and 'php_only' or 'typescript'
+    metadata['injection.language'] = attrs['is:server']
+        and server_parser(type(source) == 'number' and source or 0)
+      or 'typescript'
   end, { force = true })
   registered = true
 end
@@ -38,7 +47,7 @@ end
 ---Start Astro-based Tree-sitter highlighting with xph-specific injections.
 ---Returns false when parsers or highlight queries are unavailable.
 function M.start(bufnr)
-  for _, lang in ipairs({ 'astro', 'php_only', 'typescript', 'css' }) do
+  for _, lang in ipairs({ 'astro', server_parser(bufnr), 'typescript', 'css' }) do
     local ok, loaded = pcall(vim.treesitter.language.add, lang)
     if not ok or not loaded then
       return false
