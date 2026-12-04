@@ -1,6 +1,12 @@
 import ts from 'typescript';
 import { resolve } from 'node:path';
-import { compilerHost, expressionProgram, isLibrary } from './typescript-host.js';
+import {
+	compilerHost,
+	expressionOptions,
+	expressionProgram,
+	isLibrary,
+	type SharedExpressionPrograms,
+} from './typescript-host.js';
 import type { Diagnostic, Mapping } from './types.js';
 /** Thrown after its diagnostic has been recorded, so callers abort without reporting twice. */
 export class ReportedError extends Error {}
@@ -128,6 +134,8 @@ export abstract class Expressions {
 		filename: string,
 		prefixMappings: Mapping[] = [],
 		protected serverMethods = new Set<string>(),
+		/** The build's shared program; without one, the component gets its own program. */
+		shared?: SharedExpressionPrograms,
 	) {
 		this.mappings = [...prefixMappings];
 		this.code = prefix + '\n';
@@ -146,19 +154,7 @@ export abstract class Expressions {
 			this.code += '); }\n';
 		}
 		const virtualName = filename + '.tsx';
-		const options: ts.CompilerOptions = {
-			strict: true,
-			target: ts.ScriptTarget.ES2022,
-			module: ts.ModuleKind.ESNext,
-			moduleResolution: ts.ModuleResolutionKind.Bundler,
-			jsx: ts.JsxEmit.Preserve,
-			noEmit: true,
-			allowJs: true,
-			allowImportingTsExtensions: true,
-			skipLibCheck: true,
-			types: [],
-			lib: ['lib.es2022.d.ts'],
-		};
+		const options = expressionOptions;
 		this.file = ts.createSourceFile(
 			virtualName,
 			this.code,
@@ -166,16 +162,29 @@ export abstract class Expressions {
 			true,
 			ts.ScriptKind.TSX,
 		);
-		const host = compilerHost(options),
-			original = host.getSourceFile;
-		host.getSourceFile = (name, languageVersion, ...rest) =>
-			name === virtualName ? this.file : original(name, languageVersion, ...rest);
+		shared?.add(this.file);
 		let program: ts.Program | undefined;
-		this.getProgram = () => (program ??= expressionProgram(this.file, options, host));
+		let own = false;
+		this.getProgram = () => {
+			if (program) return program;
+			program = shared?.program(this.file);
+			if (program) return program;
+			own = true;
+			const host = compilerHost(options),
+				original = host.getSourceFile;
+			host.getSourceFile = (name, languageVersion, ...rest) =>
+				name === virtualName ? this.file : original(name, languageVersion, ...rest);
+			return (program = expressionProgram(this.file, options, host));
+		};
 		this.files = () =>
-			(program?.getSourceFiles() ?? [])
-				.filter((source) => source !== this.file && !isLibrary(source.fileName))
-				.map((source) => resolve(source.fileName));
+			!program
+				? []
+				: own
+					? program
+							.getSourceFiles()
+							.filter((source) => source !== this.file && !isLibrary(source.fileName))
+							.map((source) => resolve(source.fileName))
+					: shared!.files(this.file);
 		for (const statement of this.file.statements) {
 			if (!ts.isFunctionDeclaration(statement) || !/^__xph\d+$/.test(statement.name?.text ?? ''))
 				continue;
@@ -183,11 +192,20 @@ export abstract class Expressions {
 			const value = returned && ts.isReturnStatement(returned) ? returned.expression : undefined;
 			if (value) this.nodes.push(ts.isParenthesizedExpression(value) ? value.expression : value);
 		}
+		this.checked = !!(inputs.length || prefixMappings.length);
+	}
+	/** Whether the template or frontmatter has user TypeScript to check. */
+	private checked: boolean;
+	/**
+	 * Report TypeScript's diagnostics for the virtual file. Separate from construction so a
+	 * build can prepare every component before creating the program they share.
+	 */
+	typeCheck() {
 		// Static templates have no user TypeScript to check. Create a program only
 		// when user code needs diagnostics or emission asks for type information.
 		// Imported modules provide types, but their diagnostics are not reported by
 		// this virtual file. Avoid checking every dependency only to discard them.
-		const checkedProgram = inputs.length || prefixMappings.length ? this.getProgram() : undefined;
+		const checkedProgram = this.checked ? this.getProgram() : undefined;
 		for (const d of checkedProgram
 			? [
 					...checkedProgram.getSyntacticDiagnostics(this.file),

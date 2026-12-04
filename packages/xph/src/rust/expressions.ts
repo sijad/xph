@@ -1,6 +1,7 @@
 import { basename } from 'node:path';
 import ts from 'typescript';
 import { Expressions, ReportedError, type ExpressionInput } from '../expressions.js';
+import type { SharedExpressionPrograms } from '../typescript-host.js';
 import type { Mapping } from '../types.js';
 import { dataLiteral } from './data.js';
 import {
@@ -55,8 +56,9 @@ export class RustExpressions extends Expressions {
 		filename: string,
 		prefixMappings: Mapping[] = [],
 		serverMethods = new Set<string>(),
+		shared?: SharedExpressionPrograms,
 	) {
-		super(prefix, inputs, filename, prefixMappings, serverMethods);
+		super(prefix, inputs, filename, prefixMappings, serverMethods, shared);
 		this.hint = pascal(basename(filename).replace(/\.xph$/, '')) || 'Component';
 	}
 

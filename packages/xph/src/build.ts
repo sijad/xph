@@ -1,7 +1,9 @@
 import { readFile, readdir, realpath } from 'node:fs/promises';
 import { resolve, relative, sep, join } from 'node:path';
 import { build as bundle } from 'rolldown';
-import { compile } from './compiler.js';
+import type ts from 'typescript';
+import { compile, finish, prepare, type Prepared } from './compiler.js';
+import { SharedExpressionPrograms } from './typescript-host.js';
 import { bundleInputs, cssPlugin, errorInputs } from './bundle.js';
 import { componentImports, type ComponentBinding } from './components.js';
 import type { Manifest } from './target.js';
@@ -62,10 +64,15 @@ export async function build(config: Config, options: BuildOptions = {}): Promise
 interface CachedComponent {
 	source: string;
 	bindings: string;
+	/** `bindings` without `renderless`: what the component's virtual TypeScript file reads. */
+	typeBindings: string;
 	result: CompileResult;
 	/** The target's clean check of this output, reused while the output is unchanged. */
 	checked?: Diagnostic[];
 }
+
+/** The shared expression program of a builder's previous build, reused when it may be. */
+const programs = new WeakMap<Map<string, CachedComponent>, ts.Program>();
 
 /** Keep compilation results between builds of one fixed project configuration. */
 export function createBuilder(config: Config) {
@@ -126,55 +133,106 @@ async function buildProject(
 			.split(sep)
 			.join('/')
 			.replace(/\.xph$/, '');
-	async function visit(file: string): Promise<CompileResult> {
+	const sourceText = new Map<string, string>();
+	const unchangedOf = (file: string) => {
+		const previous = cache?.get(file);
+		return (
+			previous?.source === sourceText.get(file) &&
+			!previous!.result.inputs?.some((input) => changed.has(input))
+		);
+	};
+	// 1. Discover components in dependency order from their imports and contracts.
+	const firsts = new Map<string, CompileResult>(),
+		order: string[] = [];
+	async function visit(file: string): Promise<void> {
 		if (active.has(file)) throw new Error('Circular component dependency: ' + file);
-		const cached = components.get(file);
-		if (cached) return cached;
+		if (firsts.has(file)) return;
 		if (!discovered.has(file) || !inside(realSource, await realpath(file)))
 			throw new Error(
 				'Components must be .xph files inside srcDir and outside excluded directories: ' + file,
 			);
 		active.add(file);
 		const source = await readFile(file, 'utf8');
-		const previous = cache?.get(file);
-		const unchanged =
-			previous?.source === source && !previous.result.inputs?.some((input) => changed.has(input));
+		sourceText.set(file, source);
 		// First pass discovers imports and contracts; component checking runs after dependencies resolve.
-		const first = unchanged
-			? previous.result
+		const first = unchangedOf(file)
+			? cache!.get(file)!.result
 			: await compile(source, { filename: file, contractsOnly: true, target: config.target });
-		const bindings: Record<string, ComponentBinding> = {};
-		for (const { name, file: target } of componentImports(file, first)) {
-			const child = await visit(target);
-			bindings[name] = { id: id(target), props: child.props, renderless: child.renderless };
-		}
-		const signature = JSON.stringify({
+		for (const { file: child } of componentImports(file, first)) await visit(child);
+		firsts.set(file, first);
+		order.push(file);
+		active.delete(file);
+	}
+	for (const file of sources) await visit(file);
+
+	// Styles can depend on PostCSS configuration and plugin inputs outside the component.
+	const reusable = (file: string) =>
+		unchangedOf(file) &&
+		(options.sourceOnly ||
+			(!/<style\b/.test(sourceText.get(file)!) && !/\.(css|svg)['"]/.test(sourceText.get(file)!)));
+	const compileOptions = (file: string, bindings: Record<string, ComponentBinding>) => ({
+		filename: file,
+		target: config.target,
+		rust: config.rust,
+		deferScripts: true,
+		components: bindings,
+		scopeId: id(file),
+		compressHTML: config.compressHTML,
+		compactPHP: options.compactPHP ?? config.compactPHP,
+		debug: config.debug,
+		scopedStyleStrategy: config.scopedStyleStrategy,
+	});
+	const signatureOf = (bindings: Record<string, ComponentBinding>) =>
+		JSON.stringify({
 			target: config.target,
 			bindings,
 			compactPHP: options.compactPHP ?? config.compactPHP ?? false,
 		});
-		const result =
-			// Styles can depend on PostCSS configuration and plugin inputs outside the component.
-			unchanged &&
-			previous.bindings === signature &&
-			(options.sourceOnly || (!/<style\b/.test(source) && !/\.(css|svg)['"]/.test(source)))
-				? previous.result
-				: await compile(source, {
-						filename: file,
-						target: config.target,
-						rust: config.rust,
-						deferScripts: true,
-						components: bindings,
-						scopeId: id(file),
-						compressHTML: config.compressHTML,
-						compactPHP: options.compactPHP ?? config.compactPHP,
-						debug: config.debug,
-						scopedStyleStrategy: config.scopedStyleStrategy,
-					});
+
+	// 2. Prepare every component whose virtual TypeScript file may have changed, so one
+	// program type-checks them all. Child props are known from discovery; whether a child
+	// renders nothing is only known once it is compiled, and only lowering reads it.
+	const shared = new SharedExpressionPrograms(cache && programs.get(cache));
+	const prepared = new Map<string, Prepared>();
+	for (const file of order) {
+		const bindings: Record<string, ComponentBinding> = {};
+		for (const { name, file: child } of componentImports(file, firsts.get(file)!))
+			bindings[name] = { id: id(child), props: firsts.get(child)!.props };
+		const previous = cache?.get(file);
+		if (reusable(file) && previous?.typeBindings === signatureOf(bindings)) continue;
+		prepared.set(
+			file,
+			await prepare(sourceText.get(file)!, compileOptions(file, bindings), shared),
+		);
+	}
+
+	// 3. Finish each component after its dependencies.
+	for (const file of order) {
+		const source = sourceText.get(file)!;
+		const previous = cache?.get(file);
+		const bindings: Record<string, ComponentBinding> = {};
+		for (const { name, file: child } of componentImports(file, firsts.get(file)!)) {
+			const result = components.get(child)!;
+			bindings[name] = { id: id(child), props: result.props, renderless: result.renderless };
+		}
+		const signature = signatureOf(bindings);
+		const ready = prepared.get(file);
+		let result: CompileResult;
+		if (ready) {
+			// The prepared options hold the same bindings without `renderless`.
+			if (!ready.done) ready.ctx.options.components = bindings;
+			result = await finish(ready);
+		} else if (reusable(file) && previous!.bindings === signature) result = previous!.result;
+		else result = await compile(source, compileOptions(file, bindings));
 		if (result !== previous?.result) compiled++;
 		nextCache.set(file, {
 			source,
 			bindings: signature,
+			typeBindings: signatureOf(
+				Object.fromEntries(
+					Object.entries(bindings).map(([name, b]) => [name, { id: b.id, props: b.props }]),
+				),
+			),
 			result,
 			// Only clean checks are cached, so they hold for any identical output,
 			// such as a component recompiled for its styles.
@@ -184,11 +242,13 @@ async function buildProject(
 					: undefined,
 		});
 		components.set(file, result);
-		active.delete(file);
 		diagnostics.push(...result.diagnostics.map((d) => ({ ...d, filename: file })));
-		return result;
 	}
-	for (const file of sources) await visit(file);
+	if (cache) {
+		const program = shared.reusable;
+		if (program) programs.set(cache, program);
+		else programs.delete(cache);
+	}
 	if (cache) {
 		cache.clear();
 		for (const [file, entry] of nextCache) cache.set(file, entry);

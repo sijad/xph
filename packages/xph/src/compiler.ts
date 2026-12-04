@@ -4,8 +4,8 @@ import { evaluateBuildTime } from './build-time.js';
 import { serializable } from './literal.js';
 import { emptyContract } from './contracts.js';
 import { addInputs, hash, type CompileContext } from './context.js';
-import { ReportedError } from './expressions.js';
-import { analyzeFrontmatter } from './frontmatter.js';
+import { ReportedError, type Expressions } from './expressions.js';
+import { analyzeFrontmatter, type Frontmatter } from './frontmatter.js';
 import {
 	compressWhitespace,
 	gatherExpressions,
@@ -16,6 +16,7 @@ import {
 import { extractServerScript } from './source.js';
 import { Assets } from './styles.js';
 import { targetOf } from './targets.js';
+import type { SharedExpressionPrograms } from './typescript-host.js';
 import type { CompileOptions, CompileResult, Diagnostic } from './types.js';
 
 /**
@@ -31,6 +32,33 @@ export async function compile(
 	source: string,
 	options: CompileOptions = {},
 ): Promise<CompileResult> {
+	return finish(await prepare(source, options));
+}
+
+/** A component compiled up to its type check: stages 1–2 and its virtual TypeScript file. */
+export type Prepared =
+	| { result: CompileResult; done: true }
+	| {
+			result: CompileResult;
+			done: false;
+			ctx: CompileContext;
+			ast: TemplateRoot;
+			fm: Frontmatter;
+			extracted: ReturnType<typeof extractServerScript>;
+			refs: ReturnType<typeof gatherExpressions>['refs'];
+			expressions: Expressions;
+			target: ReturnType<typeof targetOf>;
+	  };
+
+/**
+ * Stages 1–2 of `compile`. A build prepares every component it recompiles with one
+ * `shared` program set, so their template expressions are type-checked by one checker.
+ */
+export async function prepare(
+	source: string,
+	options: CompileOptions = {},
+	shared?: SharedExpressionPrograms,
+): Promise<Prepared> {
 	const filename = resolve(options.filename ?? 'component.xph');
 	const id = hash(options.scopeId ?? filename);
 	const target = targetOf(options.target);
@@ -65,7 +93,7 @@ export async function compile(
 	const hasErrors = () => diagnostics.some((d) => d.severity === 'error');
 	if (!['attribute', 'class', 'where'].includes(ctx.strategy)) {
 		error('scopedStyleStrategy must be attribute, class, or where.');
-		return result;
+		return { result, done: true };
 	}
 
 	let ast: TemplateRoot;
@@ -82,14 +110,14 @@ export async function compile(
 				end: label?.end ?? 1,
 			});
 		}
-		if (!options.recover && hasErrors()) return result;
+		if (!options.recover && hasErrors()) return { result, done: true };
 	} catch (e) {
 		error(String(e));
-		return result;
+		return { result, done: true };
 	}
 
 	const fm = await analyzeFrontmatter(ctx, ast);
-	if (options.contractsOnly) return result;
+	if (options.contractsOnly) return { result, done: true };
 
 	const { inputs, refs } = gatherExpressions(source, ast, (name) => isDynamicTag(ctx, fm, name));
 	const methods = new Set(
@@ -105,7 +133,18 @@ export async function compile(
 		filename,
 		fm.prefixMappings,
 		methods,
+		shared,
 	);
+	return { result, done: false, ctx, ast, fm, extracted, refs, expressions, target };
+}
+
+/** Stages 3–5 of `compile`: type-check, run build-time code, lower and emit. */
+export async function finish(prepared: Prepared): Promise<CompileResult> {
+	if (prepared.done) return prepared.result;
+	const { result, ctx, ast, fm, extracted, refs, expressions, target } = prepared;
+	const { diagnostics, error, options } = ctx;
+	const hasErrors = () => diagnostics.some((d) => d.severity === 'error');
+	expressions.typeCheck();
 	const constants = await evaluateBuildTime(ctx, fm, expressions);
 	expressions.constants = constants;
 	result.virtual = { code: expressions.code, mappings: expressions.mappings };
