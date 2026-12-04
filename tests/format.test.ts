@@ -143,7 +143,9 @@ return ['title'=>$message];
 	expect(result).toContain('const title = "hello";');
 	expect(result).toContain('const answer = { value: 42 };');
 	expect(result).toContain('color: red;');
-	expect(extractServerScript(result).blocks[0].code).toBe(extractServerScript(source).blocks[0].code);
+	expect(extractServerScript(result).blocks[0].code).toBe(
+		extractServerScript(source).blocks[0].code,
+	);
 	expect(await formatAstro(result, resolve('Format.xph'), options)).toBe(result);
 });
 
