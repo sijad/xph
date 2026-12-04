@@ -5,15 +5,11 @@
 ### Frontmatter
 
 Put imports, types, constants, and helper functions between `---` fences.
-
-Frontmatter that only holds the following is **read, never run**:
-
-- component imports (`import Card from './Card.xph'`), inline SVG imports
-  (`import Icon from './icon.svg'`), and stylesheet imports (`import './styles.css'`);
-- type imports (`import type { T } from './types'`), `interface` and `type` declarations;
-- `const` declarations whose value is literal data: strings, numbers, booleans, `null`,
-  and arrays or plain objects of them. String concatenation with `+`, `as const`,
-  `satisfies T`, and references to earlier constants are allowed.
+Frontmatter that only holds component, SVG (`import Icon from './icon.svg'`), and
+stylesheet imports, type imports, `interface` and `type` declarations, and `const`
+declarations of literal data is read, never run. Literal data means strings, numbers,
+booleans, `null`, and arrays or plain objects of them; `+` concatenation, `as const`,
+`satisfies T`, and references to earlier constants are allowed.
 
 ```astro
 ---
@@ -25,9 +21,11 @@ const links = [{ href: '/', label: 'Home' }];
 {links.map((link) => <a href={link.href}>{link.label}</a>)}
 ```
 
-Anything else, such as value imports from `.ts`, `.js` or packages, functions, computed
-constants, expression statements, `if`, `for`, `for…of` and `while`, **runs during
-compilation** in Node. Helper calls in templates also run at build time when all arguments
+### Build-time code
+
+Frontmatter with anything else, such as value imports from `.ts`, `.js` or packages, functions, computed
+constants, expression statements, `if`, `for`, `for…of` and `while`, runs during
+compilation in Node. Helper calls in templates also run at build time when all arguments
 are build-time values. Their results, and constants the template reads, must be
 serializable.
 
