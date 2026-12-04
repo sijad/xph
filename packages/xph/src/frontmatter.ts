@@ -5,7 +5,7 @@ import { decodeHTMLAttribute } from 'entities';
 import { parseTemplate, isTemplateElement, type TemplateRoot } from './astro.js';
 import { contract, hasFunction, interfaceContract, SyntaxOnlyContractError } from './contracts.js';
 import { contractResolver } from './resolved-contracts.js';
-import { literalValue } from './literal.js';
+import { literalValue, serializable } from './literal.js';
 import type { CompileContext } from './context.js';
 import type { Contract, Mapping } from './types.js';
 
@@ -107,7 +107,9 @@ export async function analyzeFrontmatter(
 					fm.constantNames.push(name);
 					try {
 						if (!d.initializer) throw new Error('missing initializer');
-						fm.constants[name] = literalValue(d.initializer, fm.constants);
+						const value = literalValue(d.initializer, fm.constants);
+						serializable(value);
+						fm.constants[name] = value;
 					} catch {
 						needsRuntime(`const ${name}`);
 					}

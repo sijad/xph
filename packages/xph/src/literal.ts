@@ -110,12 +110,21 @@ export function frontmatterConstants(source: string, filename = 'component.xph')
 	for (const statement of sf.statements) {
 		if (
 			!ts.isVariableStatement(statement) ||
-			!(statement.declarationList.flags & ts.NodeFlags.Const)
+			!(statement.declarationList.flags & ts.NodeFlags.Const) ||
+			statement.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)
 		)
 			continue;
-		for (const d of statement.declarationList.declarations)
-			if (ts.isIdentifier(d.name) && d.initializer)
-				constants[d.name.text] = literalValue(d.initializer, constants);
+		for (const d of statement.declarationList.declarations) {
+			if (!ts.isIdentifier(d.name) || !d.initializer) continue;
+			// Constants computed at runtime are skipped; later references to them are too.
+			try {
+				const value = literalValue(d.initializer, constants);
+				serializable(value);
+				constants[d.name.text] = value;
+			} catch {
+				continue;
+			}
+		}
 	}
 	return constants;
 }
