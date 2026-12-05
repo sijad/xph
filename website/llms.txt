@@ -1,6 +1,6 @@
 # xph
 
-> xph compiles typed Astro-like components to PHP or Rust, scoped CSS, and bundled JavaScript. Build with Node.js and render with PHP or Rust without Node.js in production.
+> xph is a fast, typesafe template engine built for both humans and LLMs. It compiles typed Astro-like components to PHP or Rust, scoped CSS, and bundled JavaScript.
 
 Install with `npm install --save-dev xph`. Write `.xph` components in `src/`,
 configure `xph.config.ts`, and run `npx xph build`. Run `npx xph dev` to rebuild

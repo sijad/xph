@@ -1,7 +1,11 @@
 # xph
 
-Typed Astro-like components compiled to PHP or Rust, with scoped CSS and bundled
-JavaScript. Build with Node.js; render from PHP or Rust without Node.js in production.
+A fast, typesafe template engine built for both humans and LLMs.
+
+Write Astro-like components with type-checked props, scoped CSS and bundled JavaScript,
+and compile them to native PHP or Rust. Coding agents get the same footing as people:
+an `AGENTS.md` in every starter, version-matched docs from `xph docs`, and machine-readable
+diagnostics with fix hints from `xph check --format=json`.
 
 [Website](https://xph.js.org/) · [Syntax reference](https://github.com/sijad/xph/blob/main/docs/reference.md) · [Rust guide](https://github.com/sijad/xph/blob/main/docs/rust.md) · [WordPress integration](https://www.npmjs.com/package/xph-wordpress) · [Laravel integration](https://github.com/sijad/xph-laravel)
 
