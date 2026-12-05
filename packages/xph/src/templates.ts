@@ -1,6 +1,7 @@
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /**
  * Starter templates live in the xph repository's `templates/` directory, one directory each,
@@ -81,8 +82,11 @@ export interface Template {
  */
 export async function loadTemplate(template: string, version: string): Promise<Template> {
 	if (/^[./~]/.test(template) || isAbsolute(template)) return localTemplate(resolve(template));
-	if ((templateNames as readonly string[]).includes(template))
+	if ((templateNames as readonly string[]).includes(template)) {
+		const checkout = repositoryTemplate(template);
+		if (checkout) return localTemplate(checkout);
 		return githubTemplate(REPOSITORY, `templates/${template}`, [`xph@${version}`, 'main']);
+	}
 	const github = /^(?:github:)?([\w.-]+)\/([\w.-]+)((?:\/[^#]+)?)(?:#(.+))?$/.exec(template);
 	if (!github)
 		throw new Error(
@@ -90,6 +94,22 @@ export async function loadTemplate(template: string, version: string): Promise<T
 		);
 	const [, owner, repo, path, ref] = github;
 	return githubTemplate(`${owner}/${repo}`, path.replace(/^\/|\/$/g, ''), ref ? [ref] : ['HEAD']);
+}
+
+/**
+ * The template in the xph repository this package runs from, when it runs from a checkout (a
+ * linked development build) rather than from npm, so unreleased template changes apply.
+ */
+function repositoryTemplate(name: string): string | undefined {
+	// packages/xph/{src,dist}/templates.* → the repository root.
+	const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+	const directory = join(root, 'templates', name);
+	try {
+		const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+		if (manifest.name === 'xph-workspace' && existsSync(join(directory, 'template.json')))
+			return directory;
+	} catch {}
+	return undefined;
 }
 
 async function localTemplate(directory: string): Promise<Template> {
