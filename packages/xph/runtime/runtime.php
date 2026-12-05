@@ -434,6 +434,12 @@ function truthy(mixed $value): bool {
   return true;
 }
 
+/** JavaScript `**`: NaN when the exponent is NaN, or when the base is ±1 and the exponent is infinite, where PHP gives 1. */
+function pow(int|float $base, int|float $exponent): int|float {
+  if (is_nan((float) $exponent) || (abs($base) == 1 && is_infinite((float) $exponent))) return NAN;
+  return $base ** $exponent;
+}
+
 /** Short-circuit logical operators return the selected operand. */
 function logicalAnd(mixed $value, callable $right): mixed {
   return truthy($value) ? $right() : $value;

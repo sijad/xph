@@ -219,7 +219,7 @@ pub fn num(value: &(impl Value + ?Sized)) -> f64 {
 /// JavaScript `StringToNumber`: decimal literals, `Infinity`, and unsigned `0x`, `0o`
 /// and `0b` integers, with surrounding whitespace ignored. Anything else is NaN.
 fn string_number(value: &str) -> f64 {
-    let value = value.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    let value = value.trim_matches(is_js_space);
     if value.is_empty() {
         return 0.0;
     }
@@ -231,21 +231,17 @@ fn string_number(value: &str) -> f64 {
     };
     if radix != 0 {
         let digits = &value[2..];
-        if digits.is_empty() {
+        // Checked first: `from_str_radix` would also accept a leading sign.
+        if digits.is_empty() || !digits.chars().all(|c| c.is_digit(radix)) {
             return f64::NAN;
         }
         if let Ok(n) = u128::from_str_radix(digits, radix) {
             return n as f64;
         }
-        // Too large for u128 (or invalid): accumulate, rejecting stray characters.
-        let mut n = 0.0;
-        for c in digits.chars() {
-            match c.to_digit(radix) {
-                Some(d) => n = n * f64::from(radix) + f64::from(d),
-                None => return f64::NAN,
-            }
-        }
-        return n;
+        // Too large for u128: accumulate.
+        return digits.chars().fold(0.0, |n, c| {
+            n * f64::from(radix) + f64::from(c.to_digit(radix).unwrap_or(0))
+        });
     }
     let unsigned = value.strip_prefix(['+', '-']).unwrap_or(value);
     if unsigned == "Infinity" {
@@ -290,6 +286,21 @@ fn string_number(value: &str) -> f64 {
         return f64::NAN;
     }
     value.parse().unwrap_or(f64::NAN)
+}
+
+/// JavaScript `WhiteSpace` and `LineTerminator`: Unicode `White_Space` except U+0085 (NEL),
+/// plus U+FEFF.
+fn is_js_space(c: char) -> bool {
+    (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
+}
+
+/// JavaScript `Math.pow` (`**`): NaN when the exponent is NaN, or when the base is ±1 and the
+/// exponent is infinite, where C `pow` (and `f64::powf`) gives 1.
+pub fn pow(base: f64, exponent: f64) -> f64 {
+    if exponent.is_nan() || (base.abs() == 1.0 && exponent.is_infinite()) {
+        return f64::NAN;
+    }
+    base.powf(exponent)
 }
 
 /// A boolean value; non-booleans use JavaScript truthiness.
@@ -413,7 +424,7 @@ pub fn args(value: &(impl ToData + ?Sized)) -> Result<Vec<Data>> {
 
 #[cfg(test)]
 mod tests {
-    use super::string_number;
+    use super::{pow, string_number};
 
     #[test]
     fn strings_convert_like_javascript_number() {
@@ -438,5 +449,29 @@ mod tests {
         ] {
             assert!(string_number(text).is_nan(), "{text:?}");
         }
+    }
+
+    #[test]
+    fn string_numbers_follow_javascript() {
+        assert_eq!(string_number(" 0x1F\n"), 31.0);
+        assert_eq!(string_number("\u{feff}\u{2028}5\u{3000}"), 5.0);
+        assert!(string_number("0x+1F").is_nan());
+        assert!(string_number("0b-1").is_nan());
+        assert!(string_number("\u{85} 5").is_nan());
+        assert!(string_number("0x").is_nan());
+        assert_eq!(
+            string_number("0x100000000000000000000000000000000"),
+            2f64.powi(128)
+        );
+    }
+
+    #[test]
+    fn pow_follows_javascript() {
+        assert!(pow(1.0, f64::NAN).is_nan());
+        assert!(pow(1.0, f64::INFINITY).is_nan());
+        assert!(pow(-1.0, f64::NEG_INFINITY).is_nan());
+        assert_eq!(pow(f64::NAN, 0.0), 1.0);
+        assert_eq!(pow(2.0, 10.0), 1024.0);
+        assert_eq!(pow(0.5, f64::INFINITY), 0.0);
     }
 }

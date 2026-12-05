@@ -44,8 +44,8 @@ pub use indexmap::IndexMap;
 pub use serde;
 pub use value::{
     Null, Scalar, Undefined, Value, ValueRef, arg, args, at, boolean, cast, concat, data_at,
-    defined_scalar, index, key, len, lookup, narrow, num, scalar, strict_equal, string, to_data,
-    truthy,
+    defined_scalar, index, key, len, lookup, narrow, num, pow, scalar, strict_equal, string,
+    to_data, truthy,
 };
 
 /// A render failure, with the components it passed through, innermost first.

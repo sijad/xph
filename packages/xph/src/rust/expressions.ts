@@ -45,6 +45,8 @@ export class RustExpressions extends Expressions {
 	readonly types = new RustTypes();
 	/** Hoisted composite constants: name → `static` declaration. */
 	readonly statics = new Map<string, string>();
+	/** Constant identifier to its static's name; distinct identifiers get distinct statics. */
+	private readonly staticNames = new Map<string, string>();
 	readonly hint: string;
 	private counter = 0;
 	private propsType?: Extract<RT, { k: 'local' }>;
@@ -97,6 +99,18 @@ export class RustExpressions extends Expressions {
 			if (e instanceof UnsupportedType) return this.fail(node, e.message);
 			throw e;
 		}
+	}
+
+	/** `__XPH_<NAME>`, with a numeric suffix when another constant already took that name. */
+	private staticName(identifier: string): string {
+		const known = this.staticNames.get(identifier);
+		if (known) return known;
+		const base = `__XPH_${identifier.replace(/[^A-Za-z0-9_]/g, '_').toUpperCase()}`;
+		const taken = new Set(this.staticNames.values());
+		let name = base;
+		for (let i = 2; taken.has(name); i++) name = `${base}_${i}`;
+		this.staticNames.set(identifier, name);
+		return name;
 	}
 
 	private temp(name: string) {
@@ -560,7 +574,7 @@ export class RustExpressions extends Expressions {
 			this.checkValue(value, this.checker.getTypeAtLocation(n), n);
 			if (value === null || typeof value !== 'object') return this.literal(value);
 			const rt = this.typeAt(n, false);
-			const name = `__XPH_${n.text.replace(/[^A-Za-z0-9_]/g, '_').toUpperCase()}`;
+			const name = this.staticName(n.text);
 			if (!this.statics.has(name))
 				this.statics.set(
 					name,
@@ -702,7 +716,7 @@ export class RustExpressions extends Expressions {
 			const a = this.num(this.typed(n.left)),
 				b = this.num(this.typed(n.right));
 			if (op === K.AsteriskAsteriskToken)
-				return { code: `f64::powf(${a}, ${b})`, rt: { k: 'number' }, place: false };
+				return { code: `::xph::pow(${a}, ${b})`, rt: { k: 'number' }, place: false };
 			return {
 				code: `(${a} ${arithmetic[op] ?? comparison[op]} ${b})`,
 				rt: comparison[op] ? { k: 'bool' } : { k: 'number' },

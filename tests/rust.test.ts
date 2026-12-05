@@ -44,6 +44,7 @@ export interface Props {
 <div {...props.extra} data-nan={props.zero / props.zero} data-inf={-1 / props.zero} data-big={props.big}>spread</div>
 <div style={{ width: props.big, height: props.zero, opacity: props.zero / props.zero, order: -1 / props.zero }}>style</div>
 <span set:html={props.big} />
+<p>{1 ** (props.zero / props.zero)} {1 ** (1 / props.zero)} {(-1) ** (-1 / props.zero)} {2 ** props.zero} {(props.zero / props.zero) ** props.zero}</p>
 <Numbers n={props.zero / props.zero}>{(a: number, b: number) => <b>{a} {b}</b>}</Numbers>
 `,
 	'Numbers.xph': `---
@@ -84,6 +85,9 @@ export interface Props {
 }
 const greeting = 'Hi';
 const links = [{ href: '/a', label: 'A' }, { href: '/b', label: 'B' }];
+// Names that differ only in case get separate Rust statics.
+const nav = { label: 'lower' };
+const NAV = ['upper'];
 function shout(text: string) { return text.toUpperCase() + '!'; }
 ---
 <p>{props.a + props.b} {props.a - props.b} {props.a * props.b} {props.a / props.b} {props.a ** 2} {-props.a} {0.1 + 0.2} {1e21} {props.a < props.b}</p>
@@ -93,6 +97,7 @@ function shout(text: string) { return text.toUpperCase() + '!'; }
 <p>{props.user?.name ?? 'nobody'} {props.user?.tags?.length ?? 0} {props.user && props.user.name}</p>
 <ul>{links.map((link, i) => <li><a href={link.href}>{i}: {link.label}</a></li>)}</ul>
 <ol>{props.items.map((item, i) => props.items.map((other) => <li>{item}-{other}-{i}</li>))}</ol>
+<p>{nav.label} {NAV[0]}</p>
 <p>{shout('hey')} {props.flag ? <b>bold</b> : <i>italic</i>}</p>
 <p>{props.user && props.user.tags && props.user.tags.map((t) => <span>{t}</span>)}</p>
 `,

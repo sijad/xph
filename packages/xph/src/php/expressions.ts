@@ -295,6 +295,8 @@ export class PhpExpressions extends Expressions {
 					!(this.is(n.left, ts.TypeFlags.NumberLike) && this.is(n.right, ts.TypeFlags.NumberLike))
 				)
 					return this.fail(n, 'This operator requires numeric operands.');
+				if (op === ts.SyntaxKind.AsteriskAsteriskToken)
+					return '\\Xph\\pow(' + this.emit(n.left) + ', ' + this.emit(n.right) + ')';
 			} else if ([ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken].includes(op)) {
 				return (
 					'\\Xph\\logical' +
