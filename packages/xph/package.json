@@ -1,6 +1,6 @@
 {
 	"name": "xph",
-	"version": "0.1.9",
+	"version": "0.1.10",
 	"description": "Typed Astro-like components compiled to PHP or Rust",
 	"homepage": "https://xph.js.org/",
 	"license": "MIT",
