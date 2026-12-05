@@ -1,0 +1,35 @@
+{
+  "description": "A PHP site: components rendered by public/index.php, served by PHP's built-in server.",
+  "files": [
+    ".prettierrc",
+    "public/index.php",
+    "src/Card.xph",
+    "src/Page.xph",
+    "xph.config.ts"
+  ],
+  "target": "php",
+  "srcDir": "src",
+  "output": "`public/dist/`",
+  "scripts": {
+    "dev": "concurrently --kill-others --names xph,php \"npm:watch\" \"npm:serve\"",
+    "watch": "xph dev",
+    "serve": "php -S localhost:8080 -t public",
+    "build": "xph build",
+    "check": "xph check",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.7",
+    "prettier": "^3.9.10",
+    "prettier-plugin-xph": "^0.1.1"
+  },
+  "gitignore": [
+    "node_modules/",
+    "public/dist/"
+  ],
+  "next": [
+    "npm install",
+    "npm run dev   # http://localhost:8080"
+  ]
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Must stay the first import: it enables the compile cache before TypeScript loads.
 import './compile-cache.js';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -16,7 +16,8 @@ import {
 import { check } from './check.js';
 import { findConfig, loadConfig } from './config.js';
 import { readDocs } from './docs.js';
-import { init, type ScaffoldResult } from './init.js';
+import { init, type InitResult } from './init.js';
+import { templateNames } from './templates.js';
 import { formatComponents, inspectComponents } from './inspect.js';
 import { formatDiagnostic, jsonReport } from './report.js';
 import { reportCargo } from './rust/cargo.js';
@@ -27,7 +28,7 @@ const USAGE = `Usage:
   xph dev [config.ts] [--skip-php-check]
   xph check [config.ts] [file.xph…] [--format=json]
   xph components [config.ts] [--format=json]
-  xph init [directory] [--target=php|rust]
+  xph init [directory] [--template=<name>]   templates: ${templateNames.join(', ')}
   xph docs [reference|start|rust|all]
   xph lsp [config.ts]`;
 
@@ -61,7 +62,7 @@ async function main() {
 		dev: ['skip-php-check', 'compact-php', 'no-compact-php'],
 		check: ['format'],
 		components: ['format'],
-		init: ['target'],
+		init: ['template'],
 		docs: [],
 		lsp: [],
 	};
@@ -77,11 +78,11 @@ async function main() {
 		return;
 	}
 	if (command === 'init') {
-		const target = flags.get('target') ?? 'php';
-		if (paths.length > 1 || (target !== 'php' && target !== 'rust')) usage();
+		const template = flags.get('template') ?? 'php';
+		if (paths.length > 1 || typeof template !== 'string') usage();
 		const directory = resolve(paths[0] ?? '.');
-		const result = await init(directory, { target });
-		console.log(describeInit(directory, result, target));
+		const result = await init(directory, { template });
+		console.log(describeInit(directory, result));
 		return;
 	}
 	if (command === 'lsp') {
@@ -180,46 +181,15 @@ async function main() {
 	}
 }
 
-function readIfExists(file: string) {
-	try {
-		return readFileSync(file, 'utf8');
-	} catch {
-		return '';
-	}
-}
-
 /** What init did, and what to do next. */
-function describeInit(directory: string, result: ScaffoldResult, target: 'php' | 'rust') {
+function describeInit(directory: string, result: InitResult) {
 	const fromHere = relative(process.cwd(), directory);
 	const where = fromHere.startsWith('..') ? directory : fromHere || '.';
-	const lines: string[] = [];
+	const lines = [`From ${result.source}`];
 	for (const file of result.created) lines.push(`  created  ${file}`);
 	for (const file of result.updated) lines.push(`  updated  ${file}`);
 	for (const file of result.skipped) lines.push(`  kept     ${file} (already exists)`);
-	const cd = where === '.' ? [] : [`cd ${where}`];
-	const next =
-		target === 'rust'
-			? [
-					...cd,
-					'npm install',
-					...(!/^\s*xph\s*=/m.test(readIfExists(resolve(directory, 'Cargo.toml')))
-						? [
-								'# add to Cargo.toml:',
-								`#   [dependencies] xph = "0.1.1"`,
-								`#   [build-dependencies] xph = { version = "0.1.1", features = ["build"] }`,
-							]
-						: []),
-					...(!['src/main.rs', 'src/lib.rs'].some((file) =>
-						readIfExists(resolve(directory, file)).includes('/xph.rs"'),
-					)
-						? [
-								'# declare the components in your crate root:',
-								'#   include!(concat!(env!("OUT_DIR"), "/xph.rs"));',
-							]
-						: []),
-					'cargo run',
-				]
-			: [...cd, 'npm install', 'npm run dev   # http://localhost:8080'];
+	const next = [...(where === '.' ? [] : [`cd ${where}`]), ...result.next];
 	return `${lines.join('\n')}\n\nNext:\n${next.map((line) => '  ' + line).join('\n')}`;
 }
 

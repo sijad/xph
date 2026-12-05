@@ -1,0 +1,68 @@
+{
+  "description": "Adds xph to a Laravel app (laravel new): a component rendered from Blade with @xph.",
+  "files": [
+    ".prettierrc",
+    "resources/views/xph-welcome.blade.php",
+    "resources/views/xph/Welcome.xph",
+    "xph.config.ts"
+  ],
+  "target": "php",
+  "srcDir": "resources",
+  "output": "`storage/framework/xph/` and `public/xph/`",
+  "scripts": {
+    "xph:build": "xph build",
+    "xph:dev": "xph dev",
+    "xph:check": "xph check",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "prettier": "^3.9.10",
+    "prettier-plugin-xph": "^0.1.1"
+  },
+  "gitignore": [
+    "/storage/framework/xph",
+    "/public/xph"
+  ],
+  "agents": "### Laravel\n\n- Components live in `resources/views/xph/` and render in Blade with `@xph('Name', [...props])`; names are relative to that directory, without `.xph`.\n- Props are PHP arrays: map Eloquent models to the arrays and scalars `Props` declares.\n- `composer run dev` runs `xph dev` alongside Laravel; deploy with `npx xph build` and `php artisan vendor:publish --tag=xph-assets --force`.",
+  "next": [
+    {
+      "unless": {
+        "files": [
+          "composer.json"
+        ],
+        "matches": "\"xph/laravel\""
+      },
+      "say": [
+        "composer require xph/laravel:^0.1"
+      ]
+    },
+    "npm install",
+    {
+      "unless": {
+        "files": [
+          "config/filesystems.php"
+        ],
+        "matches": "framework/xph"
+      },
+      "say": [
+        "# link the built assets: add to the 'links' array in config/filesystems.php:",
+        "#   public_path('xph') => storage_path('framework/xph/assets'),"
+      ]
+    },
+    "npx xph build && php artisan storage:link",
+    {
+      "unless": {
+        "files": [
+          "routes/web.php"
+        ],
+        "matches": "xph-welcome"
+      },
+      "say": [
+        "# add a route to routes/web.php:",
+        "#   Route::view('/xph', 'xph-welcome', ['title' => 'Hello from xph']);"
+      ]
+    },
+    "composer run dev   # then open /xph"
+  ]
+}

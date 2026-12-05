@@ -26,16 +26,7 @@ fixed set of expressions (no `.filter()`, `.join()` or template literals); and t
 hydration or `client:*` directive. In a project, `npx xph docs` prints the docs for the
 installed version, `npx xph check --format=json` reports diagnostics with codes and fix
 hints, `npx xph components` lists each component's props, server data and slots, and
-`npx xph init` (or `npx xph-wordpress init`) writes an AGENTS.md with these rules.
-
-xph looks like Astro but is not Astro. Frontmatter runs once at build time and cannot
-read props or the request; there is no `Astro` global, so templates read `props.name`;
-request-time data comes from `<script is:server>` as `server.name`; templates support a
-fixed set of expressions (no `.filter()`, `.join()` or template literals); and there is no
-hydration or `client:*` directive. In a project, `npx xph docs` prints the docs for the
-installed version, `npx xph check --format=json` reports diagnostics with codes and fix
-hints, `npx xph components` lists each component's props, server data and slots, and
-`npx xph init` (or `npx xph-wordpress init`) writes an AGENTS.md with these rules.
+`npx xph init --template=<php|rust|laravel|laravel-rust|wordpress-theme|wordpress-blocks>` writes an AGENTS.md with these rules.
 
 ## Documentation
 

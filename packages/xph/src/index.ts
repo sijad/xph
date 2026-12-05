@@ -28,13 +28,20 @@ export {
 	scaffold,
 	agentsGuide,
 	xphVersion,
-	prettierSetup,
-	PRETTIER_PLUGIN_VERSION,
 	packageVersion,
 	type ScaffoldOptions,
 	type ScaffoldResult,
 	type AgentsGuideOptions,
+	type InitOptions,
+	type InitResult,
 } from './init.js';
+export {
+	loadTemplate,
+	templateNames,
+	type Template,
+	type TemplateManifest,
+	type TemplateStep,
+} from './templates.js';
 export { outDirOf } from './build.js';
 export { moduleName as rustModuleName } from './rust/types.js';
 export { SERVER_BLOCK_END, SERVER_BLOCK_START } from './rust/emit.js';

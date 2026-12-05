@@ -1,0 +1,34 @@
+---
+export interface Props {
+  title: string;
+}
+
+export interface Server {
+  laravel: string;
+}
+---
+
+<script is:server>
+  return [
+    'laravel' => app()->version(),
+  ];
+</script>
+
+<main class="welcome">
+  <h1>{props.title}</h1>
+  <p>Rendered by xph on Laravel {server.laravel}.</p>
+  <button type="button" data-greeting>Say hello</button>
+</main>
+
+<style>
+  .welcome {
+    max-width: 40rem;
+    margin: 3rem auto;
+    font-family: system-ui, sans-serif;
+  }
+</style>
+
+<script>
+  for (const button of document.querySelectorAll("[data-greeting]"))
+    button.addEventListener("click", () => console.log("Hello from xph!"));
+</script>

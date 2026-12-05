@@ -1,0 +1,42 @@
+{
+  "description": "A WordPress theme with a layout, a page template with ACF fields, and a block.",
+  "files": [
+    ".prettierignore",
+    ".prettierrc",
+    "src/acf.ts",
+    "src/blocks/Card.xph",
+    "src/components/Hero.xph",
+    "src/layouts/Layout.xph",
+    "src/theme/functions.xph",
+    "src/theme/index.xph",
+    "src/theme/landing.xph",
+    "src/theme/style.css",
+    "xph.config.ts"
+  ],
+  "target": "php",
+  "cli": "xph-wordpress",
+  "srcDir": "src",
+  "scripts": {
+    "build": "xph-wordpress build",
+    "dev": "xph-wordpress dev",
+    "check": "xph-wordpress check",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "xph-wordpress": "^0.1.4",
+    "prettier": "^3.9.10",
+    "prettier-plugin-xph": "^0.1.1"
+  },
+  "gitignore": [
+    "node_modules/"
+  ],
+  "agents": "### WordPress\n\n- Build with `npx xph-wordpress build` (or `dev`) and check with `npx xph-wordpress check`, not `xph build`: they also generate block registration and theme files. `npx xph components` and `npx xph docs` work as usual.\n- Server scripts are PHP and can call WordPress functions. Functions that echo, such as `the_content()` or `wp_head()`, need their output captured with `ob_start()`/`ob_get_clean()` and inserted with `set:html`, or a `Server` method that returns `null`.\n- A component that exports `block = defineBlock<Props>({ … })` (from `xph-wordpress`) becomes a dynamic block; its `attributes` match `Props`. Include `register.php` from the build output in a plugin or theme.\n- When `src/theme` exists, the output is a theme: templates there follow the WordPress template hierarchy (`index.xph`, `single.xph`, …), next to `style.css` with the theme header. Keep other components outside `src/theme`. `export const template = 'Name';` makes a page template.\n- ACF field groups exported from `src/acf.ts` are registered automatically; type their values with `AcfServer` and `AcfValue` from `xph-wordpress/acf`.",
+  "output": "the theme directory set as `outDir`",
+  "next": [
+    "npm install",
+    "npx xph-wordpress dev",
+    "# point outDir in xph.config.ts at wp-content/themes/<name>, then activate the theme;",
+    "# install ACF for the Landing Page template fields"
+  ]
+}

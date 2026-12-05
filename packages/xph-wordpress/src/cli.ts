@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { writeFile } from 'node:fs/promises';
-import { relative, resolve, sep } from 'node:path';
+import { resolve, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { createLogger, dev, inside } from './dev.js';
 import {
@@ -12,7 +12,6 @@ import {
 	type Diagnostic,
 } from 'xph';
 import { build, createBuilder, type Config, type Result } from './build.js';
-import { init } from './init.js';
 
 const logger = createLogger('xph-wordpress');
 
@@ -25,12 +24,10 @@ async function main() {
 	const [command = 'build', ...args] = process.argv.slice(2);
 	const skipPhpCheck = args.includes('--skip-php-check');
 	const json = args.includes('--format=json');
-	const theme = !args.includes('--blocks');
 	const allowed: Record<string, string[]> = {
 		build: ['--skip-php-check'],
 		dev: ['--skip-php-check'],
 		check: ['--format=json', '--format=text'],
-		init: ['--blocks'],
 	};
 	const paths = args.filter((arg) => !arg.startsWith('--'));
 	// check takes component files to report on; other commands take only a config.
@@ -42,29 +39,8 @@ async function main() {
 		args.some((arg) => arg.startsWith('--') && !allowed[command].includes(arg))
 	)
 		throw new Error(
-			'Usage: xph-wordpress <build|dev> [config.ts] [--skip-php-check] | xph-wordpress check [config.ts] [file.xph…] [--format=json] | xph-wordpress init [directory] [--blocks]',
+			'Usage: xph-wordpress <build|dev> [config.ts] [--skip-php-check] | xph-wordpress check [config.ts] [file.xph…] [--format=json]',
 		);
-	if (command === 'init') {
-		const directory = resolve(configs[0] ?? '.');
-		const result = await init(directory, theme ? 'theme' : 'blocks');
-		for (const file of result.created) console.log(`  created  ${file}`);
-		for (const file of result.updated) console.log(`  updated  ${file}`);
-		for (const file of result.skipped) console.log(`  kept     ${file} (already exists)`);
-		const where = relative(process.cwd(), directory);
-		console.log(
-			`\nNext:\n${[
-				...(where ? [`cd ${where.startsWith('..') ? directory : where}`] : []),
-				'npm install',
-				'npx xph-wordpress dev',
-				theme
-					? '# point outDir in xph.config.ts at wp-content/themes/<name>, then activate the theme;\n  # install ACF for the Landing Page template fields'
-					: '# put this directory in wp-content/plugins, then activate the plugin',
-			]
-				.map((line) => '  ' + line)
-				.join('\n')}`,
-		);
-		return;
-	}
 	const path = configs[0]
 		? resolve(configs[0])
 		: (findConfig(process.cwd()) ?? resolve('xph.config.ts'));

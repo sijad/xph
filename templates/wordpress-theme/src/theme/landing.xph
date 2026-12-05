@@ -1,0 +1,19 @@
+---
+import type { AcfServer } from "xph-wordpress/acf";
+import type { landing } from "../acf";
+import Hero from "../components/Hero.xph";
+import Layout from "../layouts/Layout.xph";
+
+export const template = "Landing Page";
+export interface Server {
+  page: AcfServer<typeof landing>;
+}
+---
+
+<script is:server>
+	return ['page' => xph_acf_group('landing_page')];
+</script>
+
+<Layout>
+  <Hero hero={server.page.hero} />
+</Layout>

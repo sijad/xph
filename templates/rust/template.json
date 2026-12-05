@@ -1,0 +1,70 @@
+{
+  "description": "A Rust binary: build.rs compiles the components and src/main.rs serves them.",
+  "files": [
+    ".prettierrc",
+    "Cargo.toml",
+    "build.rs",
+    "components/Card.xph",
+    "components/Page.xph",
+    "src/main.rs",
+    "xph.config.ts"
+  ],
+  "target": "rust",
+  "srcDir": "components",
+  "output": "cargo's `OUT_DIR` (written by `build.rs`)",
+  "skip": {
+    "Cargo.toml": [
+      "Cargo.toml"
+    ],
+    "src/main.rs": [
+      "src/lib.rs"
+    ]
+  },
+  "scripts": {
+    "dev": "cargo watch -x run",
+    "check": "xph check",
+    "components": "xph components",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "prettier": "^3.9.10",
+    "prettier-plugin-xph": "^0.1.1"
+  },
+  "gitignore": [
+    "node_modules/",
+    "target/"
+  ],
+  "agents": "### Rust\n\n- `cargo build` compiles the components through `build.rs`; xph errors fail the build.\n- Render with typed props: `views::page::render(&views::page::Props { … })`, or `xph::Renderer` to collect styles and scripts.",
+  "next": [
+    "npm install",
+    {
+      "unless": {
+        "files": [
+          "Cargo.toml"
+        ],
+        "matches": "^\\s*xph\\s*="
+      },
+      "say": [
+        "# add the xph crate:",
+        "#   cargo add xph",
+        "#   cargo add --build xph --features build"
+      ]
+    },
+    {
+      "unless": {
+        "files": [
+          "src/main.rs",
+          "src/lib.rs"
+        ],
+        "matches": "/xph\\.rs\""
+      },
+      "say": [
+        "# declare the components in your crate root:",
+        "#   include!(concat!(env!(\"OUT_DIR\"), \"/xph.rs\"));"
+      ]
+    },
+    "cargo run   # http://localhost:8080",
+    "# restart on changes: cargo install cargo-watch, then npm run dev"
+  ]
+}

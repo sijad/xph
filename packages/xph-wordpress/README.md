@@ -3,8 +3,8 @@
 Build WordPress themes and dynamic Gutenberg blocks with XPH. Requires WordPress 6.5+ and PHP 8.0+.
 
 ```sh
-npx xph-wordpress init           # a theme with a page template, ACF fields and a block
-npx xph-wordpress init --blocks  # a plugin with a block
+npx xph init --template=wordpress-theme   # a theme with a page template, ACF fields and a block
+npx xph init --template=wordpress-blocks  # a plugin with a block
 ```
 
 `init` adds the files to the current directory (or the one you pass) without overwriting

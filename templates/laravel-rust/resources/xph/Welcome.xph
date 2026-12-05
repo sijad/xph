@@ -1,0 +1,32 @@
+---
+export interface Props {
+  title: string;
+  items: string[];
+}
+
+export interface Server {
+  itemCount: number;
+}
+---
+
+<script is:server>
+  Server {
+    item_count: props.items.len() as f64,
+  }
+</script>
+
+<main class="welcome">
+  <h1>{props.title}</h1>
+  <p>{server.itemCount} things xph brings to Laravel Rust:</p>
+  <ul>
+    {props.items.map((item) => <li>{item}</li>)}
+  </ul>
+</main>
+
+<style>
+  .welcome {
+    max-width: 40rem;
+    margin: 3rem auto;
+    font-family: system-ui, sans-serif;
+  }
+</style>

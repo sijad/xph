@@ -1,0 +1,78 @@
+{
+  "description": "Adds xph to a Laravel Rust app (laravel new --rust): a handler that renders a component and serves its assets.",
+  "files": [
+    ".prettierrc",
+    "resources/xph/Welcome.xph",
+    "src/http/handlers/xph_pages.rs",
+    "xph.config.ts"
+  ],
+  "target": "rust",
+  "srcDir": "resources/xph",
+  "output": "cargo's `OUT_DIR` (written by `build.rs`)",
+  "scripts": {
+    "xph:check": "xph check",
+    "xph:components": "xph components",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "prettier": "^3.9.10",
+    "prettier-plugin-xph": "^0.1.1"
+  },
+  "agents": "### Laravel Rust\n\n- `build.rs` compiles the components in `resources/xph` on `cargo build`; xph errors fail the build.\n- Handlers render them with typed props through `xph::Renderer` and return `Html::raw(...)`; see `src/http/handlers/xph_pages.rs`. Built CSS and JavaScript are embedded and served under `/xph/`.",
+  "next": [
+    {
+      "unless": {
+        "files": [
+          "Cargo.toml"
+        ],
+        "matches": "^\\s*xph\\s*="
+      },
+      "say": [
+        "# add the xph crate:",
+        "#   cargo add xph",
+        "#   cargo add --build xph --features build"
+      ]
+    },
+    {
+      "unless": {
+        "files": [
+          "build.rs"
+        ],
+        "matches": "xph::build"
+      },
+      "say": [
+        "# compile the components in build.rs's main():",
+        "#   xph::build::Builder::new().build();"
+      ]
+    },
+    {
+      "unless": {
+        "files": [
+          "src/http/handlers/mod.rs",
+          "src/http/handlers.rs"
+        ],
+        "matches": "xph_pages"
+      },
+      "say": [
+        "# declare the handlers, in src/http/handlers/mod.rs:",
+        "#   pub mod xph_pages;"
+      ]
+    },
+    {
+      "unless": {
+        "files": [
+          "src/routes/web.rs"
+        ],
+        "matches": "xph_pages"
+      },
+      "say": [
+        "# add routes to src/routes/web.rs:",
+        "#   route.get(\"/xph\", xph_pages::welcome);",
+        "#   route.get(\"/xph/{*path}\", xph_pages::asset);"
+      ]
+    },
+    "npm install",
+    "laravel dev   # then open /xph"
+  ]
+}

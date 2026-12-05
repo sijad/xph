@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { readdirSync } from 'node:fs';
 import * as prettier from 'prettier';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -10,13 +11,13 @@ import {
 	explain,
 	init,
 	inspectComponents,
-	PRETTIER_PLUGIN_VERSION,
 	readDocs,
 	scaffold,
+	templateNames,
 } from '../packages/xph/src/index.js';
+import { listTemplateFiles } from '../packages/xph/src/templates.js';
 import { typeScriptType } from '../packages/xph/src/contracts.js';
 import { build as buildWordPress } from '../packages/xph-wordpress/src/build.js';
-import { init as initWordPress } from '../packages/xph-wordpress/src/init.js';
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -225,27 +226,56 @@ describe('init', () => {
 		expect(checked).toBeGreaterThan(4);
 	}
 
-	it('scaffolds the prettier-plugin-xph version in its package.json', async () => {
-		const { version } = JSON.parse(
-			await readFile(resolve('packages/prettier-plugin-xph/package.json'), 'utf8'),
+	/** The repository's templates, as `xph init` downloads them from GitHub. */
+	const template = (name: string) => resolve('templates', name);
+
+	it('lists every template in the repository', () => {
+		expect([...templateNames].sort()).toEqual(readdirSync(resolve('templates')).sort());
+	});
+
+	it.each(templateNames)('scaffolds current package versions in the %s template', async (name) => {
+		const manifest = JSON.parse(await readFile(join(template(name), 'template.json'), 'utf8'));
+		for (const [dependency, range] of Object.entries<string>(manifest.devDependencies ?? {})) {
+			const local = resolve('packages', dependency, 'package.json');
+			if (!readdirSync(resolve('packages')).includes(dependency)) continue;
+			const { version } = JSON.parse(await readFile(local, 'utf8'));
+			expect(range, `${name}: ${dependency}`).toBe(`^${version}`);
+		}
+	});
+
+	// Downloads fetch only the listed files.
+	it.each(templateNames)('lists every file of the %s template in template.json', async (name) => {
+		const manifest = JSON.parse(await readFile(join(template(name), 'template.json'), 'utf8'));
+		const files = (await readdir(template(name), { recursive: true, withFileTypes: true }))
+			.filter((entry) => entry.isFile())
+			.map((entry) => join(entry.parentPath, entry.name).slice(template(name).length + 1));
+		expect(manifest.files).toEqual(listTemplateFiles(files));
+	});
+
+	it('rejects an unknown template', async () => {
+		await expect(init(await project({}), { template: 'nope' })).rejects.toThrow(
+			'Unknown template "nope"',
 		);
-		expect(PRETTIER_PLUGIN_VERSION).toBe(version);
 	});
 
 	it('creates a PHP project that builds', async () => {
 		const root = await project({});
-		const result = await init(root);
-		expect(result.created).toEqual([
-			'xph.config.ts',
-			'src/Page.xph',
-			'src/Card.xph',
-			'.prettierrc',
-			'public/index.php',
-			'package.json',
+		const result = await init(root, { template: template('php') });
+		expect(result.created.sort()).toEqual([
 			'.gitignore',
+			'.prettierrc',
 			'AGENTS.md',
 			'CLAUDE.md',
+			'package.json',
+			'public/index.php',
+			'src/Card.xph',
+			'src/Page.xph',
+			'xph.config.ts',
 		]);
+		expect(result.next).toEqual(['npm install', 'npm run dev   # http://localhost:8080']);
+		expect(JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).scripts.dev).toContain(
+			'concurrently',
+		);
 		const built = await build({ root, srcDir: 'src', outDir: 'public/dist' }, { write: false });
 		expect(built.diagnostics).toEqual([]);
 		expect(await readFile(join(root, 'AGENTS.md'), 'utf8')).toContain('is not Astro');
@@ -255,7 +285,7 @@ describe('init', () => {
 
 	it('creates Rust components that compile', async () => {
 		const root = await project({});
-		const result = await init(root, { target: 'rust' });
+		const result = await init(root, { template: template('rust') });
 		expect(result.created).toContain('Cargo.toml');
 		expect(result.created).toContain('src/main.rs');
 		const built = await build(
@@ -269,10 +299,12 @@ describe('init', () => {
 
 	it('keeps an existing Rust crate', async () => {
 		const root = await project({ 'Cargo.toml': '[package]\nname = "app"\n', 'src/lib.rs': '' });
-		const result = await init(root, { target: 'rust' });
+		const result = await init(root, { template: template('rust') });
 		expect(result.created).not.toContain('Cargo.toml');
 		expect(result.created).not.toContain('src/main.rs');
 		expect(await readFile(join(root, 'Cargo.toml'), 'utf8')).toBe('[package]\nname = "app"\n');
+		expect(result.next).toContain('#   cargo add xph');
+		expect(result.next).toContain('#   include!(concat!(env!("OUT_DIR"), "/xph.rs"));');
 	});
 
 	it('merges into existing files without overwriting them', async () => {
@@ -318,7 +350,7 @@ describe('init', () => {
 		'creates a WordPress %s project that builds',
 		async (kind) => {
 			const root = await project({});
-			await initWordPress(root, kind);
+			await init(root, { template: template(`wordpress-${kind}`) });
 			// Installed packages, as npm install would leave them.
 			await mkdir(join(root, 'node_modules'));
 			for (const name of ['xph', 'xph-wordpress'])
@@ -337,4 +369,55 @@ describe('init', () => {
 			await expectFormatted(root);
 		},
 	);
+
+	it('adds xph to a Laravel app', async () => {
+		const root = await project({
+			'composer.json':
+				JSON.stringify({ require: { 'laravel/framework': '^12.0' } }, null, 2) + '\n',
+			'routes/web.php': '<?php\n',
+		});
+		const result = await init(root, { template: template('laravel') });
+		expect(result.created).toContain('resources/views/xph/Welcome.xph');
+		expect(result.created).toContain('resources/views/xph-welcome.blade.php');
+		const built = await build(
+			{ root, srcDir: 'resources', outDir: 'storage/framework/xph', assetBase: '/xph/' },
+			{ write: false },
+		);
+		expect(built.diagnostics).toEqual([]);
+		expect(result.next[0]).toBe('composer require xph/laravel:^0.1');
+		expect(result.next).toContain(
+			"#   Route::view('/xph', 'xph-welcome', ['title' => 'Hello from xph']);",
+		);
+		expect(await readFile(join(root, 'AGENTS.md'), 'utf8')).toContain("@xph('Name'");
+		await expectFormatted(root);
+		// Steps already done are left out.
+		await writeFile(
+			join(root, 'composer.json'),
+			JSON.stringify({ require: { 'xph/laravel': '^0.1' } }),
+		);
+		expect((await init(root, { template: template('laravel') })).next[0]).toBe('npm install');
+	});
+
+	it('adds xph to a Laravel Rust app', async () => {
+		const root = await project({
+			'Cargo.toml': '[package]\nname = "app"\n',
+			'build.rs': 'fn main() {}\n',
+			'src/http/handlers/mod.rs': 'pub mod home;\n',
+		});
+		const result = await init(root, { template: template('laravel-rust') });
+		expect(result.created).toContain('src/http/handlers/xph_pages.rs');
+		const built = await build(
+			{ root, srcDir: 'resources/xph', target: 'rust', outDir: 'out', assetBase: '/xph/' },
+			{ write: false },
+		);
+		expect(built.diagnostics).toEqual([]);
+		expect(result.next).toEqual(
+			expect.arrayContaining([
+				'#   xph::build::Builder::new().build();',
+				'#   pub mod xph_pages;',
+				'#   route.get("/xph/{*path}", xph_pages::asset);',
+			]),
+		);
+		await expectFormatted(root);
+	});
 });

@@ -1,0 +1,35 @@
+{
+  "description": "A WordPress plugin with a dynamic block.",
+  "files": [
+    ".prettierignore",
+    ".prettierrc",
+    "plugin.php",
+    "src/Card.xph",
+    "xph.config.ts"
+  ],
+  "target": "php",
+  "cli": "xph-wordpress",
+  "srcDir": "src",
+  "scripts": {
+    "build": "xph-wordpress build",
+    "dev": "xph-wordpress dev",
+    "check": "xph-wordpress check",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "xph-wordpress": "^0.1.4",
+    "prettier": "^3.9.10",
+    "prettier-plugin-xph": "^0.1.1"
+  },
+  "gitignore": [
+    "node_modules/"
+  ],
+  "agents": "### WordPress\n\n- Build with `npx xph-wordpress build` (or `dev`) and check with `npx xph-wordpress check`, not `xph build`: they also generate block registration and theme files. `npx xph components` and `npx xph docs` work as usual.\n- Server scripts are PHP and can call WordPress functions. Functions that echo, such as `the_content()` or `wp_head()`, need their output captured with `ob_start()`/`ob_get_clean()` and inserted with `set:html`, or a `Server` method that returns `null`.\n- A component that exports `block = defineBlock<Props>({ … })` (from `xph-wordpress`) becomes a dynamic block; its `attributes` match `Props`. Include `register.php` from the build output in a plugin or theme.\n- When `src/theme` exists, the output is a theme: templates there follow the WordPress template hierarchy (`index.xph`, `single.xph`, …), next to `style.css` with the theme header. Keep other components outside `src/theme`. `export const template = 'Name';` makes a page template.\n- ACF field groups exported from `src/acf.ts` are registered automatically; type their values with `AcfServer` and `AcfValue` from `xph-wordpress/acf`.",
+  "output": "`dist/`",
+  "next": [
+    "npm install",
+    "npx xph-wordpress dev",
+    "# put this directory in wp-content/plugins, then activate the plugin"
+  ]
+}

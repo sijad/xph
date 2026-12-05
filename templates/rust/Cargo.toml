@@ -1,0 +1,10 @@
+[package]
+name = "{{name}}"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+xph = "0.1.1"
+
+[build-dependencies]
+xph = { version = "0.1.1", features = ["build"] }

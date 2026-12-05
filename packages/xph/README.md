@@ -8,13 +8,20 @@ JavaScript. Build with Node.js; render from PHP or Rust without Node.js in produ
 ## Get started
 
 ```sh
-npx xph init                # PHP project
-npx xph init --target=rust  # Rust crate
-npx xph-wordpress init      # WordPress theme; --blocks for a blocks plugin
+npx xph init my-site                            # PHP site
+npx xph init my-site --template=rust            # Rust binary
+npx xph init --template=laravel                 # in a Laravel app
+npx xph init --template=laravel-rust            # in a Laravel Rust app
+npx xph init my-theme --template=wordpress-theme    # WordPress theme with ACF fields and a block
+npx xph init my-blocks --template=wordpress-blocks  # WordPress plugin with a block
 ```
 
-`init` creates a working project (or adds xph to an existing one without overwriting files)
-and an `AGENTS.md` for coding agents. The sections below set up the same projects by hand.
+`init` downloads the template from the [`templates/`](https://github.com/sijad/xph/tree/main/templates)
+directory on GitHub, at the tag of the installed xph version. It creates a working project, or
+adds xph to an existing one without overwriting files, along with an `AGENTS.md` for coding
+agents, and prints the steps left, such as routes to add. `--template` also takes a local
+directory or `github:owner/repo/path#ref`, laid out the same way. The sections below set up the
+same projects by hand.
 
 ## Components
 

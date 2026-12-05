@@ -23,4 +23,4 @@ The plugin reads the server blocks' language from `target`, and which whitespace
 significant from `compressHTML`, in the nearest `xph.config.ts`. Set the `xphTarget` option
 to `php` or `rust` to choose the language instead.
 
-`npx xph init` and `npx xph-wordpress init` set this up in new projects.
+`npx xph init` sets this up in new projects.

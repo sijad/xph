@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadTemplate, type TemplateStep } from './templates.js';
 import type { Target } from './types.js';
 
 /**
@@ -18,25 +19,6 @@ export function packageVersion(moduleUrl: string): string {
 
 /** The installed xph version. */
 export const xphVersion = () => packageVersion(import.meta.url);
-
-/** The `xph` crate a new Rust project depends on; 0.1.1 added the `build` feature. */
-const RUST_CRATE_VERSION = '0.1.1';
-
-/**
- * prettier-plugin-xph's version. CI fails when it differs from the plugin's package.json, so a
- * release of xph always scaffolds the current plugin.
- */
-export const PRETTIER_PLUGIN_VERSION = '0.1.1';
-
-/**
- * Prettier with prettier-plugin-xph, which formats components along with the project's other
- * files. xph check is the linter.
- */
-export const prettierSetup = {
-	files: { '.prettierrc': '{ "plugins": ["prettier-plugin-xph"] }\n' },
-	scripts: { format: 'prettier --write .', 'format:check': 'prettier --check .' },
-	devDependencies: { prettier: '^3.9.10', 'prettier-plugin-xph': `^${PRETTIER_PLUGIN_VERSION}` },
-};
 
 export interface ScaffoldOptions {
 	/** Project files, by path relative to the directory. Existing files are kept. */
@@ -199,234 +181,57 @@ ${options.extra ? '\n' + options.extra.trim() + '\n' : ''}`;
 }
 
 export interface InitOptions {
-	target?: Target;
+	/** A template name, a local directory, or `github:owner/repo/path#ref`. Defaults to php. */
+	template?: string;
 }
 
-/** Create an xph project, or add xph to an existing one, in `directory`. */
-export async function init(directory: string, options: InitOptions = {}): Promise<ScaffoldResult> {
-	const target = options.target ?? 'php';
-	if (target === 'rust') return initRust(directory);
-	if (target !== 'php') throw new Error(`Unknown target "${target as string}". Use php or rust.`);
-	return scaffold(directory, {
-		files: {
-			'xph.config.ts': `export default {
-  srcDir: "src",
-  outDir: "public/dist",
-  assetBase: "/dist/assets/",
-};
-`,
-			'src/Page.xph': `---
-import Card from "./Card.xph";
-
-export interface Props {
-  title: string;
-  items: string[];
+export interface InitResult extends ScaffoldResult {
+	/** Where the template came from. */
+	source: string;
+	/** What to do next, given what the directory already has. */
+	next: string[];
 }
 
-export interface Server {
-  year: string;
-}
----
-
-<script is:server>
-	return [
-		'year' => date('Y'),
-	];
-</script>
-
-<main>
-  <Card title={props.title}>
-    <ul>
-      {props.items.map((item) => <li>{item}</li>)}
-    </ul>
-  </Card>
-  <footer>© {server.year}</footer>
-</main>
-
-<style>
-  main {
-    max-width: 40rem;
-    margin: 3rem auto;
-    font-family: system-ui, sans-serif;
-  }
-</style>
-`,
-			'src/Card.xph': CARD,
-			...prettierSetup.files,
-			'public/index.php': `<?php
-require __DIR__ . '/dist/xph.php';
-// Register every page component before styles() so its dependencies' CSS is included.
-$renderer = \\Xph\\renderer(['Page']);
-?>
-<!doctype html>
-<html lang="en">
-<head>
-	<meta charset="utf-8">
-	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>xph</title>
-	<?php echo $renderer->styles(); ?>
-</head>
-<body>
-	<?php echo $renderer->render('Page', [
-		'title' => 'Hello from xph',
-		'items' => ['Typed props', 'Scoped CSS', 'Plain PHP'],
-	]); ?>
-	<?php echo $renderer->scripts(); ?>
-</body>
-</html>
-`,
-		},
-		packageJson: {
-			scripts: {
-				// Rebuilds on changes and serves public/; either one exiting stops both.
-				dev: 'concurrently --kill-others --names xph,php "npm:watch" "npm:serve"',
-				watch: 'xph dev',
-				serve: 'php -S localhost:8080 -t public',
-				build: 'xph build',
-				check: 'xph check',
-				...prettierSetup.scripts,
-			},
-			devDependencies: {
-				xph: `^${xphVersion()}`,
-				concurrently: '^10.0.7',
-				...prettierSetup.devDependencies,
-			},
-		},
-		gitignore: ['node_modules/', 'public/dist/'],
-		agents: agentsGuide({ target: 'php', srcDir: 'src', output: '`public/dist/`' }),
-	});
-}
-
-const CARD = `---
-export interface Props {
-  title: string;
-}
----
-
-<section class="card">
-  <h1>{props.title}</h1>
-  <slot />
-</section>
-
-<style>
-  .card {
-    padding: 1.5rem;
-    border: 1px solid #ccd;
-    border-radius: 0.75rem;
-  }
-  h1 {
-    margin-top: 0;
-  }
-</style>
-`;
-
-function initRust(directory: string) {
-	const name = packageName(directory).replace(/\./g, '-');
-	const files: Record<string, string> = {
-		'xph.config.ts': `// build.rs compiles these components into cargo's OUT_DIR on \`cargo build\`.
-export default {
-  target: "rust",
-  srcDir: "components",
-  assetBase: "/assets/",
-};
-`,
-		'components/Page.xph': `---
-import Card from "./Card.xph";
-
-export interface Props {
-  title: string;
-  items: string[];
-}
-
-export interface Server {
-  itemCount: number;
-}
----
-
-<script is:server>
-	Server {
-		item_count: props.items.len() as f64,
+/** Create a project from a template, or add xph to an existing one, in `directory`. */
+export async function init(directory: string, options: InitOptions = {}): Promise<InitResult> {
+	const { manifest, files, source } = await loadTemplate(options.template ?? 'php', xphVersion());
+	const name = packageName(directory);
+	const title = name.replace(/[-_.]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+	const project: Record<string, string> = {};
+	for (const [path, content] of files) {
+		if (manifest.skip?.[path]?.some((other) => existsSync(join(directory, other)))) continue;
+		project[path] = content.replaceAll('{{name}}', name).replaceAll('{{title}}', title);
 	}
-</script>
-
-<main>
-  <Card title={props.title}>
-    <p>{server.itemCount} features:</p>
-    <ul>
-      {props.items.map((item) => <li>{item}</li>)}
-    </ul>
-  </Card>
-</main>
-
-<style>
-  main {
-    max-width: 40rem;
-    margin: 3rem auto;
-    font-family: system-ui, sans-serif;
-  }
-</style>
-`,
-		'components/Card.xph': CARD,
-		...prettierSetup.files,
-		'build.rs': `//! Compiles the components into \`OUT_DIR\` on \`cargo build\`.
-fn main() {
-    xph::build::Builder::new().build();
-}
-`,
-	};
-	// An existing crate keeps its manifest and entry point; the next steps say what to add.
-	if (!existsSync(join(directory, 'Cargo.toml')))
-		files['Cargo.toml'] = `[package]
-name = "${name}"
-version = "0.1.0"
-edition = "2024"
-
-[dependencies]
-xph = "${RUST_CRATE_VERSION}"
-
-[build-dependencies]
-xph = { version = "${RUST_CRATE_VERSION}", features = ["build"] }
-`;
-	if (!existsSync(join(directory, 'src/main.rs')) && !existsSync(join(directory, 'src/lib.rs')))
-		files['src/main.rs'] =
-			`//! Prints the rendered Page. In a web server, render the same way per request and serve
-//! \`views::MANIFEST.file(name)\` under the config's \`assetBase\`.
-
-// Declares \`mod views\`, the components compiled by build.rs.
-include!(concat!(env!("OUT_DIR"), "/xph.rs"));
-
-use views::page;
-
-fn main() -> xph::Result<()> {
-    let mut renderer = xph::Renderer::new(&views::MANIFEST);
-    renderer.prepare(&["Page"])?;
-    let body = renderer.render::<views::Page>(&page::Props {
-        title: "Hello from xph".into(),
-        items: vec!["Typed props".into(), "Scoped CSS".into(), "Native Rust".into()],
-    })?;
-    println!(
-        "<!doctype html>\\n<html lang=\\"en\\">\\n<head>\\n<meta charset=\\"utf-8\\">\\n{}\\n</head>\\n<body>\\n{body}\\n{}\\n</body>\\n</html>",
-        renderer.styles(),
-        renderer.scripts(),
-    );
-    Ok(())
-}
-`;
-	return scaffold(directory, {
-		files,
+	const result = await scaffold(directory, {
+		files: project,
 		packageJson: {
-			scripts: { check: 'xph check', components: 'xph components', ...prettierSetup.scripts },
-			devDependencies: { xph: `^${xphVersion()}`, ...prettierSetup.devDependencies },
+			scripts: manifest.scripts,
+			devDependencies: { xph: `^${xphVersion()}`, ...manifest.devDependencies },
 		},
-		gitignore: ['node_modules/', 'target/'],
+		gitignore: manifest.gitignore,
 		agents: agentsGuide({
-			target: 'rust',
-			srcDir: 'components',
-			output: "cargo's `OUT_DIR` (written by `build.rs`)",
-			extra: `### Rust
-
-- \`cargo build\` compiles the components through \`build.rs\`; xph errors fail the build.
-- Render with typed props: \`views::page::render(&views::page::Props { … })\`, or \`xph::Renderer\` to collect styles and scripts.`,
+			target: manifest.target,
+			cli: manifest.cli,
+			srcDir: manifest.srcDir,
+			output: manifest.output,
+			extra: manifest.agents,
 		}),
+	});
+	return { ...result, source, next: nextSteps(directory, manifest.next ?? []) };
+}
+
+/** The template's next steps, leaving out those the directory has already done. */
+function nextSteps(directory: string, steps: TemplateStep[]): string[] {
+	const read = (file: string) => {
+		try {
+			return readFileSync(join(directory, file), 'utf8');
+		} catch {
+			return '';
+		}
+	};
+	return steps.flatMap((step) => {
+		if (typeof step === 'string') return [step];
+		const done = new RegExp(step.unless.matches, 'm');
+		return step.unless.files.some((file) => done.test(read(file))) ? [] : step.say;
 	});
 }
