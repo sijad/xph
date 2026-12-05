@@ -16,10 +16,21 @@ export const block = defineBlock<Props>({
   },
   supports: { html: false },
 });
+
+export interface Server {
+  year: string;
+}
 ---
+
+<script is:server>
+	return [
+		'year' => wp_date('Y'),
+	];
+</script>
 
 <article class:list={{ featured: props.featured }}>
   <h2>{props.title}</h2>
+  <footer>© {server.year}</footer>
 </article>
 
 <style>

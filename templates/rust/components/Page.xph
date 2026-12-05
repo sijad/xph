@@ -7,23 +7,36 @@ export interface Props {
 }
 
 export interface Server {
-  itemCount: number;
+  year: string;
 }
 ---
 
 <script is:server>
+	use std::time::{SystemTime, UNIX_EPOCH};
+
+	// The standard library has no calendar: count whole years since 1970, in UTC.
+	let mut days = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs() / 86_400);
+	let mut year = 1970;
+	loop {
+		let length = if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) { 366 } else { 365 };
+		if days < length {
+			break;
+		}
+		days -= length;
+		year += 1;
+	}
 	Server {
-		item_count: props.items.len() as f64,
+		year: year.to_string(),
 	}
 </script>
 
 <main>
   <Card title={props.title}>
-    <p>{server.itemCount} features:</p>
     <ul>
       {props.items.map((item) => <li>{item}</li>)}
     </ul>
   </Card>
+  <footer>© {server.year}</footer>
 </main>
 
 <style>

@@ -5,12 +5,14 @@ export interface Props {
 
 export interface Server {
   laravel: string;
+  year: string;
 }
 ---
 
 <script is:server>
   return [
     'laravel' => app()->version(),
+    'year' => now()->format('Y'),
   ];
 </script>
 
@@ -18,6 +20,7 @@ export interface Server {
   <h1>{props.title}</h1>
   <p>Rendered by xph on Laravel {server.laravel}.</p>
   <button type="button" data-greeting>Say hello</button>
+  <footer>© {server.year}</footer>
 </main>
 
 <style>

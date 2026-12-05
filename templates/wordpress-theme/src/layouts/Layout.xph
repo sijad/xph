@@ -3,6 +3,8 @@ export interface Server {
   language: string;
   charset: string;
   bodyClass: string;
+  siteName: string;
+  year: string;
   wp_head(): null;
   wp_body_open(): null;
   wp_footer(): null;
@@ -14,6 +16,8 @@ export interface Server {
 		'language' => get_bloginfo('language'),
 		'charset' => get_bloginfo('charset'),
 		'bodyClass' => implode(' ', get_body_class()),
+		'siteName' => get_bloginfo('name'),
+		'year' => wp_date('Y'),
 		'wp_head' => fn() => wp_head(),
 		'wp_body_open' => fn() => wp_body_open(),
 		'wp_footer' => fn() => wp_footer(),
@@ -32,6 +36,7 @@ export interface Server {
     <main>
       <slot />
     </main>
+    <footer>© {server.year} {server.siteName}</footer>
     {server.wp_footer()}
   </body>
 </html>

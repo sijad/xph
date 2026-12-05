@@ -5,22 +5,22 @@ export interface Props {
 }
 
 export interface Server {
-  itemCount: number;
+  year: string;
 }
 ---
 
 <script is:server>
   Server {
-    item_count: props.items.len() as f64,
+    year: laravel::now().year().to_string(),
   }
 </script>
 
 <main class="welcome">
   <h1>{props.title}</h1>
-  <p>{server.itemCount} things xph brings to Laravel Rust:</p>
   <ul>
     {props.items.map((item) => <li>{item}</li>)}
   </ul>
+  <footer>© {server.year}</footer>
 </main>
 
 <style>
