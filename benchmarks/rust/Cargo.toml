@@ -1,0 +1,22 @@
+[package]
+name = "xph-bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Built and run by ../run.mjs, which first generates src/views from the fixtures.
+[workspace]
+
+[dependencies]
+xph = { path = "../../packages/xph-rust", features = ["serde"] }
+serde_json = "1"
+# Configured as Laravel for Rust configures its default HTML views.
+minijinja = { version = "2", features = ["json", "loop_controls", "preserve_order"] }
+# The Inertia server adapter of Laravel for Rust, rendering through the SSR server.
+inertia-laravel-rust = { version = "0.1.1", default-features = false, features = ["ssr"] }
+http = "1"
+tokio = { version = "1", features = ["rt", "macros"] }
+
+[profile.release]
+codegen-units = 1
+lto = "thin"

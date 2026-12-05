@@ -1,21 +1,43 @@
 import { dirname } from 'node:path';
-import { build as bundle, transform, type Plugin } from 'esbuild';
+import { build } from 'rolldown';
 import postcss, { type Root } from 'postcss';
 import loadPostcssConfig from 'postcss-load-config';
 import selectorParser from 'postcss-selector-parser';
 import { checkBrowser } from './typescript.js';
-import { addInputs, esbuildInputs, hash, type CompileContext } from './context.js';
+import { addInputs, hash, type CompileContext } from './context.js';
+import { bundleCSS, bundleInputs, cssPlugin, errorInputs, minifyCSS } from './bundle.js';
 import { isTemplateElement, templateChildren, type TemplateNode } from './astro.js';
 import type { Frontmatter } from './frontmatter.js';
 
-const preserveCSSUrls: Plugin = {
-	name: 'xph-preserve-css-urls',
-	setup(plugin) {
-		plugin.onResolve({ filter: /.*/ }, (args) =>
-			args.kind === 'url-token' ? { path: args.path, external: true } : undefined,
-		);
-	},
-};
+/** Bundle a component `<script>` into one minified browser module. */
+async function bundleScript(code: string, filename: string, inputs: Set<string>) {
+	const entry = '\0xph-script';
+	try {
+		const output = await build({
+			input: entry,
+			platform: 'browser',
+			logLevel: 'silent',
+			plugins: [
+				{
+					name: 'xph-script',
+					resolveId(source, importer) {
+						if (source === entry) return entry;
+						if (importer === entry) return this.resolve(source, filename, { skipSelf: true });
+					},
+					load: (id) => (id === entry ? { code, moduleType: 'ts' } : undefined),
+				},
+				cssPlugin(inputs),
+			],
+			write: false,
+			output: { format: 'esm', minify: true, codeSplitting: false },
+		});
+		for (const file of bundleInputs(output)) inputs.add(file);
+		return output.output[0].code;
+	} catch (e) {
+		for (const file of errorInputs(e)) inputs.add(file);
+		throw e;
+	}
+}
 
 /** Collects a component's `<style>`/`<script>` assets; inline ones stay in the template as text. */
 export class Assets {
@@ -88,23 +110,16 @@ export class Assets {
 
 	private async cssImports(fm: Frontmatter) {
 		const { ctx } = this;
+		const inputs = new Set<string>();
 		try {
-			const built = await bundle({
-				plugins: [preserveCSSUrls],
-				stdin: {
-					contents: fm.cssImports.map((path) => `@import ${JSON.stringify(path)};`).join('\n'),
-					resolveDir: dirname(ctx.filename),
-					loader: 'css',
-				},
-				bundle: true,
-				write: false,
-				metafile: true,
-				logLevel: 'silent',
-			});
-			addInputs(ctx, esbuildInputs(built));
+			const built = await bundleCSS(
+				fm.cssImports.map((path) => `@import ${JSON.stringify(path)};`).join('\n'),
+				dirname(ctx.filename),
+				inputs,
+			);
 			// Minify after PostCSS so plugin output is minified too.
-			const processed = (await this.process(built.outputFiles[0].text, fm.start)).toString();
-			const { code: content } = await transform(processed, { loader: 'css', minify: true });
+			const processed = (await this.process(built, fm.start)).toString();
+			const content = minifyCSS(processed, ctx.filename + '.css');
 			ctx.result.assets.push({
 				type: 'css',
 				content,
@@ -112,8 +127,9 @@ export class Assets {
 				leading: true,
 			});
 		} catch (e) {
-			addInputs(ctx, esbuildInputs(e));
 			ctx.error(`Asset: ${(e as Error).message}`, fm.start, fm.start + fm.code.length);
+		} finally {
+			addInputs(ctx, inputs);
 		}
 	}
 
@@ -155,6 +171,7 @@ export class Assets {
 			error('Runtime interpolation in scripts and styles is unsupported.', n.start);
 			return;
 		}
+		const inputs = new Set<string>();
 		try {
 			let content = text;
 			const type = n.name === 'style' ? 'css' : 'js';
@@ -171,27 +188,15 @@ export class Assets {
 				ctx.result.assets.push({ type, content, filename: `${hash(content)}.js` });
 				return;
 			}
-			const built = await bundle({
-				plugins: [preserveCSSUrls],
-				stdin: {
-					contents: content,
-					resolveDir: dirname(filename),
-					loader: type === 'css' ? 'css' : 'ts',
-				},
-				logLevel: 'silent',
-				bundle: true,
-				write: false,
-				metafile: true,
-				minify: true,
-				format: 'esm',
-				platform: 'browser',
-			});
-			addInputs(ctx, esbuildInputs(built));
-			content = built.outputFiles[0].text;
+			content =
+				type === 'css'
+					? await bundleCSS(content, dirname(filename), inputs, true)
+					: await bundleScript(content, filename, inputs);
 			ctx.result.assets.push({ type, content, filename: `${hash(content)}.${type}` });
 		} catch (e) {
-			addInputs(ctx, esbuildInputs(e));
 			error(`Asset: ${(e as Error).message}`, n.start);
+		} finally {
+			addInputs(ctx, inputs);
 		}
 	}
 }

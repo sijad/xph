@@ -1,7 +1,19 @@
 local M = {}
 
+---The project's `target` from xph.config.ts; 'php' when unset or unreadable.
+---A literal read: a computed target falls back to 'php'.
+---@param root string
+---@return string
+local function target(root)
+  local ok, lines = pcall(vim.fn.readfile, root .. '/xph.config.ts')
+  if not ok then
+    return 'php'
+  end
+  return table.concat(lines, '\n'):match('[{,%s]target%s*:%s*[\'"`](%w+)[\'"`]') or 'php'
+end
+
 ---Enable the xph language server. Requires Neovim 0.11+ and xph on PATH.
----@param opts? vim.lsp.ClientConfig|{treesitter: boolean, php: boolean}
+---@param opts? vim.lsp.ClientConfig|{treesitter: boolean, php: boolean, rust: boolean}
 function M.setup(opts)
   if vim.fn.has('nvim-0.11') == 0 then
     error('xph requires Neovim 0.11 or newer')
@@ -11,17 +23,20 @@ function M.setup(opts)
   local lsp_opts = vim.deepcopy(opts)
   lsp_opts.treesitter = nil
   lsp_opts.php = nil
+  lsp_opts.rust = nil
   local group = vim.api.nvim_create_augroup('xph_lsp', { clear = true })
   local function attach(bufnr)
     if vim.bo[bufnr].filetype ~= 'xph' or vim.api.nvim_buf_get_name(bufnr) == '' then
       return
     end
+    local config_root = vim.fs.root(bufnr, 'xph.config.ts')
+    local root = config_root
+      or vim.fs.root(bufnr, { 'package.json', '.git' })
+      or vim.fs.dirname(vim.api.nvim_buf_get_name(bufnr))
+    vim.b[bufnr].xph_target = config_root and target(config_root) or 'php'
     if opts.treesitter then
       require('xph.treesitter').start(bufnr)
     end
-    local root = vim.fs.root(bufnr, 'xph.config.ts')
-      or vim.fs.root(bufnr, { 'package.json', '.git' })
-      or vim.fs.dirname(vim.api.nvim_buf_get_name(bufnr))
     local config = vim.tbl_deep_extend('force', {
       name = 'xph',
       cmd = { 'xph', 'lsp' },
@@ -33,6 +48,12 @@ function M.setup(opts)
       config.init_options = config.init_options or {}
       config.init_options.phpLanguageServerFallback = config.init_options.phpLanguageServerFallback
         or require('xph.php').detect(root)
+    end
+    -- The server starts it only for a Rust target without rust.languageServer in xph.config.ts.
+    if opts.rust ~= false and vim.b[bufnr].xph_target == 'rust' then
+      config.init_options = config.init_options or {}
+      config.init_options.rustLanguageServerFallback = config.init_options.rustLanguageServerFallback
+        or require('xph.rust').detect(root)
     end
     vim.lsp.start(config, { bufnr = bufnr })
   end

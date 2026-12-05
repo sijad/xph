@@ -67,7 +67,7 @@ foreach ($fixtures as $fixture) {
     foreach ($compilers as $operation) $operation();
     foreach ($renderers as $operation) $operation();
   }
-  $row = ['bytes' => strlen($expected), 'compile' => ['blade' => [], 'twig' => []], 'render' => ['xph' => [], 'blade' => [], 'twig' => []]];
+  $row = ['bytes' => strlen($expected), 'expected' => $expected, 'compile' => ['blade' => [], 'twig' => []], 'render' => ['xph' => [], 'blade' => [], 'twig' => []]];
   for ($sample = 0; $sample < (int) $samples; $sample++) {
     // Rotate engines between batches to reduce systematic ordering bias.
     foreach (['compile' => $compilers, 'render' => $renderers] as $stage => $operations) {

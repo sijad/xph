@@ -3,7 +3,7 @@ import type { CompileResult, Config } from 'xph';
 
 export type DiagnosticsRequest = {
 	uri: string;
-	config: Pick<Config, 'root' | 'php' | 'debug'>;
+	config: Pick<Config, 'root' | 'php' | 'debug' | 'target' | 'rust'>;
 	documents: [string, { text: string; version: number }][];
 };
 

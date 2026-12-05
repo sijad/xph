@@ -240,3 +240,12 @@ echo json_encode(array_map(function ($case) { try { return ['ok', \\Xph\\attribu
 		}),
 	).toEqual(expected);
 });
+
+it('folds null and undefined as one value, like the runtime', async () => {
+	const result = await compile(
+		`---\nconst a = null;\n---\n{a === undefined && <p>none</p>}{a !== undefined && <p>some</p>}`,
+	);
+	expect(result.diagnostics).toEqual([]);
+	expect(result.php).toContain('none');
+	expect(result.php).not.toContain('some');
+});

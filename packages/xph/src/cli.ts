@@ -1,11 +1,21 @@
 #!/usr/bin/env node
-import { realpathSync } from 'node:fs';
-import { resolve, sep } from 'node:path';
+// Must stay the first import: it enables the compile cache before TypeScript loads.
+import './compile-cache.js';
+import { existsSync, realpathSync } from 'node:fs';
+import { dirname, resolve, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { pathToFileURL } from 'node:url';
-import { build, createBuilder, stylesOnly, type BuildOptions, type BuildResult } from './build.js';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+	build,
+	createBuilder,
+	outDirOf,
+	stylesOnly,
+	type BuildOptions,
+	type BuildResult,
+} from './build.js';
 import { check } from './check.js';
 import { findConfig, loadConfig } from './config.js';
+import { reportCargo } from './rust/cargo.js';
 import { diagnosticLocation } from './source.js';
 import type { Config, Diagnostic } from './types.js';
 function report(diagnostics: Diagnostic[]) {
@@ -23,18 +33,25 @@ async function main() {
 			? false
 			: undefined;
 	const skipPhpCheck = args.includes('--skip-php-check');
+	// Overrides the config's outDir, as xph::build does to build into cargo's OUT_DIR.
+	const outDirArg = args.find((arg) => arg.startsWith('--out-dir='))?.slice('--out-dir='.length);
+	// Machine output for Cargo build scripts: rerun-if-changed lines and warnings on stdout.
+	const cargo = args.includes('--cargo');
 	const paths = args.filter((arg) => !arg.startsWith('--'));
 	if (
 		paths.length > 1 ||
 		args.some(
 			(arg) =>
 				arg.startsWith('--') &&
-				!['--skip-php-check', '--compact-php', '--no-compact-php'].includes(arg),
+				!['--skip-php-check', '--compact-php', '--no-compact-php', '--cargo'].includes(arg) &&
+				!arg.startsWith('--out-dir='),
 		) ||
-		(skipPhpCheck && command !== 'build' && command !== 'dev')
+		outDirArg === '' ||
+		(skipPhpCheck && command !== 'build' && command !== 'dev') ||
+		((outDirArg !== undefined || cargo) && command !== 'build')
 	)
 		throw new Error(
-			'Usage: xph <build|dev> [config.ts] [--skip-php-check] | xph <check|lsp> [config.ts]',
+			'Usage: xph build [config.ts] [--skip-php-check] [--out-dir=<dir>] [--cargo] | xph dev [config.ts] [--skip-php-check] | xph <check|lsp> [config.ts]',
 		);
 	if (command === 'lsp') {
 		const { start } = await import('./lsp.js');
@@ -50,14 +67,17 @@ async function main() {
 	}
 	if (!['build', 'dev', 'check'].includes(command))
 		throw new Error('Usage: xph <build|dev|check|lsp> [config.ts]');
-	const config = await loadConfig(configPath(paths[0]));
+	const path = configPath(paths[0]);
+	const loaded = await loadConfig(path);
+	const config = outDirArg === undefined ? loaded : { ...loaded, outDir: resolve(outDirArg) };
 	if (command === 'check') {
 		if (report(await check(config))) process.exitCode = 1;
 		return;
 	}
-	if (command === 'dev') return develop(config, configPath(paths[0]), { skipPhpCheck, compactPHP });
+	if (command === 'dev') return develop(config, path, { skipPhpCheck, compactPHP });
 	try {
 		const result = await build(config, { skipPhpCheck, compactPHP });
+		if (cargo) return reportCargo(config, path, result, xphFiles());
 		const failed = report(result.diagnostics);
 		console.error(
 			failed
@@ -71,13 +91,20 @@ async function main() {
 	}
 }
 
+/** The running xph package's code directory and its package.json, for Cargo to watch. */
+function xphFiles(): string[] {
+	const code = dirname(realpathSync(fileURLToPath(import.meta.url)));
+	const manifest = resolve(code, '..', 'package.json');
+	return existsSync(manifest) ? [code, manifest] : [code];
+}
+
 /** Rebuild on changes to srcDir or the config, and live reload open pages. */
 async function develop(config: Config, path: string, options: BuildOptions) {
 	const { createLogger, dev, inside } = await import('./dev.js');
 	const logger = createLogger('xph');
 	const root = resolve(config.root ?? '.');
 	const srcDir = resolve(root, config.srcDir ?? 'src');
-	const outDir = resolve(root, config.outDir ?? 'dist');
+	const outDir = resolve(root, outDirOf(config));
 	let rebuild = createBuilder(config);
 	let previous: BuildResult | undefined;
 	const server = await dev({
@@ -91,7 +118,7 @@ async function develop(config: Config, path: string, options: BuildOptions) {
 				const next = await loadConfig(path);
 				const nextRoot = resolve(next.root ?? '.');
 				if (
-					resolve(nextRoot, next.outDir ?? 'dist') !== outDir ||
+					resolve(nextRoot, outDirOf(next)) !== outDir ||
 					resolve(nextRoot, next.srcDir ?? 'src') !== srcDir
 				)
 					throw new Error('Source or output directory changed. Restart xph dev.');

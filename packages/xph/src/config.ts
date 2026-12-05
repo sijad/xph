@@ -1,7 +1,7 @@
 import { dirname, join, relative } from 'node:path';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { build as bundle } from 'esbuild';
+import { build as bundle } from 'rolldown';
 import type { Config } from './types.js';
 
 /** Config files in lookup order. */
@@ -29,15 +29,26 @@ export async function loadConfig(path: string): Promise<Config> {
 			{ code: 'ENOENT' },
 		);
 	}
+	const entry = '\0xph-config';
 	const output = await bundle({
-		stdin: { contents: code, resolveDir: dirname(path), loader: 'ts' },
-		bundle: true,
-		write: false,
+		input: entry,
 		platform: 'node',
-		format: 'esm',
+		logLevel: 'silent',
+		plugins: [
+			{
+				name: 'xph-config',
+				resolveId(source, importer) {
+					if (source === entry) return entry;
+					if (importer === entry) return this.resolve(source, path, { skipSelf: true });
+				},
+				load: (id) => (id === entry ? { code, moduleType: 'ts' } : undefined),
+			},
+		],
+		write: false,
+		output: { format: 'esm', codeSplitting: false },
 	});
 	const mod = await import(
-		'data:text/javascript;base64,' + Buffer.from(output.outputFiles![0].text).toString('base64')
+		'data:text/javascript;base64,' + Buffer.from(output.output[0].code).toString('base64')
 	);
 	return { root: dirname(path), ...mod.default };
 }

@@ -24,8 +24,17 @@ jobs:
         with:
           php-version: '8.4'
           coverage: none
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
       - run: pnpm install --frozen-lockfile
       - run: pnpm release:check
+      - name: Rust runtime
+        working-directory: packages/xph-rust
+        run: cargo fmt --check && cargo clippy --all-targets --all-features -- -D warnings && cargo test --all-features
+      - name: Rust example
+        working-directory: examples/rust-basic
+        run: cargo fmt --check && cargo clippy -- -D warnings && cargo run -- --print
 
   release:
     needs: release-check

@@ -7,7 +7,7 @@ import {
 	type Location,
 } from 'vscode-html-languageservice';
 import { TextDocument } from 'vscode-languageserver-textdocument';
-import { extractPHP, type IR, type Mapping } from 'xph';
+import { extractServerScript, type IR, type Mapping, type ServerBlockLanguage } from 'xph';
 
 const nativeHTML = getDefaultHTMLDataProvider();
 const nativeTags = new Set(nativeHTML.provideTags().map((tag) => tag.name));
@@ -99,11 +99,17 @@ export const htmlService = getLanguageService({
 	],
 });
 
-export function htmlContext(uri: string, source: string, offset: number) {
+export function htmlContext(
+	uri: string,
+	source: string,
+	offset: number,
+	serverBlock?: ServerBlockLanguage,
+) {
 	const frontmatter = /^---[^\S\r\n]*\r?\n[\s\S]*?^---[^\S\r\n]*(?:\r?\n|$)/m.exec(source);
 	const frontEnd = frontmatter?.index === 0 ? frontmatter[0].length : 0;
 	const masked =
-		source.slice(0, frontEnd).replace(/[^\r\n]/g, ' ') + extractPHP(source).masked.slice(frontEnd);
+		source.slice(0, frontEnd).replace(/[^\r\n]/g, ' ') +
+		extractServerScript(source, serverBlock).masked.slice(frontEnd);
 	const document = TextDocument.create(uri, 'html', 0, masked);
 	const html = htmlService.parseHTMLDocument(document);
 	const node = html.findNodeBefore(offset);

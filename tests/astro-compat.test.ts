@@ -276,16 +276,16 @@ console.log('browser-result', value);
 	it('scopes each selector compound, including nested media rules, without scoping keyframe steps', async () => {
 		const result = await compile(
 			`<div><p>static</p>{true && <p>expression</p>}</div>
-<style>div > p:hover::before { color: red } @media (min-width: 1px) { p { animation: spin 1s linear; animation-name: spin } } @keyframes spin { from { opacity: 0 } to { opacity: 1 } }</style>`,
+<style>div > p:hover::before { color: red } @media (min-width: 1px) { p { animation: spin 1s linear } div { animation-name: spin } } @keyframes spin { from { opacity: 0 } to { opacity: 1 } }</style>`,
 			{ scopeId: 'Scope' },
 		);
 		expect(result.diagnostics).toEqual([]);
 		const css = result.assets[0].content;
 		const marker = css.match(/data-xph-[\w-]+/)![0];
 		expect(css).toContain(`div[${marker}]>p[${marker}]:hover:before`);
-		expect(css).toContain(`@media(min-width:1px){p[${marker}]`);
+		expect(css).toContain(`@media (min-width:1px){p[${marker}]`);
 		const animation = css.match(/@keyframes (spin-[\w-]+)/)![1];
-		expect(css).toContain(`animation:${animation} 1s linear`);
+		expect(css).toContain(`animation:1s linear ${animation}`);
 		expect(css).toContain(`animation-name:${animation}`);
 		expect(css).toContain('0%{opacity:0}to{opacity:1}');
 		expect(result.php.match(new RegExp(marker, 'g'))).toHaveLength(3);

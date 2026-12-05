@@ -1,8 +1,11 @@
 // A separate process intentionally includes module loading and compiler startup.
+import module from 'node:module';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
 const [entry, operation, root] = process.argv.slice(2);
+// As the xph CLI does before loading the compiler.
+module.enableCompileCache?.();
 const { compile, build } = await import(pathToFileURL(entry).href);
 const result =
 	operation === 'compile'

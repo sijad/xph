@@ -40,3 +40,24 @@ if (tickerTrack) {
 	new ResizeObserver(fillTicker).observe(tickerTrack);
 	document.fonts.ready.then(fillTicker);
 }
+
+// PHP/Rust switch: show one server language across the page and remember it.
+const targetButtons = document.querySelectorAll('[data-target-choice]');
+const showTarget = (target) => {
+	document.documentElement.dataset.target = target;
+	for (const button of targetButtons) {
+		button.setAttribute('aria-pressed', String(button.dataset.targetChoice === target));
+	}
+};
+showTarget(document.documentElement.dataset.target === 'rust' ? 'rust' : 'php');
+for (const button of targetButtons) {
+	button.addEventListener('click', () => {
+		// Keep the clicked switch in place when content above it changes height.
+		const top = button.getBoundingClientRect().top;
+		showTarget(button.dataset.targetChoice);
+		window.scrollBy(0, button.getBoundingClientRect().top - top);
+		try {
+			localStorage.setItem('xph-target', button.dataset.targetChoice);
+		} catch {}
+	});
+}

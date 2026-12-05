@@ -71,25 +71,7 @@ export interface BlockDefinition<Props = Record<string, unknown>> {
 	editor: EditorOptions<Props>;
 }
 
-/** Pure build-time metadata; works in ordinary XPH frontmatter. */
-export function defineBlock<Props = Record<string, unknown>>(
-	metadata: BlockMetadata<Props>,
-): BlockDefinition<Props> {
-	const attributes: Record<string, Attribute> = {};
-	const controls: Record<string, string | false> = {};
-	for (const [name, attribute] of Object.entries(metadata.attributes ?? {}) as [
-		string,
-		Attribute,
-	][]) {
-		const { control, ...settings } = attribute;
-		attributes[name] = settings;
-		if (control !== undefined) controls[name] = control;
-	}
-	return {
-		metadata: { ...metadata, attributes } as BlockMetadata<Props>,
-		editor: { controls } as EditorOptions<Props>,
-	};
-}
+export { defineBlock } from './define.js';
 
 export type { Config, Result } from './build.js';
 export async function build(
