@@ -27,7 +27,7 @@ class Renderer {
     $prefix = trim($this->componentPrefix, '/');
     $component = $prefix === '' ? $component : $prefix . '/' . $component;
     if (!$this->loaded) {
-      if (!is_file($this->directory . '/runtime.php') || !is_file($this->directory . '/manifest.json')) {
+      if (!is_file($this->directory . '/runtime.php') || !is_file($this->directory . '/manifest.php')) {
         throw new RuntimeException('Missing xph build in ' . $this->directory . '. Run xph build first.');
       }
       if (!function_exists('Xph\\configure')) {

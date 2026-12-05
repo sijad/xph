@@ -1,6 +1,6 @@
 # Compiler fixtures
 
-Generated with xph commit `cb5c7b9` from the sibling `../xph` checkout.
+Generated with xph commit `83bef27` from the sibling `../xph` checkout.
 `source/resources` contains the inputs; `debug` and `production` contain the real
 compiler output. `runtime.php` is the unmodified upstream runtime, shared by both
 builds when PHPUnit copies them into temporary directories. The upstream MIT
@@ -37,4 +37,4 @@ are process-global, so one suite run uses one runtime version.
 `server-error` is a standalone `compile()` fixture with `debug: true` and
 `scopeId: 'component'`, using its adjacent `component.xph` as input. It reproduces
 PHP's `Can only throw objects` error and source IDs relative to `resources`.
-Its manifest registers the compiled file as `component` with no assets or dependencies.
+Its hand-written `manifest.php` registers the compiled file as `component` with no assets or dependencies.

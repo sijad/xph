@@ -11,6 +11,28 @@ use Xph\Laravel\XphServiceProvider;
 
 class IntegrationTest extends TestCase {
   private string $build;
+  private array $components;
+
+  /** Write a manifest.php with each component's assets resolved through its dependencies, as xph build does. */
+  private function writeManifest(array $components, ?string $client = null): void {
+    $this->components = $components;
+    $assets = [];
+    foreach (array_keys($components) as $id) {
+      $records = $seen = [];
+      $visit = function (string $id) use (&$visit, &$records, &$seen, $components): void {
+        if (isset($seen[$id])) return;
+        $seen[$id] = true;
+        foreach ($components[$id]['dependencies'] as $dependency) $visit($dependency);
+        foreach ($components[$id]['assets'] as $asset) $records[$asset['url']] ??= $asset;
+      };
+      $visit($id);
+      // xph dev adds its live reload script to every component.
+      if ($client !== null) $records[$client] = ['type' => 'js', 'url' => $client];
+      $assets[$id] = array_values($records);
+    }
+    file_put_contents($this->build . '/manifest.php', '<?php return ' . var_export(['components' => $components, 'assets' => $assets], true) . ';');
+    if (function_exists('opcache_invalidate')) opcache_invalidate($this->build . '/manifest.php', true);
+  }
 
   public function test_xph_dev_process_is_registered_after_default_processes(): void {
     $this->artisan('dev:list', ['--json' => true])->assertSuccessful();
@@ -37,7 +59,7 @@ return static function (array $props, ?callable $slot = null): string {
     return '<h1>'.\Xph\escape($props['title'] ?? 'Hello').'</h1>';
 };
 PHP);
-    file_put_contents($this->build . '/manifest.json', json_encode([
+    $this->writeManifest([
       'resources/component' => [
         'file' => 'component.php',
         'dependencies' => ['resources/dependency'],
@@ -59,16 +81,15 @@ PHP);
         'dependencies' => [],
         'assets' => [['type' => 'css', 'url' => '/xph/other.css']],
       ],
-    ]));
+    ]);
     $this->app['config']->set('xph.build_path', $this->build);
     $this->app['config']->set('xph.component_prefix', '');
   }
 
   public function test_component_prefix_resolves_short_names_and_dependency_assets(): void {
-    $manifestPath = $this->build . '/manifest.json';
-    $manifest = json_decode(file_get_contents($manifestPath), true);
-    $manifest['views/xph/MyComponent'] = $manifest['resources/component'];
-    file_put_contents($manifestPath, json_encode($manifest));
+    $components = $this->components;
+    $components['views/xph/MyComponent'] = $components['resources/component'];
+    $this->writeManifest($components);
     $defaults = require __DIR__ . '/../config/xph.php';
     $this->app['config']->set('xph.component_prefix', $defaults['component_prefix']);
 
@@ -187,6 +208,16 @@ BLADE, ['title' => '<Hello>'])));
       ->assertHeaderMissing('Content-Length');
     $this->assertStringStartsWith('<link ', $response->getContent());
     $this->assertStringEndsWith('</script>', $response->getContent());
+  }
+
+  public function test_xph_dev_live_reload_script_is_injected_once(): void {
+    $client = 'http://127.0.0.1:5173/client.js';
+    $this->writeManifest($this->components, $client);
+    Route::get('/page', fn() => response('<html><head></head><body>'
+      . Blade::render("@xph('resources/component')@xph('resources/other')") . '</body></html>'));
+    $html = $this->get('/page')->assertOk()->getContent();
+    $this->assertSame(1, substr_count($html, '<script type="module" src="' . $client . '"></script>'));
+    $this->assertLessThan(strpos($html, '</body>'), strpos($html, $client));
   }
 
   public function test_unknown_component_has_a_clear_error(): void {

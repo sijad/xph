@@ -165,8 +165,11 @@ To run the watcher separately:
 npx xph dev
 ```
 
-It rebuilds components and assets when files change. Refresh the browser to see updates;
-no asset publication is needed while using the link. Keep `assetBase: '/xph/'` aligned
+It watches `srcDir`, `xph.config.ts` and the files components import, rebuilds components and assets when files change,
+and adds a live reload script to pages that render xph components. Pages reload after a
+rebuild, stylesheet-only changes apply without a reload, and build errors show in an
+overlay. Run `npx xph build` before deploying so the script is removed. No asset
+publication is needed while using the link. Keep `assetBase: '/xph/'` aligned
 with the public link.
 
 For deployment, build and publish assets:
@@ -208,7 +211,7 @@ Here, `resources/views/partials/greeting.blade.php` contains:
 
 - **Missing xph build:** run `npx xph build` and check that the compiler's `outDir`
   matches Laravel's `xph.build_path` configuration.
-- **Unknown xph component:** check the component ID in `storage/framework/xph/manifest.json`.
+- **Unknown xph component:** check the component ID in `storage/framework/xph/manifest.php`.
   The configured `xph.component_prefix` is prepended to the name passed to `@xph`.
   Check that the source file is inside
   `srcDir`, rebuild, and ensure Laravel's `xph.build_path` points to that build.

@@ -9,8 +9,7 @@ $server = [];
 /** @var array{} $server */
 ob_start();
 ?><h1><?php echo \Xph\escape(\Xph\get($props, 'title', false));
-?></h1><?php echo \Xph\render('resources/Child', \Xph\mergeProps(), [
-]);
+?></h1><?php echo \Xph\render('resources/Child', []);
 return ob_get_clean();
 } catch (\Throwable $__xph_error) {
 while (ob_get_level() > $__xph_buffer) ob_end_clean();

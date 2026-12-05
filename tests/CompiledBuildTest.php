@@ -30,11 +30,9 @@ class CompiledBuildTest extends TestCase {
     $html = $renderer->inject('<html><head></head><body>' . $html . $html . '</body></html>');
     $this->assertStringContainsString('&lt;Hello&gt;', $html);
     $this->assertStringContainsString('Child', $html);
-    $manifest = json_decode(file_get_contents($this->directory . '/production/manifest.json'), true, 512, JSON_THROW_ON_ERROR);
+    $manifest = require $this->directory . '/production/manifest.php';
     $assets = [];
-    foreach ($manifest as $entry) {
-      foreach ($entry['assets'] as $asset) $assets[$asset['url']] = $asset;
-    }
+    foreach ($manifest['assetTable'] as $asset) $assets[$asset['url']] = $asset;
     $this->assertNotEmpty($assets);
     foreach ($assets as $asset) {
       $this->assertSame(1, substr_count($html, $asset['url']));

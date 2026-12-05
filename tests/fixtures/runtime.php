@@ -18,48 +18,21 @@ final class Undefined {
 
 /** Activate a build, replacing the current manifest and clearing its caches. */
 function configure(string $directory, bool $diagnostics = false): void {
-  $path = $directory . '/manifest.json';
-  $contents = @file_get_contents($path);
-  if ($contents === false) throw new \RuntimeException('Unable to read xph manifest: ' . $path);
-  try {
-    $manifest = json_decode($contents, false, 512, JSON_THROW_ON_ERROR);
-  } catch (\JsonException $error) {
-    throw new \RuntimeException('Invalid xph manifest JSON: ' . $path, 0, $error);
-  }
-  if (!$manifest instanceof \stdClass) throw new \RuntimeException('Invalid xph manifest structure: ' . $path);
-  $data = [];
-  foreach ($manifest as $id => $entry) {
-    if (
-      !$entry instanceof \stdClass || !isset($entry->file) || !is_string($entry->file) ||
-      !isset($entry->assets, $entry->dependencies) || !is_array($entry->assets) || !is_array($entry->dependencies)
-    ) {
-      throw new \RuntimeException('Invalid xph manifest entry: ' . $path . ' (' . $id . ')');
-    }
-    $assets = [];
-    foreach ($entry->assets as $asset) {
-      if (
-        !$asset instanceof \stdClass || !isset($asset->type, $asset->url) ||
-        !in_array($asset->type, ['css', 'js'], true) || !is_string($asset->url)
-      ) {
-        throw new \RuntimeException('Invalid xph manifest asset: ' . $path . ' (' . $id . ')');
-      }
-      $assets[] = ['type' => $asset->type, 'url' => $asset->url];
-    }
-    foreach ($entry->dependencies as $dependency) {
-      if (!is_string($dependency)) throw new \RuntimeException('Invalid xph manifest dependency: ' . $path . ' (' . $id . ')');
-    }
-    $data[$id] = ['file' => $entry->file, 'assets' => $assets, 'dependencies' => $entry->dependencies];
-  }
-  foreach ($data as $id => $entry) {
-    foreach ($entry['dependencies'] as $dependency) {
-      if (!isset($data[$dependency])) throw new \RuntimeException('Unknown xph manifest dependency: ' . $path . ' (' . $id . ': ' . $dependency . ')');
+  $path = $directory . '/manifest.php';
+  if (!is_file($path)) throw new \RuntimeException('Unable to read xph manifest: ' . $path);
+  $manifest = require $path;
+  $data = $manifest['components'];
+  $assets = $manifest['assets'];
+  if (isset($manifest['assetTable'])) {
+    foreach ($assets as $id => $references) {
+      $assets[$id] = array_map(static fn ($index) => $manifest['assetTable'][$index], $references);
     }
   }
   enableRuntimeDiagnostics($diagnostics);
   $GLOBALS['xph_manifest'] = $data;
   $GLOBALS['xph_directory'] = $directory;
   $GLOBALS['xph_closures'] = [];
-  $GLOBALS['xph_assets'] = [];
+  $GLOBALS['xph_assets'] = $assets;
 }
 
 /** Enable private source-location metadata explicitly; disabled until requested. */
@@ -121,8 +94,9 @@ function recordRuntimeError(\Throwable $error, string $component, array $locatio
 }
 
 function escape(mixed $value): string {
+  if (is_string($value)) return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
   if ($value === null || $value === Undefined::value() || is_bool($value)) return '';
-  if (is_int($value) || is_float($value)) $value = numberText((float) $value);
+  if (is_int($value) || is_float($value)) return numberText((float) $value);
   if (!is_scalar($value)) throw new \InvalidArgumentException('Only scalar values can be escaped');
   return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
@@ -133,11 +107,15 @@ function numberText(float $value): string {
   if (is_infinite($value)) return $value < 0 ? '-Infinity' : 'Infinity';
   if ($value == 0) return '0';
   $precision = ini_get('serialize_precision');
-  try {
-    ini_set('serialize_precision', '-1');
+  if ($precision === '-1') {
     $text = strtolower(json_encode($value, JSON_THROW_ON_ERROR));
-  } finally {
-    ini_set('serialize_precision', $precision);
+  } else {
+    try {
+      ini_set('serialize_precision', '-1');
+      $text = strtolower(json_encode($value, JSON_THROW_ON_ERROR));
+    } finally {
+      ini_set('serialize_precision', $precision);
+    }
   }
   if (!str_contains($text, 'e')) return $text;
   [$mantissa, $power] = explode('e', $text);
@@ -155,12 +133,14 @@ function numberText(float $value): string {
     if (str_contains($text, '.')) $text = rtrim(rtrim($text, '0'), '.');
     return ($negative ? '-' : '') . $text;
   }
-  $mantissa = preg_replace('/\.0$/', '', $mantissa);
+  if (str_ends_with($mantissa, '.0')) $mantissa = substr($mantissa, 0, -2);
   return ($negative ? '-' : '') . $mantissa . 'e' . ($exponent >= 0 ? '+' : '') . $exponent;
 }
 
 function raw(mixed $value): string {
-  return $value === null || $value === Undefined::value() ? '' : (string) $value;
+  if ($value === null || $value === Undefined::value()) return '';
+  if (is_int($value) || is_float($value)) return numberText((float) $value);
+  return (string) $value;
 }
 
 /** Validate a URL before HTML encoding; encoding is not URL validation. */
@@ -179,49 +159,106 @@ function safeUrl(string $value, string $name, string $tag): void {
 }
 
 function attribute(string $name, mixed $value, string $tag = ''): string {
-  static $boolean = [
-    'allowfullscreen' => true,
-    'async' => true,
-    'autofocus' => true,
-    'autoplay' => true,
-    'checked' => true,
-    'controls' => true,
-    'default' => true,
-    'defer' => true,
-    'disabled' => true,
-    'formnovalidate' => true,
-    'hidden' => true,
-    'inert' => true,
-    'ismap' => true,
-    'itemscope' => true,
-    'loop' => true,
-    'multiple' => true,
-    'muted' => true,
-    'nomodule' => true,
-    'novalidate' => true,
-    'open' => true,
-    'playsinline' => true,
-    'readonly' => true,
-    'required' => true,
-    'reversed' => true,
-    'selected' => true
-  ];
   $lower = strtolower($name);
   if (!preg_match('/^[a-zA-Z_][\w:.-]*$/D', $name) || str_starts_with($lower, 'on') || $lower === 'srcdoc') {
     throw new \InvalidArgumentException('Unsupported HTML attribute: ' . $name);
   }
+  return attributeValue($name, $value, attributeKind($lower), $tag);
+}
+
+/** @internal Attribute serialization modes, mirrored by AttributeKind in static-html.ts. */
+const ATTRIBUTE_TEXT = 0;
+const ATTRIBUTE_BOOLEAN = 1;
+const ATTRIBUTE_ARIA_DATA = 2;
+const ATTRIBUTE_URL = 3;
+const ATTRIBUTE_URL_LIST = 4;
+const ATTRIBUTE_STYLE = 5;
+
+/** @internal Classify a validated, lowercase attribute name. */
+function attributeKind(string $lower): int {
+  return match (true) {
+    $lower === 'style' => ATTRIBUTE_STYLE,
+    in_array($lower, [
+      'href',
+      'src',
+      'action',
+      'formaction',
+      'poster',
+      'data',
+      'background',
+      'cite',
+      'longdesc',
+      'manifest',
+      'codebase',
+      'profile',
+      'xlink:href'
+    ], true) => ATTRIBUTE_URL,
+    in_array($lower, ['srcset', 'imagesrcset', 'ping', 'archive'], true) => ATTRIBUTE_URL_LIST,
+    str_starts_with($lower, 'aria-') || str_starts_with($lower, 'data-') => ATTRIBUTE_ARIA_DATA,
+    in_array($lower, [
+      'allowfullscreen',
+      'async',
+      'autofocus',
+      'autoplay',
+      'checked',
+      'controls',
+      'default',
+      'defer',
+      'disabled',
+      'formnovalidate',
+      'hidden',
+      'inert',
+      'ismap',
+      'itemscope',
+      'loop',
+      'multiple',
+      'muted',
+      'nomodule',
+      'novalidate',
+      'open',
+      'playsinline',
+      'readonly',
+      'required',
+      'reversed',
+      'selected'
+    ], true) => ATTRIBUTE_BOOLEAN,
+    default => ATTRIBUTE_TEXT
+  };
+}
+
+/** Serialize CSS objects without adding units to numeric values. */
+function styleString(array $styles): string {
+  $out = [];
+  foreach ($styles as $key => $value) {
+    if ($value === null || $value === Undefined::value() || (is_string($value) && trim($value) === '')) continue;
+    if (!is_string($key) || (!is_string($value) && !is_int($value) && !is_float($value))) {
+      throw new \InvalidArgumentException('Style properties require strings or numbers');
+    }
+    $name = str_starts_with($key, '--') ? $key : preg_replace_callback('/[A-Z]/', static fn($match) => '-' . strtolower($match[0]), $key);
+    $out[] = $name . ':' . (is_string($value) ? $value : numberText((float) $value));
+  }
+  return implode(';', $out);
+}
+
+/** @internal Serialize a compiler-validated name; $kind is one of the ATTRIBUTE_* modes. */
+function attributeValue(string $name, mixed $value, int $kind, string $tag = '', bool $spread = false): string {
+  if ($kind === ATTRIBUTE_STYLE && is_array($value)) $value = styleString($value);
+  if (($kind === ATTRIBUTE_TEXT || $kind === ATTRIBUTE_ARIA_DATA) && is_string($value)) {
+    return ' ' . $name . '="' . htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
+  }
   if ($value === null || $value === Undefined::value()) return '';
-  if (!is_scalar($value)) throw new \InvalidArgumentException('HTML attributes require scalar values');
-  $tag = strtolower($tag);
-  if (in_array($lower, ['href', 'src', 'action', 'formaction', 'poster', 'data', 'background', 'cite', 'longdesc', 'manifest', 'codebase', 'profile', 'xlink:href'], true)) {
-    safeUrl((string) $value, $lower, $tag);
-  } elseif (in_array($lower, ['srcset', 'imagesrcset', 'ping', 'archive'], true)) {
+  if (!is_scalar($value)) throw new \InvalidArgumentException($spread ? 'Spread attributes require scalar values' : 'HTML attributes require scalar values');
+  if ($kind === ATTRIBUTE_URL) {
+    safeUrl((string) $value, strtolower($name), strtolower($tag));
+  } elseif ($kind === ATTRIBUTE_URL_LIST) {
     // List attributes cannot use data URLs (commas are also candidate separators).
+    $lower = strtolower($name);
+    $tag = strtolower($tag);
     foreach (preg_split('/[\s,]+/', (string) $value, -1, PREG_SPLIT_NO_EMPTY) as $url) safeUrl($url, $lower, $tag);
   }
-  if (str_starts_with($lower, 'aria-') || str_starts_with($lower, 'data-')) {
+  if ($kind === ATTRIBUTE_ARIA_DATA) {
     if (is_bool($value)) $value = $value ? 'true' : 'false';
-  } elseif (isset($boolean[$lower])) {
+  } elseif ($kind === ATTRIBUTE_BOOLEAN) {
     return $value === false ? '' : ' ' . $name;
   } elseif ($value === false) return '';
   if ($value === true) $value = 'true';
@@ -229,6 +266,7 @@ function attribute(string $name, mixed $value, string $tag = ''): string {
 }
 
 function get(mixed $base, string|int|float $key, bool $optional = false): mixed {
+  if (is_array($base) && is_string($key)) return array_key_exists($key, $base) ? $base[$key] : Undefined::value();
   if ($base === null || $base === Undefined::value()) {
     if ($optional) return Undefined::value();
     throw new \InvalidArgumentException('Property access on a nullish value');
@@ -250,8 +288,11 @@ function divide(int|float $a, int|float $b): float {
   return fdiv((float) $a, (float) $b);
 }
 
+/** `===` on scalars. `null` and `undefined` are both "no value", as on the Rust target. */
 function strictEqual(mixed $a, mixed $b): bool {
   if ((is_int($a) || is_float($a)) && (is_int($b) || is_float($b))) return (float) $a === (float) $b;
+  $none = static fn($v) => $v === null || $v === Undefined::value();
+  if ($none($a) || $none($b)) return $none($a) && $none($b);
   return $a === $b;
 }
 
@@ -259,6 +300,7 @@ function strictEqual(mixed $a, mixed $b): bool {
 function render(string $component, array $props = [], callable|array|null $slot = null): string {
   $entry = $GLOBALS['xph_manifest'][$component] ?? null;
   if ($entry === null) throw new \InvalidArgumentException('Unknown xph component: ' . $component);
+  if ($entry['renderless'] ?? false) return '';
   $closure = $GLOBALS['xph_closures'][$component] ??= require $GLOBALS['xph_directory'] . '/' . $entry['file'];
   return $closure($props, $slot);
 }
@@ -354,22 +396,7 @@ function renderSlot(callable|array|null $slots, string $name, array|Undefined $a
 
 /** @return list<array{type: string, url: string}> */
 function assets(string $component): array {
-  if (isset($GLOBALS['xph_assets'][$component])) return $GLOBALS['xph_assets'][$component];
-  $seen = [];
-  $urls = [];
-  $result = [];
-  $visit = function (string $id) use (&$visit, &$seen, &$urls, &$result): void {
-    if (isset($seen[$id])) return;
-    $seen[$id] = true;
-    $entry = $GLOBALS['xph_manifest'][$id] ?? throw new \InvalidArgumentException('Unknown xph component: ' . $id);
-    foreach ($entry['dependencies'] as $dependency) $visit($dependency);
-    foreach ($entry['assets'] as $asset) if (!isset($urls[$asset['url']])) {
-      $urls[$asset['url']] = true;
-      $result[] = $asset;
-    }
-  };
-  $visit($component);
-  return $GLOBALS['xph_assets'][$component] = $result;
+  return $GLOBALS['xph_assets'][$component] ?? throw new \InvalidArgumentException('Unknown xph component: ' . $component);
 }
 
 function elementName(mixed $value): string {
@@ -382,29 +409,56 @@ function elementName(mixed $value): string {
   return $value;
 }
 
+/**
+ * A spread object in the order the Rust target serializes it: declared keys first, in
+ * declaration order, then the other keys (such as a forwarded scope attribute).
+ * @param list<string> $keys
+ */
+function ordered(mixed $value, array $keys): mixed {
+  if (!is_array($value)) return $value;
+  $out = [];
+  foreach ($keys as $key) if (array_key_exists($key, $value)) $out[$key] = $value[$key];
+  return $out + $value;
+}
+
 /** Merge attribute groups in source order, with the last value winning. */
 function mergeProps(array ...$groups): array {
   return array_replace([], ...$groups);
 }
 
 /** JavaScript truthiness, including truthy "0" strings and empty objects/arrays. */
-function classTruthy(mixed $value): bool {
+function truthy(mixed $value): bool {
   if ($value === null || $value === Undefined::value() || $value === false) return false;
   if (is_string($value)) return $value !== '';
   if (is_int($value) || is_float($value)) return $value != 0 && !is_nan((float) $value);
   return true;
 }
 
+/** JavaScript `**`: NaN when the exponent is NaN, or when the base is ±1 and the exponent is infinite, where PHP gives 1. */
+function pow(int|float $base, int|float $exponent): int|float {
+  if (is_nan((float) $exponent) || (abs($base) == 1 && is_infinite((float) $exponent))) return NAN;
+  return $base ** $exponent;
+}
+
+/** Short-circuit logical operators return the selected operand. */
+function logicalAnd(mixed $value, callable $right): mixed {
+  return truthy($value) ? $right() : $value;
+}
+
+function logicalOr(mixed $value, callable $right): mixed {
+  return truthy($value) ? $value : $right();
+}
+
 /** Flatten class values using clsx semantics. */
 function classList(mixed $value, bool $object = false): string {
-  if (!classTruthy($value) || is_bool($value)) return '';
+  if (!truthy($value) || is_bool($value)) return '';
   if (is_string($value)) return $value;
   if (is_int($value) || is_float($value)) return numberText((float) $value);
   if (!is_array($value)) return '';
   $classes = [];
   $list = !$object && ($value === [] || array_keys($value) === range(0, count($value) - 1));
   foreach ($value as $key => $item) {
-    $text = $list ? classList($item) : (classTruthy($item) ? (string) $key : '');
+    $text = $list ? classList($item) : (truthy($item) ? (string) $key : '');
     if ($text !== '') $classes[] = $text;
   }
   return implode(' ', $classes);
@@ -419,16 +473,30 @@ function classProps(array ...$groups): array {
   return $props;
 }
 
+/** @internal Normalize class directives and append a scoped class in one merge. */
+function scopedClassProps(string $scope, array ...$groups): array {
+  $props = mergeProps(...$groups);
+  $classes = classList([$props['class'] ?? null, $props['class:list'] ?? null, $scope]);
+  unset($props['class:list']);
+  $props['class'] = $classes === '' ? null : $classes;
+  return $props;
+}
+
 function attributes(array $props, string $tag = ''): string {
   $out = '';
   foreach ($props as $name => $value) {
     if (!is_string($name) || !preg_match('/^[a-zA-Z_][\w.-]*$/D', $name) || preg_match('/^on/i', $name) || $name === 'slot') {
       throw new \InvalidArgumentException('Unsupported spread attribute');
     }
-    if (!is_scalar($value) && $value !== null && $value !== Undefined::value()) {
-      throw new \InvalidArgumentException('Spread attributes require scalar values');
+    $lower = strtolower($name);
+    // Preserve the generic attribute error and scalar-error precedence for srcdoc.
+    if ($lower === 'srcdoc') {
+      if (!is_scalar($value) && $value !== null && $value !== Undefined::value()) {
+        throw new \InvalidArgumentException('Spread attributes require scalar values');
+      }
+      throw new \InvalidArgumentException('Unsupported HTML attribute: ' . $name);
     }
-    $out .= attribute($name, $value, $tag);
+    $out .= attributeValue($name, $value, attributeKind($lower), $tag, true);
   }
   return $out;
 }
