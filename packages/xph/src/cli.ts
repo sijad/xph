@@ -219,7 +219,7 @@ function describeInit(directory: string, result: ScaffoldResult, target: 'php' |
 						: []),
 					'cargo run',
 				]
-			: [...cd, 'npm install', 'npx xph build', 'npm run serve   # http://localhost:8080'];
+			: [...cd, 'npm install', 'npm run dev   # http://localhost:8080'];
 	return `${lines.join('\n')}\n\nNext:\n${next.map((line) => '  ' + line).join('\n')}`;
 }
 

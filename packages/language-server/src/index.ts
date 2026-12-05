@@ -11,7 +11,7 @@ import {
 	nativeTagDefinition,
 	nativeAttributeDefinition,
 } from './html.js';
-import { formatAstro, FormattingSyntaxError } from './format.js';
+import { formatComponent, FormattingSyntaxError } from './format.js';
 import { DiagnosticsWorker, type DiagnosticsRequest } from './diagnostics.js';
 import { StylesheetLanguageService } from './css.js';
 import { cssPropertyDeclarations, VirtualTypeScript } from './typescript.js';
@@ -428,7 +428,7 @@ export class LanguageServer {
 					const d = params.textDocument;
 					this.documents.set(d.uri, { text: d.text, version: d.version });
 					// Load optional formatter modules and start PHP before the first save.
-					void formatAstro('', fileURLToPath(d.uri), { tabSize: 2, insertSpaces: true }).catch(
+					void formatComponent('', fileURLToPath(d.uri), { tabSize: 2, insertSpaces: true }).catch(
 						() => {},
 					);
 					if (extractServerScript(d.text, this.serverBlock).blocks.length)
@@ -545,7 +545,7 @@ export class LanguageServer {
 						edit.newText +
 						text.slice(sourceOffset(source, edit.range.end));
 				}
-				text = await formatAstro(
+				text = await formatComponent(
 					text,
 					fileURLToPath(uri),
 					params.options,

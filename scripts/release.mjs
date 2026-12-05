@@ -4,9 +4,9 @@ import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 // Publishes every package whose package.json version is not on npm yet, then tags and releases it.
-// Order matters: xph-wordpress peers on xph.
+// Order matters: xph-wordpress and prettier-plugin-xph peer on xph.
 const root = resolve(import.meta.dirname, '..');
-const packages = ['xph', 'xph-wordpress'];
+const packages = ['xph', 'xph-wordpress', 'prettier-plugin-xph'];
 const dryRun = process.argv.includes('--dry-run');
 const run = (command, args, options = {}) =>
 	execFileSync(command, args, { cwd: root, stdio: 'inherit', ...options });

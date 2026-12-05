@@ -3,7 +3,7 @@ import { it, expect, vi } from 'vitest';
 import { mkdtemp, mkdir, writeFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { formatAstro } from '../packages/language-server/src/format.js';
+import { formatComponent } from '../packages/language-server/src/format.js';
 import { extractServerScript } from '../packages/xph/src/source.js';
 import { LanguageServer } from '../packages/language-server/src/index.js';
 import { PHPClient } from '../packages/language-server/src/php.js';
@@ -138,7 +138,7 @@ return ['title'=>$message];
 <section><h1>{title}</h1><p class="hint">hello</p></section>
 <script>const answer={value:42};console.log(answer)</script>
 <style>.hint{color:red;padding:0 1px}</style>`;
-	const result = await formatAstro(source, resolve('Format.xph'), options);
+	const result = await formatComponent(source, resolve('Format.xph'), options);
 	expect(result).toContain('title: string');
 	expect(result).toContain('const title = "hello";');
 	expect(result).toContain('const answer = { value: 42 };');
@@ -146,7 +146,7 @@ return ['title'=>$message];
 	expect(extractServerScript(result).blocks[0].code).toBe(
 		extractServerScript(source).blocks[0].code,
 	);
-	expect(await formatAstro(result, resolve('Format.xph'), options)).toBe(result);
+	expect(await formatComponent(result, resolve('Format.xph'), options)).toBe(result);
 });
 
 it('honors project Prettier settings and formats without a PHP backend', async () => {
@@ -197,9 +197,9 @@ function runFormatter(filename: string, source: string) {
 				'--input-type=module',
 				'-e',
 				`
-		import { formatAstro } from ${JSON.stringify(module)};
+		import { formatComponent } from ${JSON.stringify(module)};
 		const messages = [];
-		const text = await formatAstro(${JSON.stringify(source)}, ${JSON.stringify(filename)}, { tabSize: 2, insertSpaces: true }, message => messages.push(message));
+		const text = await formatComponent(${JSON.stringify(source)}, ${JSON.stringify(filename)}, { tabSize: 2, insertSpaces: true }, message => messages.push(message));
 		console.log(JSON.stringify({ text, messages }));
 	`,
 			],
@@ -257,24 +257,24 @@ TEXT,
 ];
 </script>
 </section>`;
-	const result = await formatAstro(source, resolve('Indent.xph'), options);
+	const result = await formatComponent(source, resolve('Indent.xph'), options);
 	expect(result).toContain('  <script is:server>');
 	const block = extractServerScript(source).blocks[0];
 	expect(result).toContain(source.slice(block.start, block.end));
 	expect(extractServerScript(result).blocks[0].code).toBe(block.code);
-	expect(await formatAstro(result, resolve('Indent.xph'), options)).toBe(result);
+	expect(await formatComponent(result, resolve('Indent.xph'), options)).toBe(result);
 });
 
 it('preserves PHP whitespace and CRLF regardless of indentation settings', async () => {
 	const source = '<script is:server>\r\nreturn [\r\n\t1,\r\n];\r\n</script>';
-	const result = await formatAstro(source, resolve('Tabs.xph'), {
+	const result = await formatComponent(source, resolve('Tabs.xph'), {
 		tabSize: 4,
 		insertSpaces: false,
 	});
 	expect(result).toContain(source);
-	expect(await formatAstro(result, resolve('Tabs.xph'), { tabSize: 4, insertSpaces: false })).toBe(
-		result,
-	);
+	expect(
+		await formatComponent(result, resolve('Tabs.xph'), { tabSize: 4, insertSpaces: false }),
+	).toBe(result);
 });
 
 it('preserves inconsistent PHP indentation without a PHP backend', async () => {
@@ -293,7 +293,7 @@ return [];
 		options,
 	});
 	expect(edits[0].newText).toBe(source + '\n');
-	const result = await formatAstro(source, resolve('Theme.xph'), options);
+	const result = await formatComponent(source, resolve('Theme.xph'), options);
 	expect(result).toBe(source + '\n');
-	expect(await formatAstro(result, resolve('Theme.xph'), options)).toBe(result);
+	expect(await formatComponent(result, resolve('Theme.xph'), options)).toBe(result);
 });

@@ -22,6 +22,22 @@ export const xphVersion = () => packageVersion(import.meta.url);
 /** The `xph` crate a new Rust project depends on; 0.1.1 added the `build` feature. */
 const RUST_CRATE_VERSION = '0.1.1';
 
+/**
+ * prettier-plugin-xph's version. CI fails when it differs from the plugin's package.json, so a
+ * release of xph always scaffolds the current plugin.
+ */
+export const PRETTIER_PLUGIN_VERSION = '0.1.1';
+
+/**
+ * Prettier with prettier-plugin-xph, which formats components along with the project's other
+ * files. xph check is the linter.
+ */
+export const prettierSetup = {
+	files: { '.prettierrc': '{ "plugins": ["prettier-plugin-xph"] }\n' },
+	scripts: { format: 'prettier --write .', 'format:check': 'prettier --check .' },
+	devDependencies: { prettier: '^3.9.10', 'prettier-plugin-xph': `^${PRETTIER_PLUGIN_VERSION}` },
+};
+
 export interface ScaffoldOptions {
 	/** Project files, by path relative to the directory. Existing files are kept. */
 	files: Record<string, string>;
@@ -90,7 +106,7 @@ export async function scaffold(
 				changed = true;
 			}
 		}
-		const indent = existing?.match(/^[ \t]+(?=")/m)?.[0] ?? '\t';
+		const indent = existing?.match(/^[ \t]+(?=")/m)?.[0] ?? '  ';
 		if (changed)
 			await write(
 				'package.json',
@@ -112,7 +128,8 @@ export async function scaffold(
 		else result.skipped.push('.gitignore');
 	}
 	if (options.agents) {
-		const block = `${AGENTS_START}\n${options.agents.trim()}\n${AGENTS_END}`;
+		// Blank lines around the content keep it as Prettier formats Markdown.
+		const block = `${AGENTS_START}\n\n${options.agents.trim()}\n\n${AGENTS_END}`;
 		const existing = await read('AGENTS.md');
 		if (existing === undefined) await write('AGENTS.md', block + '\n', 'created');
 		else {
@@ -167,6 +184,7 @@ This project writes UI as \`.xph\` components in \`${options.srcDir}/\`, compile
 
 - After editing components, run \`npx ${cli} check\`. Add \`--format=json\` for diagnostics with codes and fix hints, or pass files, such as \`npx ${cli} check ${options.srcDir}/Card.xph\`, to see only theirs.
 - \`npx xph components\` lists every component's props, server data, and slots.
+- Format with \`npm run format\` (Prettier with prettier-plugin-xph, which leaves server blocks as written).
 - \`npx xph docs\` prints the syntax reference for the installed version${rust ? '; `npx xph docs rust` covers the Rust target' : ''}. Read it before using syntax you have not seen in this project.
 
 ### xph looks like Astro but is not Astro
@@ -192,21 +210,21 @@ export async function init(directory: string, options: InitOptions = {}): Promis
 	return scaffold(directory, {
 		files: {
 			'xph.config.ts': `export default {
-	srcDir: 'src',
-	outDir: 'public/dist',
-	assetBase: '/dist/assets/',
+  srcDir: "src",
+  outDir: "public/dist",
+  assetBase: "/dist/assets/",
 };
 `,
 			'src/Page.xph': `---
-import Card from './Card.xph';
+import Card from "./Card.xph";
 
 export interface Props {
-	title: string;
-	items: string[];
+  title: string;
+  items: string[];
 }
 
 export interface Server {
-	year: string;
+  year: string;
 }
 ---
 
@@ -217,23 +235,24 @@ export interface Server {
 </script>
 
 <main>
-	<Card title={props.title}>
-		<ul>
-			{props.items.map((item) => <li>{item}</li>)}
-		</ul>
-	</Card>
-	<footer>© {server.year}</footer>
+  <Card title={props.title}>
+    <ul>
+      {props.items.map((item) => <li>{item}</li>)}
+    </ul>
+  </Card>
+  <footer>© {server.year}</footer>
 </main>
 
 <style>
-	main {
-		max-width: 40rem;
-		margin: 3rem auto;
-		font-family: system-ui, sans-serif;
-	}
+  main {
+    max-width: 40rem;
+    margin: 3rem auto;
+    font-family: system-ui, sans-serif;
+  }
 </style>
 `,
 			'src/Card.xph': CARD,
+			...prettierSetup.files,
 			'public/index.php': `<?php
 require __DIR__ . '/dist/xph.php';
 // Register every page component before styles() so its dependencies' CSS is included.
@@ -259,12 +278,19 @@ $renderer = \\Xph\\renderer(['Page']);
 		},
 		packageJson: {
 			scripts: {
-				build: 'xph build',
-				dev: 'xph dev',
-				check: 'xph check',
+				// Rebuilds on changes and serves public/; either one exiting stops both.
+				dev: 'concurrently --kill-others --names xph,php "npm:watch" "npm:serve"',
+				watch: 'xph dev',
 				serve: 'php -S localhost:8080 -t public',
+				build: 'xph build',
+				check: 'xph check',
+				...prettierSetup.scripts,
 			},
-			devDependencies: { xph: `^${xphVersion()}` },
+			devDependencies: {
+				xph: `^${xphVersion()}`,
+				concurrently: '^10.0.7',
+				...prettierSetup.devDependencies,
+			},
 		},
 		gitignore: ['node_modules/', 'public/dist/'],
 		agents: agentsGuide({ target: 'php', srcDir: 'src', output: '`public/dist/`' }),
@@ -273,24 +299,24 @@ $renderer = \\Xph\\renderer(['Page']);
 
 const CARD = `---
 export interface Props {
-	title: string;
+  title: string;
 }
 ---
 
 <section class="card">
-	<h1>{props.title}</h1>
-	<slot />
+  <h1>{props.title}</h1>
+  <slot />
 </section>
 
 <style>
-	.card {
-		padding: 1.5rem;
-		border: 1px solid #ccd;
-		border-radius: 0.75rem;
-	}
-	h1 {
-		margin-top: 0;
-	}
+  .card {
+    padding: 1.5rem;
+    border: 1px solid #ccd;
+    border-radius: 0.75rem;
+  }
+  h1 {
+    margin-top: 0;
+  }
 </style>
 `;
 
@@ -299,21 +325,21 @@ function initRust(directory: string) {
 	const files: Record<string, string> = {
 		'xph.config.ts': `// build.rs compiles these components into cargo's OUT_DIR on \`cargo build\`.
 export default {
-	target: 'rust',
-	srcDir: 'components',
-	assetBase: '/assets/',
+  target: "rust",
+  srcDir: "components",
+  assetBase: "/assets/",
 };
 `,
 		'components/Page.xph': `---
-import Card from './Card.xph';
+import Card from "./Card.xph";
 
 export interface Props {
-	title: string;
-	items: string[];
+  title: string;
+  items: string[];
 }
 
 export interface Server {
-	itemCount: number;
+  itemCount: number;
 }
 ---
 
@@ -324,23 +350,24 @@ export interface Server {
 </script>
 
 <main>
-	<Card title={props.title}>
-		<p>{server.itemCount} features:</p>
-		<ul>
-			{props.items.map((item) => <li>{item}</li>)}
-		</ul>
-	</Card>
+  <Card title={props.title}>
+    <p>{server.itemCount} features:</p>
+    <ul>
+      {props.items.map((item) => <li>{item}</li>)}
+    </ul>
+  </Card>
 </main>
 
 <style>
-	main {
-		max-width: 40rem;
-		margin: 3rem auto;
-		font-family: system-ui, sans-serif;
-	}
+  main {
+    max-width: 40rem;
+    margin: 3rem auto;
+    font-family: system-ui, sans-serif;
+  }
 </style>
 `,
 		'components/Card.xph': CARD,
+		...prettierSetup.files,
 		'build.rs': `//! Compiles the components into \`OUT_DIR\` on \`cargo build\`.
 fn main() {
     xph::build::Builder::new().build();
@@ -388,8 +415,8 @@ fn main() -> xph::Result<()> {
 	return scaffold(directory, {
 		files,
 		packageJson: {
-			scripts: { check: 'xph check', components: 'xph components' },
-			devDependencies: { xph: `^${xphVersion()}` },
+			scripts: { check: 'xph check', components: 'xph components', ...prettierSetup.scripts },
+			devDependencies: { xph: `^${xphVersion()}`, ...prettierSetup.devDependencies },
 		},
 		gitignore: ['node_modules/', 'target/'],
 		agents: agentsGuide({

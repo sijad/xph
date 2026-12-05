@@ -177,6 +177,19 @@ correct course:
 
 The whole documentation is also at <https://xph.js.org/llms-full.txt>.
 
+## Formatting
+
+[`prettier-plugin-xph`](https://github.com/sijad/xph/tree/main/packages/prettier-plugin-xph)
+formats `.xph` components in the same Prettier run as the rest of the project, keeping
+server blocks as written. `init` sets it up; to add it by hand:
+
+```sh
+npm install --save-dev prettier prettier-plugin-xph
+echo '{ "plugins": ["prettier-plugin-xph"] }' > .prettierrc
+```
+
+`xph check` is the linter: it type-checks templates and checks server-block syntax.
+
 ## Editors
 
 - [VS Code](https://github.com/sijad/xph/tree/main/packages/vscode): syntax highlighting,

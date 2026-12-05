@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import * as prettier from 'prettier';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -9,6 +10,7 @@ import {
 	explain,
 	init,
 	inspectComponents,
+	PRETTIER_PLUGIN_VERSION,
 	readDocs,
 	scaffold,
 } from '../packages/xph/src/index.js';
@@ -205,6 +207,31 @@ describe('component listing', () => {
 });
 
 describe('init', () => {
+	/** Files Prettier would format in a generated project, such as `npm run format:check` checks. */
+	async function expectFormatted(root: string) {
+		const plugin = resolve('packages/prettier-plugin-xph/src/index.ts');
+		const files = (await readdir(root, { recursive: true })).filter(
+			(file) => !file.startsWith('node_modules'),
+		);
+		let checked = 0;
+		for (const file of files) {
+			const filepath = join(root, file);
+			const info = await prettier.getFileInfo(filepath, { plugins: [plugin] });
+			if (!info.inferredParser) continue;
+			const source = await readFile(filepath, 'utf8');
+			expect(await prettier.format(source, { filepath, plugins: [plugin] }), file).toBe(source);
+			checked++;
+		}
+		expect(checked).toBeGreaterThan(4);
+	}
+
+	it('scaffolds the prettier-plugin-xph version in its package.json', async () => {
+		const { version } = JSON.parse(
+			await readFile(resolve('packages/prettier-plugin-xph/package.json'), 'utf8'),
+		);
+		expect(PRETTIER_PLUGIN_VERSION).toBe(version);
+	});
+
 	it('creates a PHP project that builds', async () => {
 		const root = await project({});
 		const result = await init(root);
@@ -212,6 +239,7 @@ describe('init', () => {
 			'xph.config.ts',
 			'src/Page.xph',
 			'src/Card.xph',
+			'.prettierrc',
 			'public/index.php',
 			'package.json',
 			'.gitignore',
@@ -222,6 +250,7 @@ describe('init', () => {
 		expect(built.diagnostics).toEqual([]);
 		expect(await readFile(join(root, 'AGENTS.md'), 'utf8')).toContain('is not Astro');
 		expect(await readFile(join(root, 'CLAUDE.md'), 'utf8')).toBe('@AGENTS.md\n');
+		await expectFormatted(root);
 	});
 
 	it('creates Rust components that compile', async () => {
@@ -235,6 +264,7 @@ describe('init', () => {
 		);
 		expect(built.diagnostics).toEqual([]);
 		expect(await readFile(join(root, 'AGENTS.md'), 'utf8')).toContain('`props: &Props`');
+		await expectFormatted(root);
 	});
 
 	it('keeps an existing Rust crate', async () => {
@@ -276,7 +306,7 @@ describe('init', () => {
 		expect(await readFile(join(root, 'package.json'), 'utf8')).toMatch(/^\{\n {2}"name"/);
 		expect(await readFile(join(root, '.gitignore'), 'utf8')).toBe('node_modules/\ndist/\n');
 		expect(await readFile(join(root, 'AGENTS.md'), 'utf8')).toBe(
-			'# Rules\n\n<!-- xph:start -->\nnew\n<!-- xph:end -->\n\nMore rules.\n',
+			'# Rules\n\n<!-- xph:start -->\n\nnew\n\n<!-- xph:end -->\n\nMore rules.\n',
 		);
 		expect(await readFile(join(root, 'CLAUDE.md'), 'utf8')).toBe('Mine.\n');
 		// A second run changes nothing.
@@ -304,6 +334,7 @@ describe('init', () => {
 					expect.arrayContaining(['src/theme/landing.xph', 'src/components/Hero.xph']),
 				);
 			expect(await readFile(join(root, 'AGENTS.md'), 'utf8')).toContain('xph-wordpress check');
+			await expectFormatted(root);
 		},
 	);
 });

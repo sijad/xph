@@ -1,0 +1,44 @@
+{
+	"name": "prettier-plugin-xph",
+	"version": "0.1.1",
+	"description": "Prettier plugin for xph components",
+	"keywords": [
+		"prettier",
+		"prettier-plugin",
+		"xph"
+	],
+	"homepage": "https://xph.js.org/",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/sijad/xph.git",
+		"directory": "packages/prettier-plugin-xph"
+	},
+	"files": [
+		"dist"
+	],
+	"type": "module",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		}
+	},
+	"publishConfig": {
+		"access": "public",
+		"registry": "https://registry.npmjs.org/"
+	},
+	"scripts": {
+		"build": "node ../../scripts/clean.mjs && tsc -p tsconfig.json"
+	},
+	"dependencies": {
+		"prettier-plugin-astro": "^1.1.1"
+	},
+	"devDependencies": {
+		"xph": "workspace:^"
+	},
+	"peerDependencies": {
+		"prettier": ">=3.0.0",
+		"xph": "workspace:^"
+	}
+}

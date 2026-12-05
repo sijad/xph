@@ -11,6 +11,7 @@ export const llmsFullSources = [
 	'docs/reference.md',
 	'docs/rust.md',
 	'packages/xph-wordpress/README.md',
+	'packages/prettier-plugin-xph/README.md',
 ];
 
 export async function llmsFull({ referenceFile = resolve(root, 'docs/reference.md') } = {}) {

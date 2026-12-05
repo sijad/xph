@@ -11,6 +11,7 @@ on:
       - 'docs/**'
       - 'packages/xph/README.md'
       - 'packages/xph-wordpress/README.md'
+      - 'packages/prettier-plugin-xph/README.md'
       - 'packages/vscode/syntaxes/xph.tmLanguage.json'
       - 'package.json'
       - 'pnpm-lock.yaml'

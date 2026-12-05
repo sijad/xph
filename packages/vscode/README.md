@@ -51,10 +51,10 @@ PHP code actions are available from the lightbulb or **Quick Fix…** inside a s
 Use **Format Document** to format the full component. Prettier with the Astro plugin formats frontmatter, markup, expressions, browser scripts and styles; the configured PHP backend formats server blocks. The language server loads your project's own Prettier and Astro plugin versions. These are optional dependencies: install them in the project to enable Astro formatting:
 
 ```sh
-pnpm add -D prettier prettier-plugin-astro
+pnpm add -D prettier prettier-plugin-xph
 ```
 
-Prettier 3+ is required. If either package is absent, the rest of the component is preserved and PHP formatting still runs. Neither the Astro nor Prettier VS Code extension is required. To format on save:
+[`prettier-plugin-xph`](https://github.com/sijad/xph/tree/main/packages/prettier-plugin-xph) brings the Astro plugin and also formats components from the command line (`prettier --write .`); installing `prettier-plugin-astro` directly works too. Prettier 3+ is required. If either package is absent, the rest of the component is preserved and PHP formatting still runs. Neither the Astro nor Prettier VS Code extension is required. To format on save:
 
 ```json
 {

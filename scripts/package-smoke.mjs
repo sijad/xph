@@ -8,11 +8,15 @@ const compiler = JSON.parse(await readFile(join(root, 'packages/xph/package.json
 const wordpress = JSON.parse(
 	await readFile(join(root, 'packages/xph-wordpress/package.json'), 'utf8'),
 );
+const prettierPlugin = JSON.parse(
+	await readFile(join(root, 'packages/prettier-plugin-xph/package.json'), 'utf8'),
+);
 const pnpm = process.env.npm_execpath ?? 'pnpm';
 const run = (args, cwd = root) => execFileSync(pnpm, args, { cwd, stdio: 'inherit' });
 try {
 	run(['--filter', 'xph', 'pack', '--pack-destination', dir]);
 	run(['--filter', 'xph-wordpress', 'pack', '--pack-destination', dir]);
+	run(['--filter', 'prettier-plugin-xph', 'pack', '--pack-destination', dir]);
 	const project = join(dir, 'app');
 	await mkdir(project);
 	await writeFile(
@@ -23,6 +27,8 @@ try {
 			dependencies: {
 				xph: `file:${join(dir, `${compiler.name}-${compiler.version}.tgz`)}`,
 				'xph-wordpress': `file:${join(dir, `${wordpress.name}-${wordpress.version}.tgz`)}`,
+				'prettier-plugin-xph': `file:${join(dir, `${prettierPlugin.name}-${prettierPlugin.version}.tgz`)}`,
+				prettier: '^3.9.10',
 			},
 		}),
 	);
@@ -47,6 +53,8 @@ try {
 		throw new Error('xph docs does not print the packaged documentation.');
 	run(['exec', 'xph', 'init', 'scaffold'], project);
 	run(['exec', 'xph', 'check', join(project, 'scaffold/xph.config.ts')], project);
+	// The packed Prettier plugin formats the new project, as its format:check script does.
+	run(['exec', 'prettier', '--check', 'scaffold'], project);
 	const wpProject = join(project, 'wordpress');
 	await cp(join(root, 'examples/wordpress-blocks/src'), join(wpProject, 'src'), {
 		recursive: true,

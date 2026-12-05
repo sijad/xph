@@ -28,6 +28,8 @@ export {
 	scaffold,
 	agentsGuide,
 	xphVersion,
+	prettierSetup,
+	PRETTIER_PLUGIN_VERSION,
 	packageVersion,
 	type ScaffoldOptions,
 	type ScaffoldResult,

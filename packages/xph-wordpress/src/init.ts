@@ -1,5 +1,12 @@
 import { basename, resolve } from 'node:path';
-import { agentsGuide, packageVersion, scaffold, xphVersion, type ScaffoldResult } from 'xph';
+import {
+	agentsGuide,
+	packageVersion,
+	prettierSetup,
+	scaffold,
+	xphVersion,
+	type ScaffoldResult,
+} from 'xph';
 
 export type ProjectKind = 'blocks' | 'theme';
 
@@ -13,37 +20,37 @@ const WORDPRESS = `### WordPress
 
 /** A dynamic block component, registered by the build's register.php. */
 const cardBlock = (slug: string) => `---
-import { defineBlock } from 'xph-wordpress';
+import { defineBlock } from "xph-wordpress";
 
 interface Props {
-	title: string;
-	featured: boolean;
+  title: string;
+  featured: boolean;
 }
 
 export const block = defineBlock<Props>({
-	name: '${slug}/card',
-	title: 'Card',
-	category: 'widgets',
-	attributes: {
-		title: { default: 'Hello from xph', control: 'Card title' },
-		featured: { default: false, control: 'Featured card' },
-	},
-	supports: { html: false },
+  name: "${slug}/card",
+  title: "Card",
+  category: "widgets",
+  attributes: {
+    title: { default: "Hello from xph", control: "Card title" },
+    featured: { default: false, control: "Featured card" },
+  },
+  supports: { html: false },
 });
 ---
 
 <article class:list={{ featured: props.featured }}>
-	<h2>{props.title}</h2>
+  <h2>{props.title}</h2>
 </article>
 
 <style>
-	article {
-		padding: 1.5rem;
-		border: 1px solid #ccc;
-	}
-	.featured {
-		border-color: navy;
-	}
+  article {
+    padding: 1.5rem;
+    border: 1px solid #ccc;
+  }
+  .featured {
+    border-color: navy;
+  }
 </style>
 `;
 
@@ -62,10 +69,12 @@ export function init(directory: string, kind: ProjectKind = 'theme'): Promise<Sc
 				build: 'xph-wordpress build',
 				dev: 'xph-wordpress dev',
 				check: 'xph-wordpress check',
+				...prettierSetup.scripts,
 			},
 			devDependencies: {
 				xph: `^${xphVersion()}`,
 				'xph-wordpress': `^${packageVersion(import.meta.url)}`,
+				...prettierSetup.devDependencies,
 			},
 		},
 		gitignore: ['node_modules/'],
@@ -74,66 +83,72 @@ export function init(directory: string, kind: ProjectKind = 'theme'): Promise<Sc
 		return scaffold(directory, {
 			...common,
 			files: {
+				...prettierSetup.files,
+				// Build output; the theme's outDir defaults to dist.
+				'.prettierignore': 'dist/\n',
 				'xph.config.ts': `// Point outDir at a theme directory WordPress loads, such as '../wp-content/themes/${slug}'.
-export default { srcDir: 'src', outDir: 'dist' };
+export default { srcDir: "src", outDir: "dist" };
 `,
 				// Blocks live outside src/theme; the theme's functions.php registers them.
 				'src/blocks/Card.xph': cardBlock(slug),
-				'src/acf.ts': `import { createAcfField, createAcfGroup } from 'xph-wordpress/acf';
+				'src/acf.ts': `import { createAcfField, createAcfGroup } from "xph-wordpress/acf";
 
 export const heroField = createAcfField({
-	type: 'group',
-	name: 'hero',
-	label: 'Hero',
-	sub_fields: [
-		{ type: 'text', name: 'title', label: 'Title' },
-		{ type: 'textarea', name: 'text', label: 'Text' },
-		{ type: 'link', name: 'cta', label: 'Call to action' },
-	],
+  type: "group",
+  name: "hero",
+  label: "Hero",
+  sub_fields: [
+    { type: "text", name: "title", label: "Title" },
+    { type: "textarea", name: "text", label: "Text" },
+    { type: "link", name: "cta", label: "Call to action" },
+  ],
 });
 
 // Shown in the page editor when the Landing Page template is selected.
 export const landing = createAcfGroup({
-	key: 'landing_page',
-	title: 'Landing Page',
-	fields: [heroField],
-	location: [[{ param: 'page_template', operator: '==', value: 'landing.php' }]],
+  key: "landing_page",
+  title: "Landing Page",
+  fields: [heroField],
+  location: [
+    [{ param: "page_template", operator: "==", value: "landing.php" }],
+  ],
 });
 `,
 				'src/components/Hero.xph': `---
-import type { AcfValue } from 'xph-wordpress/acf';
-import type { heroField } from '../acf';
+import type { AcfValue } from "xph-wordpress/acf";
+import type { heroField } from "../acf";
 
 export interface Props {
-	hero: AcfValue<typeof heroField>;
+  hero: AcfValue<typeof heroField>;
 }
 ---
 
 <section class="hero">
-	<h1>{props.hero.title || 'Welcome'}</h1>
-	{props.hero.text && <p>{props.hero.text}</p>}
-	{props.hero.cta && (
-		<a href={props.hero.cta.url} target={props.hero.cta.target || undefined}>
-			{props.hero.cta.title}
-		</a>
-	)}
+  <h1>{props.hero.title || "Welcome"}</h1>
+  {props.hero.text && <p>{props.hero.text}</p>}
+  {props.hero.cta && <a
+    href={props.hero.cta.url}
+    target={props.hero.cta.target || undefined}
+  >
+    {props.hero.cta.title}
+  </a>}
 </section>
 
 <style>
-	.hero {
-		padding: 3rem 0;
-	}
+  .hero {
+    padding: 3rem 0;
+  }
 </style>
 `,
 				'src/theme/landing.xph': `---
-import type { AcfServer } from 'xph-wordpress/acf';
-import type { landing } from '../acf';
-import Hero from '../components/Hero.xph';
-import Layout from '../layouts/Layout.xph';
+import type { AcfServer } from "xph-wordpress/acf";
+import type { landing } from "../acf";
+import Hero from "../components/Hero.xph";
+import Layout from "../layouts/Layout.xph";
 
-export const template = 'Landing Page';
+export const template = "Landing Page";
 export interface Server {
-	page: AcfServer<typeof landing>;
+  page: AcfServer<typeof landing>;
 }
 ---
 
@@ -142,7 +157,7 @@ export interface Server {
 </script>
 
 <Layout>
-	<Hero hero={server.page.hero} />
+  <Hero hero={server.page.hero} />
 </Layout>
 `,
 				'src/theme/style.css': `/*
@@ -160,10 +175,10 @@ Requires PHP: 8.0
 </script>
 `,
 				'src/theme/index.xph': `---
-import Layout from '../layouts/Layout.xph';
+import Layout from "../layouts/Layout.xph";
 
 export interface Server {
-	content: string;
+  content: string;
 }
 ---
 
@@ -182,17 +197,17 @@ export interface Server {
 </script>
 
 <Layout>
-	<Fragment set:html={server.content} />
+  <Fragment set:html={server.content} />
 </Layout>
 `,
 				'src/layouts/Layout.xph': `---
 export interface Server {
-	language: string;
-	charset: string;
-	bodyClass: string;
-	wp_head(): null;
-	wp_body_open(): null;
-	wp_footer(): null;
+  language: string;
+  charset: string;
+  bodyClass: string;
+  wp_head(): null;
+  wp_body_open(): null;
+  wp_footer(): null;
 }
 ---
 
@@ -209,27 +224,27 @@ export interface Server {
 
 <!doctype html>
 <html lang={server.language}>
-	<head>
-		<meta charset={server.charset} />
-		<meta name="viewport" content="width=device-width, initial-scale=1" />
-		{server.wp_head()}
-	</head>
-	<body class={server.bodyClass}>
-		{server.wp_body_open()}
-		<main>
-			<slot />
-		</main>
-		{server.wp_footer()}
-	</body>
+  <head>
+    <meta charset={server.charset} />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    {server.wp_head()}
+  </head>
+  <body class={server.bodyClass}>
+    {server.wp_body_open()}
+    <main>
+      <slot />
+    </main>
+    {server.wp_footer()}
+  </body>
 </html>
 
 <style>
-	body {
-		max-width: 60rem;
-		margin: 3rem auto;
-		padding: 0 1rem;
-		font-family: system-ui, sans-serif;
-	}
+  body {
+    max-width: 60rem;
+    margin: 3rem auto;
+    padding: 0 1rem;
+    font-family: system-ui, sans-serif;
+  }
 </style>
 `,
 			},
@@ -244,7 +259,9 @@ export interface Server {
 	return scaffold(directory, {
 		...common,
 		files: {
-			'xph.config.ts': `export default { srcDir: 'src', outDir: 'dist' };
+			...prettierSetup.files,
+			'.prettierignore': 'dist/\n',
+			'xph.config.ts': `export default { srcDir: "src", outDir: "dist" };
 `,
 			'plugin.php': `<?php
 /**

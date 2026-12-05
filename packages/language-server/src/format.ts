@@ -1,15 +1,21 @@
-import { existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { extractServerScript, type ServerBlockLanguage } from 'xph';
 import { pathToFileURL } from 'node:url';
-import type { Plugin } from 'prettier';
+import type { Options, Plugin } from 'prettier';
 
 /** Invalid buffer contents; configuration and formatter failures remain ordinary errors. */
 export class FormattingSyntaxError extends SyntaxError {}
 
-/** Keep PHP opaque to Astro's JavaScript parser, including apparent closing tags in strings. */
-export async function formatAstro(
+type Prettier = typeof import('prettier');
+
+/**
+ * Format a component with the project's Prettier, keeping server blocks as written. The
+ * project's prettier-plugin-xph does the formatting; projects without it fall back to
+ * prettier-plugin-astro, with server blocks kept opaque to its JavaScript parser.
+ */
+export async function formatComponent(
 	source: string,
 	filename: string,
 	options: { tabSize: number; insertSpaces: boolean },
@@ -17,24 +23,56 @@ export async function formatAstro(
 	serverBlock?: ServerBlockLanguage,
 ) {
 	const prettierPath = resolveProjectPackage('prettier', filename);
-	const astroPath = resolveProjectPackage('prettier-plugin-astro', filename);
-	if (!prettierPath || !astroPath) {
+	const xphPlugin = xphPluginEntry(filename);
+	const astroPath = xphPlugin
+		? undefined
+		: resolveProjectPackage('prettier-plugin-astro', filename);
+	if (!prettierPath || (!xphPlugin && !astroPath)) {
 		log(
-			'Astro formatting requires project dependencies: prettier (3+) and prettier-plugin-astro. PHP formatting remains available.',
+			'Component formatting requires project dependencies: prettier (3+) and prettier-plugin-xph. PHP formatting remains available.',
 		);
 		return source;
 	}
-	const [prettierModule, astroModule] = await Promise.all([
-		import(pathToFileURL(prettierPath).href),
-		import(pathToFileURL(astroPath).href),
-	]);
-	const prettier: typeof import('prettier') = prettierModule.default ?? prettierModule;
-	const astro: Plugin = astroModule.default ?? astroModule;
+	const prettierModule = await import(pathToFileURL(prettierPath).href);
+	const prettier: Prettier = prettierModule.default ?? prettierModule;
 	if (Number(prettier.version.split('.')[0]) < 3)
 		throw new Error('xph formatting requires project Prettier 3 or newer.');
-	const { format, resolveConfig, resolveConfigFile } = prettier;
 	const { blocks, diagnostics } = extractServerScript(source, serverBlock);
 	if (diagnostics.length) throw new FormattingSyntaxError(diagnostics[0].message);
+	const [config, configFile] = await Promise.all([
+		prettier.resolveConfig(filename, { editorconfig: true }),
+		prettier.resolveConfigFile(filename),
+	]);
+	const configRequire = createRequire(configFile ?? filename);
+	const base: Options = {
+		tabWidth: options.tabSize,
+		useTabs: !options.insertSpaces,
+		endOfLine: source.includes('\r\n') ? 'crlf' : 'lf',
+		...config,
+		filepath: filename,
+		// The component plugin is added below, from where the project installed it.
+		plugins: (config?.plugins ?? [])
+			.filter((plugin) => plugin !== 'prettier-plugin-astro' && plugin !== 'prettier-plugin-xph')
+			.map((plugin) => (typeof plugin === 'string' ? configRequire.resolve(plugin) : plugin)),
+	};
+	const format = (text: string, extra: Options) =>
+		prettier.format(text, { ...base, ...extra }).catch((error: unknown) => {
+			// Prettier parser errors carry a source location. Do not hide plugin failures.
+			if (error instanceof SyntaxError && 'loc' in error)
+				throw new FormattingSyntaxError(error.message, { cause: error });
+			throw error;
+		});
+
+	if (xphPlugin)
+		return format(source, {
+			parser: 'xph',
+			plugins: [...base.plugins!, pathToFileURL(xphPlugin).href],
+			// The editor knows the server block's language; the plugin would read the config.
+			...(serverBlock ? { xphTarget: serverBlock.languageId } : {}),
+		} as Options);
+
+	const astroModule = await import(pathToFileURL(astroPath!).href);
+	const astro: Plugin = astroModule.default ?? astroModule;
 	let prefix = 'xph-php-format';
 	while (source.includes(prefix)) prefix += 'x';
 	let masked = source;
@@ -43,23 +81,10 @@ export async function formatAstro(
 		masked =
 			masked.slice(0, block.start) + `<div data-${prefix}="${i}"></div>` + masked.slice(block.end);
 	}
-	const [config, configFile] = await Promise.all([
-		resolveConfig(filename, { editorconfig: true }),
-		resolveConfigFile(filename),
-	]);
-	const configRequire = createRequire(configFile ?? filename);
-	const plugins = (config?.plugins ?? [])
-		.filter((plugin) => plugin !== 'prettier-plugin-astro')
-		.map((plugin) => (typeof plugin === 'string' ? configRequire.resolve(plugin) : plugin));
 	let formatted = await format(masked, {
-		tabWidth: options.tabSize,
-		useTabs: !options.insertSpaces,
-		endOfLine: source.includes('\r\n') ? 'crlf' : 'lf',
-		...config,
-		filepath: filename,
 		parser: 'astro',
 		plugins: [
-			...plugins,
+			...base.plugins!,
 			{
 				parsers: astro.parsers,
 				printers: astro.printers,
@@ -67,11 +92,6 @@ export async function formatAstro(
 				defaultOptions: astro.defaultOptions,
 			},
 		],
-	}).catch((error: unknown) => {
-		// Prettier parser errors carry a source location. Do not hide plugin failures.
-		if (error instanceof SyntaxError && 'loc' in error)
-			throw new FormattingSyntaxError(error.message, { cause: error });
-		throw error;
 	});
 	// Restore every PHP block exactly once; never risk emitting a placeholder into source.
 	for (let i = 0; i < blocks.length; i++) {
@@ -82,6 +102,19 @@ export async function formatAstro(
 		formatted = formatted.replace(marker, () => source.slice(block.start, block.end));
 	}
 	return formatted;
+}
+
+/** The entry point of the project's prettier-plugin-xph, which is ESM-only. */
+function xphPluginEntry(filename: string): string | undefined {
+	for (let directory = dirname(filename); ; directory = dirname(directory)) {
+		const root = join(directory, 'node_modules', 'prettier-plugin-xph');
+		if (existsSync(join(root, 'package.json'))) {
+			const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+			const entry = manifest.exports?.['.']?.import ?? manifest.exports?.['.']?.default;
+			return resolve(root, entry ?? manifest.main ?? 'index.js');
+		}
+		if (dirname(directory) === directory) return undefined;
+	}
 }
 
 // Do not fall back to globally injected NODE_PATH modules or the language server's packages.
