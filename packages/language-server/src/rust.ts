@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -158,10 +159,38 @@ export class RustClient extends ProxyClient {
 	}
 }
 
+/**
+ * Cargo's target and build directories for the crate at `root`. Build scripts write OUT_DIR
+ * into the build directory, which `build.build-dir` in .cargo/config.toml can move out of
+ * `target`, as Laravel Rust apps do. Empty when cargo is unavailable.
+ */
+function cargoDirectories(root: string): Promise<string[]> {
+	return new Promise((done) =>
+		execFile(
+			'cargo',
+			['metadata', '--format-version', '1', '--no-deps', '--offline'],
+			{ cwd: root, timeout: 10_000, maxBuffer: 64 * 1024 * 1024 },
+			(error, stdout) => {
+				if (error) return done([]);
+				try {
+					const metadata = JSON.parse(stdout);
+					done(
+						[metadata.build_directory, metadata.target_directory].filter(
+							(dir): dir is string => typeof dir === 'string',
+						),
+					);
+				} catch {
+					done([]);
+				}
+			},
+		),
+	);
+}
+
 /** Generated copies of a module: in outDir, and in each OUT_DIR of every cargo target directory. */
-async function generatedFiles(root: string, outDir: string, module: string) {
+export async function generatedFiles(root: string, outDir: string, module: string) {
 	const files = [resolve(root, outDir, module)];
-	const targets = new Set<string>();
+	const targets = new Set<string>(await cargoDirectories(root));
 	if (process.env.CARGO_TARGET_DIR) targets.add(resolve(root, process.env.CARGO_TARGET_DIR));
 	// A workspace member builds into the workspace root's target directory.
 	for (let dir = root; ; dir = dirname(dir)) {

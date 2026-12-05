@@ -5,6 +5,7 @@ import { homedir, tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { LanguageServer } from '../packages/language-server/src/index.js';
+import { generatedFiles } from '../packages/language-server/src/rust.js';
 import { build } from '../packages/xph/src/index.js';
 import { position } from '../packages/xph/src/source.js';
 
@@ -131,4 +132,36 @@ it('uses an editor-discovered rust-analyzer unless the project configures one', 
 	expect(
 		(await initialize({ target: 'rust', rust: { languageServer: own, serde: true } })).rust,
 	).toEqual({ languageServer: own, serde: true });
+});
+
+describe.skipIf(!available('cargo'))('generated Rust modules', () => {
+	it("finds them in cargo's build-dir when .cargo/config.toml moves it out of target", async () => {
+		const root = await mkdtemp(join(tmpdir(), 'xph-rust-build-dir-'));
+		const previousPath = process.env.PATH;
+		process.env.PATH = PATH;
+		try {
+			const buildDir = join(root, 'cache');
+			await mkdir(join(root, 'app', '.cargo'), { recursive: true });
+			await mkdir(join(root, 'app', 'src'), { recursive: true });
+			await writeFile(
+				join(root, 'app', 'Cargo.toml'),
+				'[package]\nname = "app"\nversion = "0.0.0"\nedition = "2024"\n',
+			);
+			await writeFile(join(root, 'app', 'src', 'main.rs'), 'fn main() {}\n');
+			await writeFile(
+				join(root, 'app', '.cargo', 'config.toml'),
+				`[build]\nbuild-dir = ${JSON.stringify(buildDir)}\n`,
+			);
+			const out = join(buildDir, 'debug', 'build', 'app', '0123abcd', 'out', 'xph', 'views');
+			await mkdir(out, { recursive: true });
+			await writeFile(join(out, 'welcome.rs'), '');
+			const files = await generatedFiles(join(root, 'app'), 'unused', 'welcome.rs');
+			expect(files.map((file) => file.replace(/^\/private/, ''))).toContain(
+				join(out, 'welcome.rs').replace(/^\/private/, ''),
+			);
+		} finally {
+			process.env.PATH = previousPath;
+			await rm(root, { recursive: true, force: true });
+		}
+	});
 });
