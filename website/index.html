@@ -157,49 +157,230 @@ export interface Server {
 						<p class="eyebrow">01 / Getting started</p>
 						<h2>Getting started with xph.</h2>
 						<p>
-							Use Node.js for development, then render your components with
-							<span data-only="php">PHP. xph also uses PHP to check your server code.</span
-							><span data-only="rust">Rust. Cargo builds them into your crate.</span>
+							Pick a starter. <code>npx xph init</code> creates a project, or adds xph to one you
+							already have. When it needs to change your files, such as adding routes, it shows the
+							diff and asks first.
 						</p>
-						<div class="target-switch" role="group" aria-label="Server language">
-							<button type="button" data-target-choice="php" aria-pressed="true">PHP</button
-							><button type="button" data-target-choice="rust" aria-pressed="false">Rust</button>
+						<div class="target-switch template-switch" role="group" aria-label="Starter">
+							<button type="button" data-template-choice="php" aria-pressed="true">PHP</button
+							><button type="button" data-template-choice="rust" aria-pressed="false">Rust</button
+							><button type="button" data-template-choice="laravel" aria-pressed="false">
+								Laravel</button
+							><button type="button" data-template-choice="laravel-rust" aria-pressed="false">
+								Laravel Rust</button
+							><button type="button" data-template-choice="wordpress-theme" aria-pressed="false">
+								WP theme</button
+							><button type="button" data-template-choice="wordpress-blocks" aria-pressed="false">
+								WP blocks</button
+							><button type="button" data-template-choice="manual" aria-pressed="false">
+								Manual setup
+							</button>
 						</div>
 					</div>
-					<div class="steps" data-only="php">
+					<div class="steps" data-template-panel="php">
 						<article class="step">
 							<div>
-								<span class="step-number">01</span>
-								<h3>Install xph</h3>
-								<p>Create a project and install xph from npm as a development dependency.</p>
-							</div>
-							<div class="code-block">
-								<div class="code-title">
-									Terminal <button data-copy aria-label="Copy installation commands">Copy</button>
-								</div>
-								<pre><code data-language="shellscript">mkdir my-xph-app
-cd my-xph-app
-npm init -y
-npm install -D xph
-mkdir src</code></pre>
-							</div>
-						</article>
-						<article class="step">
-							<div>
-								<span class="step-number">02</span>
-								<h3>Write your first component</h3>
-								<p>Create <code>src/Welcome.xph</code> in your new project.</p>
+								<h3>A PHP site</h3>
 								<p>
-									Declare the props your component accepts and the data PHP returns. Use that data
-									in your component; xph escapes dynamic text and scopes your styles.
+									Creates a site whose components render from <code>public/index.php</code>, served
+									by PHP’s built-in server.
+								</p>
+								<p>
+									Needs Node.js and PHP. <code>npm run dev</code> rebuilds as you edit and serves
+									the site on port 8080.
 								</p>
 							</div>
 							<div class="code-block">
 								<div class="code-title">
-									src/Welcome.xph
-									<button data-copy aria-label="Copy first component">Copy</button>
+									Terminal <button data-copy aria-label="Copy PHP site commands">Copy</button>
 								</div>
-								<pre><code data-language="xph">---
+								<pre><code data-language="shellscript">npx xph init my-site
+cd my-site
+npm install
+npm run dev   # http://localhost:8080</code></pre>
+							</div>
+						</article>
+					</div>
+					<div class="steps" data-template-panel="rust" hidden>
+						<article class="step">
+							<div>
+								<h3>A Rust binary</h3>
+								<p>
+									Creates a crate whose <code>build.rs</code> compiles the components on
+									<code>cargo build</code>, and a <code>src/main.rs</code> that serves them with the
+									standard library.
+								</p>
+								<p>
+									Run it inside an existing crate to add xph there instead: <code>init</code> adds
+									the <code>xph</code> crate to <code>Cargo.toml</code> and the build step to
+									<code>build.rs</code>, after showing you the diff.
+								</p>
+							</div>
+							<div class="code-block">
+								<div class="code-title">
+									Terminal <button data-copy aria-label="Copy Rust binary commands">Copy</button>
+								</div>
+								<pre><code data-language="shellscript">npx xph init my-site --template=rust
+cd my-site
+npm install
+cargo run   # http://localhost:8080</code></pre>
+							</div>
+						</article>
+					</div>
+					<div class="steps" data-template-panel="laravel" hidden>
+						<article class="step">
+							<div>
+								<h3>Laravel</h3>
+								<p>
+									Adds a component to a Laravel app, rendered from Blade with <code>@xph</code>,
+									through the
+									<a href="https://github.com/sijad/xph-laravel">xph-laravel</a> package.
+								</p>
+								<p>
+									<code>init</code> links the built assets in
+									<code>config/filesystems.php</code> and adds an <code>/xph</code> route to
+									<code>routes/web.php</code>. It shows the diff and asks before changing them.
+								</p>
+							</div>
+							<div class="code-block">
+								<div class="code-title">
+									Terminal <button data-copy aria-label="Copy Laravel commands">Copy</button>
+								</div>
+								<pre><code data-language="shellscript">laravel new example-app
+cd example-app
+composer require xph/laravel:^0.1
+npx xph init --template=laravel
+npm install
+npx xph build &amp;&amp; php artisan storage:link
+composer run dev   # then open /xph</code></pre>
+							</div>
+						</article>
+					</div>
+					<div class="steps" data-template-panel="laravel-rust" hidden>
+						<article class="step">
+							<div>
+								<h3>Laravel Rust</h3>
+								<p>
+									Adds a handler to a Laravel Rust app that renders a component with typed props and
+									serves its CSS and JavaScript.
+								</p>
+								<p>
+									<code>init</code> adds the <code>xph</code> crate to <code>Cargo.toml</code>, the
+									build step to <code>build.rs</code>, the handler module to
+									<code>src/http/handlers/mod.rs</code>, and its routes to
+									<code>src/routes/web.rs</code>. It shows the diff and asks before changing them.
+								</p>
+							</div>
+							<div class="code-block">
+								<div class="code-title">
+									Terminal <button data-copy aria-label="Copy Laravel Rust commands">Copy</button>
+								</div>
+								<pre><code data-language="shellscript">laravel new example-app --rust
+cd example-app
+npx xph init --template=laravel-rust
+npm install
+laravel dev   # then open /xph</code></pre>
+							</div>
+						</article>
+					</div>
+					<div class="steps" data-template-panel="wordpress-theme" hidden>
+						<article class="step">
+							<div>
+								<h3>A WordPress theme</h3>
+								<p>
+									Creates a theme with a layout, a page template with ACF fields, and a block, built
+									by <a href="https://www.npmjs.com/package/xph-wordpress">xph-wordpress</a>.
+								</p>
+								<p>
+									Point <code>outDir</code> in <code>xph.config.ts</code> at
+									<code>wp-content/themes/&lt;name&gt;</code>, then activate the theme. Install ACF
+									for the landing page’s fields.
+								</p>
+							</div>
+							<div class="code-block">
+								<div class="code-title">
+									Terminal
+									<button data-copy aria-label="Copy WordPress theme commands">Copy</button>
+								</div>
+								<pre><code data-language="shellscript">npx xph init my-theme --template=wordpress-theme
+cd my-theme
+npm install
+npx xph-wordpress dev</code></pre>
+							</div>
+						</article>
+					</div>
+					<div class="steps" data-template-panel="wordpress-blocks" hidden>
+						<article class="step">
+							<div>
+								<h3>WordPress blocks</h3>
+								<p>
+									Creates a plugin with a dynamic block, built by
+									<a href="https://www.npmjs.com/package/xph-wordpress">xph-wordpress</a>.
+								</p>
+								<p>
+									Create it in <code>wp-content/plugins</code>, then activate the plugin in
+									WordPress.
+								</p>
+							</div>
+							<div class="code-block">
+								<div class="code-title">
+									Terminal
+									<button data-copy aria-label="Copy WordPress blocks commands">Copy</button>
+								</div>
+								<pre><code data-language="shellscript">cd wp-content/plugins
+npx xph init my-blocks --template=wordpress-blocks
+cd my-blocks
+npm install
+npx xph-wordpress dev</code></pre>
+							</div>
+						</article>
+					</div>
+					<div data-template-panel="manual" hidden>
+						<div class="manual-intro">
+							<p>
+								Set up xph by hand. Use Node.js for development, then render your components with
+								<span data-only="php">PHP. xph also uses PHP to check your server code.</span
+								><span data-only="rust">Rust. Cargo builds them into your crate.</span>
+							</p>
+							<div class="target-switch" role="group" aria-label="Server language">
+								<button type="button" data-target-choice="php" aria-pressed="true">PHP</button
+								><button type="button" data-target-choice="rust" aria-pressed="false">Rust</button>
+							</div>
+						</div>
+						<div class="steps" data-only="php">
+							<article class="step">
+								<div>
+									<span class="step-number">01</span>
+									<h3>Install xph</h3>
+									<p>Create a project and install xph from npm as a development dependency.</p>
+								</div>
+								<div class="code-block">
+									<div class="code-title">
+										Terminal <button data-copy aria-label="Copy installation commands">Copy</button>
+									</div>
+									<pre><code data-language="shellscript">mkdir my-xph-app
+cd my-xph-app
+npm init -y
+npm install -D xph
+mkdir src</code></pre>
+								</div>
+							</article>
+							<article class="step">
+								<div>
+									<span class="step-number">02</span>
+									<h3>Write your first component</h3>
+									<p>Create <code>src/Welcome.xph</code> in your new project.</p>
+									<p>
+										Declare the props your component accepts and the data PHP returns. Use that data
+										in your component; xph escapes dynamic text and scopes your styles.
+									</p>
+								</div>
+								<div class="code-block">
+									<div class="code-title">
+										src/Welcome.xph
+										<button data-copy aria-label="Copy first component">Copy</button>
+									</div>
+									<pre><code data-language="xph">---
 export interface Props {
 	name: string;
 }
@@ -222,29 +403,30 @@ export interface Server {
 		color: olive;
 	}
 &lt;/style&gt;</code></pre>
-							</div>
-						</article>
-						<article class="step">
-							<div>
-								<span class="step-number">03</span>
-								<h3>Define your build</h3>
-								<p>
-									Create <code>xph.config.ts</code> in your project root to set your source and
-									output directories.
-								</p>
-								<p>
-									From your project root, run
-									<code>npx xph check</code> to check contracts and PHP syntax, then
-									<code>npx xph build</code> to generate PHP and assets. Use
-									<code>npx xph dev</code>
-									to rebuild as you edit.
-								</p>
-							</div>
-							<div class="code-block">
-								<div class="code-title">
-									xph.config.ts <button data-copy aria-label="Copy xph configuration">Copy</button>
 								</div>
-								<pre><code data-language="typescript">export default {
+							</article>
+							<article class="step">
+								<div>
+									<span class="step-number">03</span>
+									<h3>Define your build</h3>
+									<p>
+										Create <code>xph.config.ts</code> in your project root to set your source and
+										output directories.
+									</p>
+									<p>
+										From your project root, run
+										<code>npx xph check</code> to check contracts and PHP syntax, then
+										<code>npx xph build</code> to generate PHP and assets. Use
+										<code>npx xph dev</code>
+										to rebuild as you edit.
+									</p>
+								</div>
+								<div class="code-block">
+									<div class="code-title">
+										xph.config.ts
+										<button data-copy aria-label="Copy xph configuration">Copy</button>
+									</div>
+									<pre><code data-language="typescript">export default {
 	srcDir: 'src',
 	outDir: 'dist',
 	assetBase: '/assets/',
@@ -253,25 +435,25 @@ export interface Server {
 	php: 'php',
 	debug: false,
 };</code></pre>
-							</div>
-						</article>
-						<article class="step">
-							<div>
-								<span class="step-number">04</span>
-								<h3>Render from PHP</h3>
-								<p>Create <code>dist/index.php</code> to render your component.</p>
-								<p>
-									Run <code>php -S localhost:8080 -t dist</code> from your project root and open
-									<a href="http://localhost:8080">http://localhost:8080</a> to see “Hello, world”.
-									Copy <code>dist/</code> to your PHP server to deploy.
-								</p>
-							</div>
-							<div class="code-block">
-								<div class="code-title">
-									dist/index.php
-									<button data-copy aria-label="Copy PHP rendering example">Copy</button>
 								</div>
-								<pre><code data-language="php">&lt;?php
+							</article>
+							<article class="step">
+								<div>
+									<span class="step-number">04</span>
+									<h3>Render from PHP</h3>
+									<p>Create <code>dist/index.php</code> to render your component.</p>
+									<p>
+										Run <code>php -S localhost:8080 -t dist</code> from your project root and open
+										<a href="http://localhost:8080">http://localhost:8080</a> to see “Hello, world”.
+										Copy <code>dist/</code> to your PHP server to deploy.
+									</p>
+								</div>
+								<div class="code-block">
+									<div class="code-title">
+										dist/index.php
+										<button data-copy aria-label="Copy PHP rendering example">Copy</button>
+									</div>
+									<pre><code data-language="php">&lt;?php
 require __DIR__ . '/xph.php';
 
 // Prepare all page components before emitting styles.
@@ -285,54 +467,54 @@ echo $renderer-&gt;render('Welcome', ['name' =&gt; 'world']);
 
 // Emit bundled modules once, after the content.
 echo $renderer-&gt;scripts();</code></pre>
-							</div>
-						</article>
-					</div>
-					<div class="steps" data-only="rust">
-						<article class="step">
-							<div>
-								<span class="step-number">01</span>
-								<h3>Install xph</h3>
-								<p>
-									Create a crate, add the <code>xph</code> runtime crate, and install the xph
-									compiler from npm as a development dependency.
-								</p>
-								<p>
-									The runtime's <code>build</code> feature lets a build script compile your
-									components on <code>cargo build</code>.
-								</p>
-							</div>
-							<div class="code-block">
-								<div class="code-title">
-									Terminal
-									<button data-copy aria-label="Copy Rust installation commands">Copy</button>
 								</div>
-								<pre><code data-language="shellscript">cargo new my-xph-app
+							</article>
+						</div>
+						<div class="steps" data-only="rust">
+							<article class="step">
+								<div>
+									<span class="step-number">01</span>
+									<h3>Install xph</h3>
+									<p>
+										Create a crate, add the <code>xph</code> runtime crate, and install the xph
+										compiler from npm as a development dependency.
+									</p>
+									<p>
+										The runtime's <code>build</code> feature lets a build script compile your
+										components on <code>cargo build</code>.
+									</p>
+								</div>
+								<div class="code-block">
+									<div class="code-title">
+										Terminal
+										<button data-copy aria-label="Copy Rust installation commands">Copy</button>
+									</div>
+									<pre><code data-language="shellscript">cargo new my-xph-app
 cd my-xph-app
 cargo add xph
 cargo add --build xph --features build
 npm init -y
 npm install -D xph
 mkdir components</code></pre>
-							</div>
-						</article>
-						<article class="step">
-							<div>
-								<span class="step-number">02</span>
-								<h3>Write your first component</h3>
-								<p>Create <code>components/Welcome.xph</code> in your new crate.</p>
-								<p>
-									Declare the props your component accepts and the data Rust returns. The server
-									block is the body of a function that receives <code>props</code> and returns a
-									<code>Server</code> struct. xph escapes dynamic text and scopes your styles.
-								</p>
-							</div>
-							<div class="code-block">
-								<div class="code-title">
-									components/Welcome.xph
-									<button data-copy aria-label="Copy first Rust component">Copy</button>
 								</div>
-								<pre><code data-language="xph-rust">---
+							</article>
+							<article class="step">
+								<div>
+									<span class="step-number">02</span>
+									<h3>Write your first component</h3>
+									<p>Create <code>components/Welcome.xph</code> in your new crate.</p>
+									<p>
+										Declare the props your component accepts and the data Rust returns. The server
+										block is the body of a function that receives <code>props</code> and returns a
+										<code>Server</code> struct. xph escapes dynamic text and scopes your styles.
+									</p>
+								</div>
+								<div class="code-block">
+									<div class="code-title">
+										components/Welcome.xph
+										<button data-copy aria-label="Copy first Rust component">Copy</button>
+									</div>
+									<pre><code data-language="xph-rust">---
 export interface Props {
 	name: string;
 }
@@ -355,68 +537,69 @@ export interface Server {
 		color: olive;
 	}
 &lt;/style&gt;</code></pre>
-							</div>
-						</article>
-						<article class="step">
-							<div>
-								<span class="step-number">03</span>
-								<h3>Define your build</h3>
-								<p>
-									Create <code>xph.config.ts</code> with <code>target: 'rust'</code>, then add a
-									<code>build.rs</code> that runs xph.
-								</p>
-								<p>
-									Cargo rebuilds when a component or the config changes. xph warnings show up as
-									Cargo warnings, and errors fail the build.
-								</p>
-							</div>
-							<div class="code-stack">
-								<div class="code-block">
-									<div class="code-title">
-										xph.config.ts
-										<button data-copy aria-label="Copy Rust xph configuration">Copy</button>
-									</div>
-									<pre><code data-language="typescript">export default {
+								</div>
+							</article>
+							<article class="step">
+								<div>
+									<span class="step-number">03</span>
+									<h3>Define your build</h3>
+									<p>
+										Create <code>xph.config.ts</code> with <code>target: 'rust'</code>, then add a
+										<code>build.rs</code> that runs xph.
+									</p>
+									<p>
+										Cargo rebuilds when a component or the config changes. xph warnings show up as
+										Cargo warnings, and errors fail the build.
+									</p>
+								</div>
+								<div class="code-stack">
+									<div class="code-block">
+										<div class="code-title">
+											xph.config.ts
+											<button data-copy aria-label="Copy Rust xph configuration">Copy</button>
+										</div>
+										<pre><code data-language="typescript">export default {
 	target: 'rust',
 	srcDir: 'components',
 	assetBase: '/assets/',
 };</code></pre>
+									</div>
+									<div class="code-block">
+										<div class="code-title">
+											build.rs <button data-copy aria-label="Copy build script">Copy</button>
+										</div>
+										<pre><code data-language="rust">fn main() {
+    xph::build::Builder::new().build();
+}</code></pre>
+									</div>
+								</div>
+							</article>
+							<article class="step">
+								<div>
+									<span class="step-number">04</span>
+									<h3>Render from Rust</h3>
+									<p>
+										Replace <code>src/main.rs</code> to render your component with typed props. A
+										missing or mistyped prop is a compile error.
+									</p>
+									<p>
+										Run <code>cargo run</code> to print “Hello, world”. In a web server, render in
+										your handler and serve <code>views::MANIFEST.file(name)</code> under
+										<code>assetBase</code>; the built CSS and JavaScript are embedded in your
+										binary.
+									</p>
+									<p>
+										<a href="https://github.com/sijad/xph/blob/main/docs/rust.md"
+											>Read the Rust guide ↗</a
+										>
+									</p>
 								</div>
 								<div class="code-block">
 									<div class="code-title">
-										build.rs <button data-copy aria-label="Copy build script">Copy</button>
+										src/main.rs
+										<button data-copy aria-label="Copy Rust rendering example">Copy</button>
 									</div>
-									<pre><code data-language="rust">fn main() {
-    xph::build::Builder::new().build();
-}</code></pre>
-								</div>
-							</div>
-						</article>
-						<article class="step">
-							<div>
-								<span class="step-number">04</span>
-								<h3>Render from Rust</h3>
-								<p>
-									Replace <code>src/main.rs</code> to render your component with typed props. A
-									missing or mistyped prop is a compile error.
-								</p>
-								<p>
-									Run <code>cargo run</code> to print “Hello, world”. In a web server, render in
-									your handler and serve <code>views::MANIFEST.file(name)</code> under
-									<code>assetBase</code>; the built CSS and JavaScript are embedded in your binary.
-								</p>
-								<p>
-									<a href="https://github.com/sijad/xph/blob/main/docs/rust.md"
-										>Read the Rust guide ↗</a
-									>
-								</p>
-							</div>
-							<div class="code-block">
-								<div class="code-title">
-									src/main.rs
-									<button data-copy aria-label="Copy Rust rendering example">Copy</button>
-								</div>
-								<pre><code data-language="rust">// Declares `mod views`, the components compiled by build.rs.
+									<pre><code data-language="rust">// Declares `mod views`, the components compiled by build.rs.
 include!(concat!(env!("OUT_DIR"), "/xph.rs"));
 
 use views::welcome;
@@ -435,8 +618,9 @@ fn main() -&gt; xph::Result&lt;()&gt; {
     println!("{}\n{body}\n{}", renderer.styles(), renderer.scripts());
     Ok(())
 }</code></pre>
-							</div>
-						</article>
+								</div>
+							</article>
+						</div>
 					</div>
 				</div>
 			</section>

@@ -48,7 +48,15 @@
       "say": [
         "# link the built assets: add to the 'links' array in config/filesystems.php:",
         "#   public_path('xph') => storage_path('framework/xph/assets'),"
-      ]
+      ],
+      "edit": {
+        "insert": [
+          {
+            "after": "^\\s*public_path\\('storage'\\)\\s*=>",
+            "text": "public_path('xph') => storage_path('framework/xph/assets'),"
+          }
+        ]
+      }
     },
     "npx xph build && php artisan storage:link",
     {
@@ -61,7 +69,15 @@
       "say": [
         "# add a route to routes/web.php:",
         "#   Route::view('/xph', 'xph-welcome', ['title' => 'Hello from xph']);"
-      ]
+      ],
+      "edit": {
+        "insert": [
+          {
+            "at": "end",
+            "text": "\nRoute::view('/xph', 'xph-welcome', ['title' => 'Hello from xph']);"
+          }
+        ]
+      }
     },
     "composer run dev   # then open /xph"
   ]

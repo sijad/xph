@@ -16,7 +16,8 @@ import {
 import { check } from './check.js';
 import { findConfig, loadConfig } from './config.js';
 import { readDocs } from './docs.js';
-import { init, type InitResult } from './init.js';
+import { unifiedDiff } from './diff.js';
+import { init, type FileEdit, type InitResult } from './init.js';
 import { templateNames } from './templates.js';
 import { formatComponents, inspectComponents } from './inspect.js';
 import { formatDiagnostic, jsonReport } from './report.js';
@@ -28,7 +29,7 @@ const USAGE = `Usage:
   xph dev [config.ts] [--skip-php-check]
   xph check [config.ts] [file.xph…] [--format=json]
   xph components [config.ts] [--format=json]
-  xph init [directory] [--template=<name>]   templates: ${templateNames.join(', ')}
+  xph init [directory] [--template=<name>] [--yes]   templates: ${templateNames.join(', ')}
   xph docs [reference|start|rust|all]
   xph lsp [config.ts]`;
 
@@ -62,7 +63,7 @@ async function main() {
 		dev: ['skip-php-check', 'compact-php', 'no-compact-php'],
 		check: ['format'],
 		components: ['format'],
-		init: ['template'],
+		init: ['template', 'yes'],
 		docs: [],
 		lsp: [],
 	};
@@ -81,8 +82,23 @@ async function main() {
 		const template = flags.get('template') ?? 'php';
 		if (paths.length > 1 || typeof template !== 'string') usage();
 		const directory = resolve(paths[0] ?? '.');
-		const result = await init(directory, { template });
+		let unasked = 0;
+		const result = await init(directory, {
+			template,
+			async confirm(edits) {
+				if (flags.has('yes')) return true;
+				if (!process.stdin.isTTY || !process.stdout.isTTY) {
+					unasked = edits.length;
+					return false;
+				}
+				return confirmEdits(edits);
+			},
+		});
 		console.log(describeInit(directory, result));
+		if (unasked)
+			console.log(
+				`\nRun again with --yes to have xph make the changes above to ${unasked === 1 ? '1 file' : `${unasked} files`}.`,
+			);
 		return;
 	}
 	if (command === 'lsp') {
@@ -178,6 +194,29 @@ async function main() {
 			]),
 		);
 		process.exitCode = 1;
+	}
+}
+
+/** Show the changes init would make to existing files, and ask before making them. */
+async function confirmEdits(edits: FileEdit[]): Promise<boolean> {
+	const color = (code: number, text: string) => `\x1b[${code}m${text}\x1b[0m`;
+	const lines = ['xph will make these changes:'];
+	for (const edit of edits) {
+		lines.push('', color(1, edit.before === undefined ? `${edit.path} (new file)` : edit.path));
+		for (const line of unifiedDiff(edit.before ?? '', edit.after))
+			lines.push(
+				'  ' +
+					(line[0] === '+' ? color(32, line) : line[0] === '-' ? color(31, line) : color(2, line)),
+			);
+	}
+	console.log(lines.join('\n') + '\n');
+	const { createInterface } = await import('node:readline/promises');
+	const prompt = createInterface({ input: process.stdin, output: process.stdout });
+	try {
+		const answer = (await prompt.question('Continue? (Y/n) ')).trim().toLowerCase();
+		return answer === '' || answer === 'y' || answer === 'yes';
+	} finally {
+		prompt.close();
 	}
 }
 

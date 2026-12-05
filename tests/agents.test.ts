@@ -303,8 +303,61 @@ describe('init', () => {
 		expect(result.created).not.toContain('Cargo.toml');
 		expect(result.created).not.toContain('src/main.rs');
 		expect(await readFile(join(root, 'Cargo.toml'), 'utf8')).toBe('[package]\nname = "app"\n');
-		expect(result.next).toContain('#   cargo add xph');
+		expect(result.next).toContain('cargo add xph');
 		expect(result.next).toContain('#   include!(concat!(env!("OUT_DIR"), "/xph.rs"));');
+	});
+
+	it('adds xph to an existing Rust crate once confirmed', async () => {
+		const root = await project({
+			'Cargo.toml': '[package]\nname = "app"\n\n[dependencies]\nserde = "1"\n',
+			'build.rs': 'fn main() {\n    println!("cargo:rerun-if-changed=build.rs");\n}\n',
+			'src/lib.rs': '//! My crate.\n\nuse std::fmt;\n',
+		});
+		const asked: string[] = [];
+		const result = await init(root, {
+			template: template('rust'),
+			confirm: (edits) => (asked.push(...edits.map((edit) => edit.path)), true),
+		});
+		expect(asked).toEqual(['Cargo.toml', 'build.rs', 'src/lib.rs']);
+		expect(result.updated).toEqual(expect.arrayContaining(asked));
+		expect(await readFile(join(root, 'Cargo.toml'), 'utf8')).toBe(
+			'[package]\nname = "app"\n\n[dependencies]\nxph = "0.1.1"\nserde = "1"\n\n' +
+				'[build-dependencies]\nxph = { version = "0.1.1", features = ["build"] }\n',
+		);
+		expect(await readFile(join(root, 'build.rs'), 'utf8')).toBe(
+			'fn main() {\n    xph::build::Builder::new().build();\n    println!("cargo:rerun-if-changed=build.rs");\n}\n',
+		);
+		expect(await readFile(join(root, 'src/lib.rs'), 'utf8')).toBe(
+			'//! My crate.\n\n// Declares `mod views`, the components compiled by build.rs.\n' +
+				'include!(concat!(env!("OUT_DIR"), "/xph.rs"));\n\nuse std::fmt;\n',
+		);
+		expect(result.next).toEqual([
+			'npm install',
+			'cargo run   # http://localhost:8080',
+			'# restart on changes: cargo install cargo-watch, then npm run dev',
+		]);
+		// Nothing is left to change.
+		const again = await init(root, { template: template('rust'), confirm: () => true });
+		expect(again.updated).not.toContain('Cargo.toml');
+	});
+
+	it('leaves existing files alone when the changes are declined', async () => {
+		const files = {
+			'Cargo.toml': '[package]\nname = "app"\n',
+			'build.rs': 'fn main() {\n}\n',
+			'src/lib.rs': '',
+		};
+		const root = await project(files);
+		const result = await init(root, { template: template('rust'), confirm: () => false });
+		for (const [file, content] of Object.entries(files))
+			expect(await readFile(join(root, file), 'utf8')).toBe(content);
+		expect(result.next).toEqual(
+			expect.arrayContaining([
+				'cargo add xph',
+				'cargo add --build xph --features build',
+				'#   xph::build::Builder::new().build();',
+			]),
+		);
 	});
 
 	it('merges into existing files without overwriting them', async () => {
@@ -370,6 +423,29 @@ describe('init', () => {
 		},
 	);
 
+	it('wires xph into a Laravel app once confirmed', async () => {
+		const root = await project({
+			'config/filesystems.php':
+				"<?php\n\nreturn [\n    'links' => [\n        public_path('storage') => storage_path('app/public'),\n    ],\n];\n",
+			'routes/web.php': "<?php\n\nRoute::get('/', fn () => view('welcome'));\n",
+		});
+		const result = await init(root, { template: template('laravel'), confirm: () => true });
+		expect(await readFile(join(root, 'config/filesystems.php'), 'utf8')).toContain(
+			"        public_path('storage') => storage_path('app/public'),\n" +
+				"        public_path('xph') => storage_path('framework/xph/assets'),\n    ],",
+		);
+		expect(await readFile(join(root, 'routes/web.php'), 'utf8')).toBe(
+			"<?php\n\nRoute::get('/', fn () => view('welcome'));\n\n" +
+				"Route::view('/xph', 'xph-welcome', ['title' => 'Hello from xph']);\n",
+		);
+		expect(result.next).toEqual([
+			'composer require xph/laravel:^0.1',
+			'npm install',
+			'npx xph build && php artisan storage:link',
+			'composer run dev   # then open /xph',
+		]);
+	});
+
 	it('adds xph to a Laravel app', async () => {
 		const root = await project({
 			'composer.json':
@@ -389,6 +465,7 @@ describe('init', () => {
 			"#   Route::view('/xph', 'xph-welcome', ['title' => 'Hello from xph']);",
 		);
 		expect(await readFile(join(root, 'AGENTS.md'), 'utf8')).toContain("@xph('Name'");
+		expect(await readFile(join(root, 'routes/web.php'), 'utf8')).toBe('<?php\n');
 		await expectFormatted(root);
 		// Steps already done are left out.
 		await writeFile(
@@ -406,6 +483,7 @@ describe('init', () => {
 		});
 		const result = await init(root, { template: template('laravel-rust') });
 		expect(result.created).toContain('src/http/handlers/xph_pages.rs');
+		expect(await readFile(join(root, 'build.rs'), 'utf8')).toBe('fn main() {}\n');
 		const built = await build(
 			{ root, srcDir: 'resources/xph', target: 'rust', outDir: 'out', assetBase: '/xph/' },
 			{ write: false },
@@ -415,9 +493,37 @@ describe('init', () => {
 			expect.arrayContaining([
 				'#   xph::build::Builder::new().build();',
 				'#   pub mod xph_pages;',
+				'#   use crate::http::handlers::xph_pages;',
 				'#   route.get("/xph/{*path}", xph_pages::asset);',
 			]),
 		);
 		await expectFormatted(root);
+	});
+
+	it('wires xph into a Laravel Rust app once confirmed', async () => {
+		const root = await project({
+			'Cargo.toml': '[package]\nname = "app"\n\n[dependencies]\nlaravel = "0.2"\n',
+			'src/http/handlers/mod.rs': 'pub mod home;\npub mod posts;\n',
+			'src/routes/web.rs':
+				'use laravel::prelude::*;\n\nuse crate::http::handlers::home;\n\n' +
+				'pub fn routes(route: &mut Router) {\n    route.get("/", home::index);\n}\n',
+		});
+		const result = await init(root, { template: template('laravel-rust'), confirm: () => true });
+		expect(result.created).toContain('build.rs');
+		expect(await readFile(join(root, 'build.rs'), 'utf8')).toContain(
+			'fn main() {\n    xph::build::Builder::new().build();\n}',
+		);
+		expect(await readFile(join(root, 'src/http/handlers/mod.rs'), 'utf8')).toBe(
+			'pub mod home;\npub mod posts;\npub mod xph_pages;\n',
+		);
+		expect(await readFile(join(root, 'src/routes/web.rs'), 'utf8')).toBe(
+			'use laravel::prelude::*;\n\nuse crate::http::handlers::home;\n' +
+				'use crate::http::handlers::xph_pages;\n\n' +
+				'pub fn routes(route: &mut Router) {\n' +
+				'    route.get("/xph", xph_pages::welcome);\n' +
+				'    route.get("/xph/{*path}", xph_pages::asset);\n' +
+				'    route.get("/", home::index);\n}\n',
+		);
+		expect(result.next).toEqual(['npm install', 'laravel dev   # then open /xph']);
 	});
 });

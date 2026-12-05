@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadTemplate, type TemplateStep } from './templates.js';
+import { loadTemplate, type TemplateEdit, type TemplateStep } from './templates.js';
 import type { Target } from './types.js';
 
 /**
@@ -183,6 +183,20 @@ ${options.extra ? '\n' + options.extra.trim() + '\n' : ''}`;
 export interface InitOptions {
 	/** A template name, a local directory, or `github:owner/repo/path#ref`. Defaults to php. */
 	template?: string;
+	/**
+	 * Asked before init changes files that already exist, such as adding routes; resolve true to
+	 * make the changes. Without it, or when it resolves false, init prints them as next steps.
+	 */
+	confirm?: (edits: FileEdit[]) => boolean | Promise<boolean>;
+}
+
+/** A change init can make to a project file. */
+export interface FileEdit {
+	/** Relative to the project directory. */
+	path: string;
+	/** The current content, or undefined for a new file. */
+	before: string | undefined;
+	after: string;
 }
 
 export interface InitResult extends ScaffoldResult {
@@ -217,21 +231,84 @@ export async function init(directory: string, options: InitOptions = {}): Promis
 			extra: manifest.agents,
 		}),
 	});
-	return { ...result, source, next: nextSteps(directory, manifest.next ?? []) };
+	const steps = manifest.next ?? [];
+	let plan = planSteps(directory, steps, true);
+	if (plan.edits.length) {
+		if (options.confirm && (await options.confirm(plan.edits))) {
+			for (const edit of plan.edits) {
+				const file = join(directory, edit.path);
+				await mkdir(dirname(file), { recursive: true });
+				await writeFile(file, edit.after);
+				if (edit.before === undefined) result.created.push(edit.path);
+				else if (!result.updated.includes(edit.path)) result.updated.push(edit.path);
+			}
+		} else plan = planSteps(directory, steps, false);
+	}
+	return { ...result, source, next: plan.next };
 }
 
-/** The template's next steps, leaving out those the directory has already done. */
-function nextSteps(directory: string, steps: TemplateStep[]): string[] {
+/**
+ * The template's next steps, leaving out those the directory has already done. With `edit`, the
+ * steps init can do itself become edits instead of lines to print.
+ */
+function planSteps(
+	directory: string,
+	steps: TemplateStep[],
+	edit: boolean,
+): { next: string[]; edits: FileEdit[] } {
+	const contents = new Map<string, string | undefined>();
 	const read = (file: string) => {
+		if (contents.has(file)) return contents.get(file);
 		try {
 			return readFileSync(join(directory, file), 'utf8');
 		} catch {
-			return '';
+			return undefined;
 		}
 	};
-	return steps.flatMap((step) => {
-		if (typeof step === 'string') return [step];
+	const next: string[] = [];
+	for (const step of steps) {
+		if (typeof step === 'string') {
+			next.push(step);
+			continue;
+		}
 		const done = new RegExp(step.unless.matches, 'm');
-		return step.unless.files.some((file) => done.test(read(file))) ? [] : step.say;
-	});
+		if (step.unless.files.some((file) => done.test(read(file) ?? ''))) continue;
+		const file = step.unless.files.find((file) => read(file) !== undefined) ?? step.unless.files[0];
+		const changed = edit && step.edit ? applyEdit(read(file), step.edit) : undefined;
+		if (changed === undefined) next.push(...step.say);
+		else contents.set(file, changed);
+	}
+	const edits: FileEdit[] = [];
+	for (const [path, after] of contents) {
+		let before: string | undefined;
+		try {
+			before = readFileSync(join(directory, path), 'utf8');
+		} catch {}
+		if (after !== undefined && after !== before) edits.push({ path, before, after });
+	}
+	return { next, edits };
+}
+
+/** The file with the edit made, or undefined when the edit has nowhere to go. */
+export function applyEdit(content: string | undefined, edit: TemplateEdit): string | undefined {
+	if (content === undefined) return edit.create;
+	const eol = content.includes('\r\n') ? '\r\n' : '\n';
+	const lines = content.split(/\r?\n/);
+	const block = (text: string, indent = '') =>
+		text.split('\n').map((line) => (line ? indent + line : line));
+	for (const insert of edit.insert ?? []) {
+		if ('at' in insert) {
+			if (insert.at === 'start') return block(insert.text).join(eol) + eol + content;
+			const ending = content === '' || content.endsWith('\n') ? '' : eol;
+			return content + ending + block(insert.text).join(eol) + eol;
+		}
+		const pattern = new RegExp('after' in insert ? insert.after : insert.before);
+		const matches = lines.flatMap((line, index) => (pattern.test(line) ? [index] : []));
+		if (!matches.length) continue;
+		const index = 'after' in insert ? matches.at(-1)! : matches[0];
+		const indent = /^[ \t]*/.exec(lines[index])![0];
+		lines.splice('after' in insert ? index + 1 : index, 0, ...block(insert.text, indent));
+		return lines.join(eol);
+	}
+	return undefined;
 }

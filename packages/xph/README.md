@@ -7,21 +7,18 @@ JavaScript. Build with Node.js; render from PHP or Rust without Node.js in produ
 
 ## Get started
 
-```sh
-npx xph init my-site                            # PHP site
-npx xph init my-site --template=rust            # Rust binary
-npx xph init --template=laravel                 # in a Laravel app
-npx xph init --template=laravel-rust            # in a Laravel Rust app
-npx xph init my-theme --template=wordpress-theme    # WordPress theme with ACF fields and a block
-npx xph init my-blocks --template=wordpress-blocks  # WordPress plugin with a block
-```
+Pick a starter on the website's [Getting started](https://xph.js.org/#get-started) section:
+a PHP site, a Rust binary, Laravel, Laravel Rust, a WordPress theme or WordPress blocks. Each
+shows every command to run, including the ones that come before xph, such as
+`laravel new`.
 
-`init` downloads the template from the [`templates/`](https://github.com/sijad/xph/tree/main/templates)
-directory on GitHub, at the tag of the installed xph version. It creates a working project, or
-adds xph to an existing one without overwriting files, along with an `AGENTS.md` for coding
-agents, and prints the steps left, such as routes to add. `--template` also takes a local
-directory or `github:owner/repo/path#ref`, laid out the same way. The sections below set up the
-same projects by hand.
+`xph init` downloads the starter from the [`templates/`](https://github.com/sijad/xph/tree/main/templates)
+directory on GitHub, at the tag of the installed xph version. It creates a project, or adds xph
+to an existing one without overwriting files, along with an `AGENTS.md` for coding agents.
+When it needs to change files you already have, such as adding routes or the `xph` crate, it
+shows the diff and asks first; `--yes` makes the changes without asking. `--template` also
+takes a local directory or `github:owner/repo/path#ref`, laid out the same way. The sections
+below set up a project by hand.
 
 ## Components
 

@@ -19,8 +19,32 @@ export const templateNames = [
 
 const REPOSITORY = 'sijad/xph';
 
-/** A next step: a line to print, or lines printed unless a file already matches. */
-export type TemplateStep = string | { unless: { files: string[]; matches: string }; say: string[] };
+/**
+ * A next step: a line to print, or lines printed unless a file already matches. A step with an
+ * `edit` is one init can do itself: it changes the first of `unless.files` that exists, after the
+ * user confirms the diff, and prints `say` only when it cannot.
+ */
+export type TemplateStep =
+	| string
+	| { unless: { files: string[]; matches: string }; say: string[]; edit?: TemplateEdit };
+
+/** How init makes a step's change to an existing file. */
+export interface TemplateEdit {
+	/** Where to insert, tried in order; the first that applies wins. */
+	insert?: TemplateInsert[];
+	/** The content of the first of `unless.files` when none of them exists. */
+	create?: string;
+}
+
+/**
+ * `text` goes after the last line matching `after`, before the first line matching `before`, or
+ * at the start or end of the file. Lines inserted next to a matching line get its indentation.
+ */
+export type TemplateInsert = { text: string } & (
+	| { after: string }
+	| { before: string }
+	| { at: 'start' | 'end' }
+);
 
 /** A template's `template.json`; the other files in its directory are the project's. */
 export interface TemplateManifest {

@@ -61,3 +61,26 @@ for (const button of targetButtons) {
 		} catch {}
 	});
 }
+
+// Starter picker: show one way to set up xph. Rust starters also switch the page to Rust.
+const templateButtons = document.querySelectorAll('[data-template-choice]');
+const rustTemplates = ['rust', 'laravel-rust'];
+const showTemplate = (template) => {
+	for (const button of templateButtons)
+		button.setAttribute('aria-pressed', String(button.dataset.templateChoice === template));
+	for (const panel of document.querySelectorAll('[data-template-panel]'))
+		panel.hidden = panel.dataset.templatePanel !== template;
+};
+showTemplate(document.documentElement.dataset.target === 'rust' ? 'rust' : 'php');
+for (const button of templateButtons) {
+	button.addEventListener('click', () => {
+		const template = button.dataset.templateChoice;
+		showTemplate(template);
+		if (template === 'manual') return;
+		const target = rustTemplates.includes(template) ? 'rust' : 'php';
+		showTarget(target);
+		try {
+			localStorage.setItem('xph-target', target);
+		} catch {}
+	});
+}

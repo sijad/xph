@@ -679,3 +679,30 @@ footer > a:last-child {
 .features h3 {
 	font-weight: 700;
 }
+.template-switch {
+	display: flex;
+	flex-wrap: wrap;
+	width: fit-content;
+	max-width: 100%;
+}
+[data-template-panel][hidden] {
+	display: none;
+}
+.manual-intro {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 18px 48px;
+	margin-top: 48px;
+}
+.manual-intro p {
+	font-size: 14px;
+	line-height: 1.85;
+	color: var(--muted);
+	margin: 0;
+	max-width: 560px;
+}
+.manual-intro + .steps {
+	margin-top: 24px;
+}

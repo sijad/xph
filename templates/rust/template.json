@@ -43,13 +43,66 @@
         "files": [
           "Cargo.toml"
         ],
-        "matches": "^\\s*xph\\s*="
+        "matches": "^\\[dependencies\\][^\\[]*^xph\\s*="
       },
       "say": [
-        "# add the xph crate:",
-        "#   cargo add xph",
-        "#   cargo add --build xph --features build"
-      ]
+        "cargo add xph"
+      ],
+      "edit": {
+        "insert": [
+          {
+            "after": "^\\[dependencies\\]\\s*$",
+            "text": "xph = \"0.1.1\""
+          },
+          {
+            "at": "end",
+            "text": "\n[dependencies]\nxph = \"0.1.1\""
+          }
+        ]
+      }
+    },
+    {
+      "unless": {
+        "files": [
+          "Cargo.toml"
+        ],
+        "matches": "^\\[build-dependencies\\][^\\[]*^xph\\s*="
+      },
+      "say": [
+        "cargo add --build xph --features build"
+      ],
+      "edit": {
+        "insert": [
+          {
+            "after": "^\\[build-dependencies\\]\\s*$",
+            "text": "xph = { version = \"0.1.1\", features = [\"build\"] }"
+          },
+          {
+            "at": "end",
+            "text": "\n[build-dependencies]\nxph = { version = \"0.1.1\", features = [\"build\"] }"
+          }
+        ]
+      }
+    },
+    {
+      "unless": {
+        "files": [
+          "build.rs"
+        ],
+        "matches": "xph::build"
+      },
+      "say": [
+        "# compile the components in build.rs's main():",
+        "#   xph::build::Builder::new().build();"
+      ],
+      "edit": {
+        "insert": [
+          {
+            "after": "^fn main\\(\\)\\s*\\{\\s*$",
+            "text": "    xph::build::Builder::new().build();"
+          }
+        ]
+      }
     },
     {
       "unless": {
@@ -62,7 +115,19 @@
       "say": [
         "# declare the components in your crate root:",
         "#   include!(concat!(env!(\"OUT_DIR\"), \"/xph.rs\"));"
-      ]
+      ],
+      "edit": {
+        "insert": [
+          {
+            "before": "^(?!//!|#!|\\s*$)",
+            "text": "// Declares `mod views`, the components compiled by build.rs.\ninclude!(concat!(env!(\"OUT_DIR\"), \"/xph.rs\"));\n"
+          },
+          {
+            "at": "start",
+            "text": "// Declares `mod views`, the components compiled by build.rs.\ninclude!(concat!(env!(\"OUT_DIR\"), \"/xph.rs\"));"
+          }
+        ]
+      }
     },
     "cargo run   # http://localhost:8080",
     "# restart on changes: cargo install cargo-watch, then npm run dev"

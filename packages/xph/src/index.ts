@@ -34,6 +34,7 @@ export {
 	type AgentsGuideOptions,
 	type InitOptions,
 	type InitResult,
+	type FileEdit,
 } from './init.js';
 export {
 	loadTemplate,

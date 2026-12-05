@@ -26,13 +26,46 @@
         "files": [
           "Cargo.toml"
         ],
-        "matches": "^\\s*xph\\s*="
+        "matches": "^\\[dependencies\\][^\\[]*^xph\\s*="
       },
       "say": [
-        "# add the xph crate:",
-        "#   cargo add xph",
-        "#   cargo add --build xph --features build"
-      ]
+        "cargo add xph"
+      ],
+      "edit": {
+        "insert": [
+          {
+            "after": "^\\[dependencies\\]\\s*$",
+            "text": "xph = \"0.1.1\""
+          },
+          {
+            "at": "end",
+            "text": "\n[dependencies]\nxph = \"0.1.1\""
+          }
+        ]
+      }
+    },
+    {
+      "unless": {
+        "files": [
+          "Cargo.toml"
+        ],
+        "matches": "^\\[build-dependencies\\][^\\[]*^xph\\s*="
+      },
+      "say": [
+        "cargo add --build xph --features build"
+      ],
+      "edit": {
+        "insert": [
+          {
+            "after": "^\\[build-dependencies\\]\\s*$",
+            "text": "xph = { version = \"0.1.1\", features = [\"build\"] }"
+          },
+          {
+            "at": "end",
+            "text": "\n[build-dependencies]\nxph = { version = \"0.1.1\", features = [\"build\"] }"
+          }
+        ]
+      }
     },
     {
       "unless": {
@@ -44,7 +77,16 @@
       "say": [
         "# compile the components in build.rs's main():",
         "#   xph::build::Builder::new().build();"
-      ]
+      ],
+      "edit": {
+        "insert": [
+          {
+            "after": "^fn main\\(\\)\\s*\\{\\s*$",
+            "text": "    xph::build::Builder::new().build();"
+          }
+        ],
+        "create": "//! Compiles the components in `resources/xph` into `OUT_DIR` on `cargo build`.\nfn main() {\n    xph::build::Builder::new().build();\n}\n"
+      }
     },
     {
       "unless": {
@@ -57,20 +99,64 @@
       "say": [
         "# declare the handlers, in src/http/handlers/mod.rs:",
         "#   pub mod xph_pages;"
-      ]
+      ],
+      "edit": {
+        "insert": [
+          {
+            "after": "^\\s*pub mod ",
+            "text": "pub mod xph_pages;"
+          },
+          {
+            "at": "end",
+            "text": "pub mod xph_pages;"
+          }
+        ]
+      }
     },
     {
       "unless": {
         "files": [
           "src/routes/web.rs"
         ],
-        "matches": "xph_pages"
+        "matches": "^\\s*use .*xph_pages"
+      },
+      "say": [
+        "# import the handlers in src/routes/web.rs:",
+        "#   use crate::http::handlers::xph_pages;"
+      ],
+      "edit": {
+        "insert": [
+          {
+            "after": "^use crate::http::handlers::",
+            "text": "use crate::http::handlers::xph_pages;"
+          },
+          {
+            "after": "^use ",
+            "text": "use crate::http::handlers::xph_pages;"
+          }
+        ]
+      }
+    },
+    {
+      "unless": {
+        "files": [
+          "src/routes/web.rs"
+        ],
+        "matches": "xph_pages::welcome"
       },
       "say": [
         "# add routes to src/routes/web.rs:",
         "#   route.get(\"/xph\", xph_pages::welcome);",
         "#   route.get(\"/xph/{*path}\", xph_pages::asset);"
-      ]
+      ],
+      "edit": {
+        "insert": [
+          {
+            "after": "^pub fn routes\\(route: &mut Router\\)\\s*\\{\\s*$",
+            "text": "    route.get(\"/xph\", xph_pages::welcome);\n    route.get(\"/xph/{*path}\", xph_pages::asset);"
+          }
+        ]
+      }
     },
     "npm install",
     "laravel dev   # then open /xph"
