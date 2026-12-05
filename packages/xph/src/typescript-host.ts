@@ -8,6 +8,9 @@ const libraries = new Map<string, ts.SourceFile>();
 const typescriptPackage = dirname(libraryPrefix) + sep;
 const packageFiles = new Map<string, { exists: boolean; text?: string }>();
 const programs = new Map<string, { options: string; program: ts.Program }>();
+/** The name TypeScript uses for a file: it requests and stores names with `/` separators on
+ * every platform, so a virtual file must be named this way to be matched by name. */
+export const typescriptName = (path: string) => path.replace(/\\/g, '/');
 export const isLibrary = (path: string) =>
 	path.startsWith(libraryPrefix) && /^lib\.[^/\\]+\.d\.ts$/.test(path.slice(libraryPrefix.length));
 
