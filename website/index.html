@@ -4,17 +4,17 @@
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="theme-color" content="#f6f5ef" />
-		<title>xph — write jsx. ship php.</title>
+		<title>xph — write jsx. ship native.</title>
 		<meta
 			name="description"
-			content="A typed JSX-style templating system for PHP. Write components with checked props, scoped CSS and bundled scripts. Compile to native PHP for your application."
+			content="A typed JSX-style templating system for PHP and Rust. Write components with checked props, scoped CSS and bundled scripts. Compile to fast, native PHP or Rust for your application."
 		/>
 		<link rel="canonical" href="https://xph.js.org/" />
 		<link rel="describedby" href="https://xph.js.org/llms.txt" type="text/plain" />
-		<meta property="og:title" content="xph — write jsx. ship php." />
+		<meta property="og:title" content="xph — write jsx. ship native." />
 		<meta
 			property="og:description"
-			content="A JSX-style templating system with TypeScript-checked props and native PHP rendering. Reusable components, scoped styles and bundled scripts for your PHP application."
+			content="A JSX-style templating system with TypeScript-checked props and native PHP or Rust rendering. Reusable components, scoped styles and bundled scripts for your PHP or Rust application."
 		/>
 		<meta property="og:url" content="https://xph.js.org/" />
 		<meta property="og:type" content="website" />
@@ -24,11 +24,19 @@
 		<meta property="og:image:height" content="630" />
 		<meta
 			property="og:image:alt"
-			content="The xph home page: “Write JSX. ship PHP.” beside the code for a Welcome.xph component."
+			content="The xph home page: “Write JSX. Ship native.” beside the code for a Welcome.xph component."
 		/>
 		<meta name="twitter:card" content="summary_large_image" />
 		<link rel="icon" href="./favicon.svg" type="image/svg+xml" />
 		<link rel="stylesheet" href="./style.css" />
+		<script>
+			// Pick the server language before first paint: ?target=rust, then the last choice.
+			try {
+				const target =
+					new URLSearchParams(location.search).get('target') ?? localStorage.getItem('xph-target');
+				if (target === 'rust' || target === 'php') document.documentElement.dataset.target = target;
+			} catch {}
+		</script>
 		<script src="./site.js" defer></script>
 	</head>
 	<body>
@@ -45,23 +53,32 @@
 			<section class="hero wrap">
 				<div class="hero-copy">
 					<p class="eyebrow"><span class="dot"></span> Your next component system</p>
-					<h1><strong>Write JSX.</strong><br />ship <span class="serif">PHP.</span></h1>
+					<h1><strong>Write JSX.</strong><br />Ship <span class="serif">native.</span></h1>
 					<p class="lede">
-						Type-safe components with scoped styles, compiled to native PHP. Auto-escaped by
-						default.
+						The fastest<sup
+							><a href="https://github.com/sijad/xph/tree/main/benchmarks"
+								><span class="sr-only">See the benchmarks</span><span aria-hidden="true">↗</span></a
+							></sup
+						>
+						type-safe components with scoped styles, compiled to native code.
+						<span class="nowrap">Auto-escaped by default.</span>
 					</p>
 					<div class="actions">
 						<a class="button" href="#get-started">
 							Start building <span aria-hidden="true">↗</span>
 						</a>
 					</div>
-					<p class="hero-note">Deploy anywhere PHP runs.</p>
+					<p class="hero-note">No Node.js in production.</p>
 				</div>
 				<div class="editor" id="component">
 					<div class="editor-bar">
 						<span><i></i><i></i><i></i></span><span>Welcome.xph</span>
+						<div class="target-switch" role="group" aria-label="Server language">
+							<button type="button" data-target-choice="php" aria-pressed="true">PHP</button
+							><button type="button" data-target-choice="rust" aria-pressed="false">Rust</button>
+						</div>
 					</div>
-					<pre><code data-language="xph" data-theme="dark">---
+					<pre data-only="php"><code data-language="xph" data-theme="dark">---
 export interface Props {
 	name: string;
 }
@@ -84,6 +101,29 @@ export interface Server {
 		color: olive;
 	}
 &lt;/style&gt;</code></pre>
+					<pre data-only="rust"><code data-language="xph-rust" data-theme="dark">---
+export interface Props {
+	name: string;
+}
+
+export interface Server {
+	greeting: string;
+}
+---
+
+&lt;script is:server&gt;
+	Server {
+		greeting: format!("Hello, {}", props.name),
+	}
+&lt;/script&gt;
+
+&lt;h1&gt;{server.greeting}&lt;/h1&gt;
+
+&lt;style&gt;
+	h1 {
+		color: olive;
+	}
+&lt;/style&gt;</code></pre>
 				</div>
 			</section>
 			<aside class="feature-ticker" aria-label="xph features">
@@ -97,6 +137,8 @@ export interface Server {
 						<span>VS Code + Neovim</span>
 						<span>Type-checked props</span>
 						<span>Safe by default</span>
+						<span>Fast rendering</span>
+						<span>PHP + Rust targets</span>
 					</div>
 					<div class="feature-ticker-group" aria-hidden="true">
 						<span>Single-file component</span>
@@ -104,6 +146,8 @@ export interface Server {
 						<span>VS Code + Neovim</span>
 						<span>Type-checked props</span>
 						<span>Safe by default</span>
+						<span>Fast rendering</span>
+						<span>PHP + Rust targets</span>
 					</div>
 				</div>
 			</aside>
@@ -112,9 +156,17 @@ export interface Server {
 					<div class="section-heading">
 						<p class="eyebrow">01 / Getting started</p>
 						<h2>Getting started with xph.</h2>
-						<p>Use Node.js for development and PHP to check and render your components.</p>
+						<p>
+							Use Node.js for development, then render your components with
+							<span data-only="php">PHP. xph also uses PHP to check your server code.</span
+							><span data-only="rust">Rust. Cargo builds them into your crate.</span>
+						</p>
+						<div class="target-switch" role="group" aria-label="Server language">
+							<button type="button" data-target-choice="php" aria-pressed="true">PHP</button
+							><button type="button" data-target-choice="rust" aria-pressed="false">Rust</button>
+						</div>
 					</div>
-					<div class="steps">
+					<div class="steps" data-only="php">
 						<article class="step">
 							<div>
 								<span class="step-number">01</span>
@@ -236,6 +288,156 @@ echo $renderer-&gt;scripts();</code></pre>
 							</div>
 						</article>
 					</div>
+					<div class="steps" data-only="rust">
+						<article class="step">
+							<div>
+								<span class="step-number">01</span>
+								<h3>Install xph</h3>
+								<p>
+									Create a crate, add the <code>xph</code> runtime crate, and install the xph
+									compiler from npm as a development dependency.
+								</p>
+								<p>
+									The runtime's <code>build</code> feature lets a build script compile your
+									components on <code>cargo build</code>.
+								</p>
+							</div>
+							<div class="code-block">
+								<div class="code-title">
+									Terminal
+									<button data-copy aria-label="Copy Rust installation commands">Copy</button>
+								</div>
+								<pre><code data-language="shellscript">cargo new my-xph-app
+cd my-xph-app
+cargo add xph
+cargo add --build xph --features build
+npm init -y
+npm install -D xph
+mkdir components</code></pre>
+							</div>
+						</article>
+						<article class="step">
+							<div>
+								<span class="step-number">02</span>
+								<h3>Write your first component</h3>
+								<p>Create <code>components/Welcome.xph</code> in your new crate.</p>
+								<p>
+									Declare the props your component accepts and the data Rust returns. The server
+									block is the body of a function that receives <code>props</code> and returns a
+									<code>Server</code> struct. xph escapes dynamic text and scopes your styles.
+								</p>
+							</div>
+							<div class="code-block">
+								<div class="code-title">
+									components/Welcome.xph
+									<button data-copy aria-label="Copy first Rust component">Copy</button>
+								</div>
+								<pre><code data-language="xph-rust">---
+export interface Props {
+	name: string;
+}
+
+export interface Server {
+	greeting: string;
+}
+---
+
+&lt;script is:server&gt;
+	Server {
+		greeting: format!("Hello, {}", props.name),
+	}
+&lt;/script&gt;
+
+&lt;h1&gt;{server.greeting}&lt;/h1&gt;
+
+&lt;style&gt;
+	h1 {
+		color: olive;
+	}
+&lt;/style&gt;</code></pre>
+							</div>
+						</article>
+						<article class="step">
+							<div>
+								<span class="step-number">03</span>
+								<h3>Define your build</h3>
+								<p>
+									Create <code>xph.config.ts</code> with <code>target: 'rust'</code>, then add a
+									<code>build.rs</code> that runs xph.
+								</p>
+								<p>
+									Cargo rebuilds when a component or the config changes. xph warnings show up as
+									Cargo warnings, and errors fail the build.
+								</p>
+							</div>
+							<div class="code-stack">
+								<div class="code-block">
+									<div class="code-title">
+										xph.config.ts
+										<button data-copy aria-label="Copy Rust xph configuration">Copy</button>
+									</div>
+									<pre><code data-language="typescript">export default {
+	target: 'rust',
+	srcDir: 'components',
+	assetBase: '/assets/',
+};</code></pre>
+								</div>
+								<div class="code-block">
+									<div class="code-title">
+										build.rs <button data-copy aria-label="Copy build script">Copy</button>
+									</div>
+									<pre><code data-language="rust">fn main() {
+    xph::build::Builder::new().build();
+}</code></pre>
+								</div>
+							</div>
+						</article>
+						<article class="step">
+							<div>
+								<span class="step-number">04</span>
+								<h3>Render from Rust</h3>
+								<p>
+									Replace <code>src/main.rs</code> to render your component with typed props. A
+									missing or mistyped prop is a compile error.
+								</p>
+								<p>
+									Run <code>cargo run</code> to print “Hello, world”. In a web server, render in
+									your handler and serve <code>views::MANIFEST.file(name)</code> under
+									<code>assetBase</code>; the built CSS and JavaScript are embedded in your binary.
+								</p>
+								<p>
+									<a href="https://github.com/sijad/xph/blob/main/docs/rust.md"
+										>Read the Rust guide ↗</a
+									>
+								</p>
+							</div>
+							<div class="code-block">
+								<div class="code-title">
+									src/main.rs
+									<button data-copy aria-label="Copy Rust rendering example">Copy</button>
+								</div>
+								<pre><code data-language="rust">// Declares `mod views`, the components compiled by build.rs.
+include!(concat!(env!("OUT_DIR"), "/xph.rs"));
+
+use views::welcome;
+
+fn main() -&gt; xph::Result&lt;()&gt; {
+    // Prepare all page components before emitting styles.
+    let mut renderer = xph::Renderer::new(&amp;views::MANIFEST);
+    renderer.prepare(&amp;["Welcome"])?;
+
+    // Typed props: a missing or mistyped prop is a compile error.
+    let body = renderer.render::&lt;views::Welcome&gt;(&amp;welcome::Props {
+        name: "world".into(),
+    })?;
+
+    // Styles go in the head, bundled modules after the content.
+    println!("{}\n{body}\n{}", renderer.styles(), renderer.scripts());
+    Ok(())
+}</code></pre>
+							</div>
+						</article>
+					</div>
 				</div>
 			</section>
 			<section class="syntax-section" id="syntax">
@@ -258,8 +460,8 @@ echo $renderer-&gt;scripts();</code></pre>
 						<p class="eyebrow">03 / In your workflow</p>
 						<h2>Bring your tools.</h2>
 						<p class="lede small">
-							Use xph components in your PHP application, WordPress theme, or Laravel project, with
-							editor support for your workflow.
+							Use xph components in your PHP application, WordPress theme, Laravel project, or Rust
+							web server, with editor support for your workflow.
 						</p>
 					</div>
 					<div class="integration-list">
@@ -289,11 +491,24 @@ echo $renderer-&gt;scripts();</code></pre>
 						<article>
 							<span>03</span>
 							<div>
+								<h3>Rust web servers</h3>
+								<p>
+									Render typed components from axum, actix-web, or any Rust server. The runtime has
+									no web-framework dependencies, and built assets are embedded in your binary. Add
+									serde support to turn request data into props.
+								</p>
+								<a href="https://github.com/sijad/xph/blob/main/docs/rust.md">Set up Rust ↗</a>
+							</div>
+						</article>
+						<article>
+							<span>04</span>
+							<div>
 								<h3>VS Code</h3>
 								<p>
 									Syntax highlighting, diagnostics, completion, hover, and navigation for typed
 									props and HTML attributes. Add an optional PHP language server for IntelliSense,
-									code actions, and formatting inside server blocks.
+									code actions, and formatting inside PHP server blocks; Rust server blocks use your
+									rust-analyzer.
 								</p>
 								<a href="https://github.com/sijad/xph/tree/main/packages/vscode"
 									>Set up VS Code ↗</a
@@ -301,7 +516,7 @@ echo $renderer-&gt;scripts();</code></pre>
 							</div>
 						</article>
 						<article>
-							<span>04</span>
+							<span>05</span>
 							<div>
 								<h3>Neovim</h3>
 								<p>
@@ -318,7 +533,7 @@ echo $renderer-&gt;scripts();</code></pre>
 		</main>
 		<footer class="wrap">
 			<a class="wordmark" href="./">xph<span> /</span></a>
-			<p>write jsx. ship php.</p>
+			<p>write jsx. ship native.</p>
 			<a href="https://github.com/sijad/xph/blob/main/LICENSE">MIT license ↗</a>
 		</footer>
 		<div id="copy-status" class="sr-only" role="status" aria-live="polite"></div>

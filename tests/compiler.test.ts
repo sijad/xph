@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { compile, build, position, byteOffset, analyzePHP } from '../packages/xph/src/index.js';
 import type { ScopedStyleStrategy } from '../packages/xph/src/types.js';
-import { extractPHP } from '../packages/xph/src/source.js';
+import { extractServerScript } from '../packages/xph/src/source.js';
 import { phpLiteral } from '../packages/xph/src/contracts.js';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -276,6 +276,35 @@ const labels = ['static'];
 			await rm(root, { recursive: true, force: true });
 		}
 	});
+	it('reads literal-tier constants without running JavaScript', async () => {
+		const source = `---
+type Size = number;
+const label = 'hello' + ' ' + 'world';
+const items = [{ name: 'one' }, { name: 'two' }];
+const kind = 'card' as const;
+const config = { offset: -2, enabled: true, missing: null } satisfies Record<string, unknown>;
+const size: Size = 1;
+---
+<p title={label}>{config.enabled ? config.offset : 0}</p>{items.map(item => <i>{item.name}</i>)}<b>{kind}</b>`;
+		const result = await compile(source);
+		expect(result.runtime).toBeUndefined();
+		expect(result.inputs ?? []).toEqual([]);
+		expect(await render(source)).toBe(
+			'<p title="hello world">-2</p><i>one</i><i>two</i><b>card</b>',
+		);
+	});
+	it.each([
+		["import { title } from './title';\n", '{title}', "import './title'"],
+		["import './setup';\n", '<p>x</p>', "import './setup'"],
+		['const title = String(1);\n', '{title}', 'const title'],
+		["function title() { return 'x'; }\n", '<p>x</p>', 'function title'],
+		["console.log('x');\n", '<p>x</p>', 'statement'],
+		['for (const x of []) {}\n', '<p>x</p>', 'loop'],
+		["const label = 'a';\n", '{label.toUpperCase()}', 'call label.toUpperCase(…)'],
+	])('marks runtime-tier frontmatter: %s', async (statement, template, reason) => {
+		const result = await compile(`---\n${statement}---\n${template}`);
+		expect(result.runtime).toBe(reason);
+	});
 	it('evaluates local functions in the same build-time scope as frontmatter', async () => {
 		expect(
 			await render(`---
@@ -434,7 +463,7 @@ import { fields } from './fields';
 describe('source handling', () => {
 	it('skips PHP strings, comments and heredocs with closing tags', () => {
 		const s = `<script is:server>\r\n$x = '</script>'; /* </script> */\n$x = <<<TXT\n</script>\nTXT;\nreturn [];\n</script><p>é😀</p>`;
-		const r = extractPHP(s);
+		const r = extractServerScript(s);
 		expect(r.diagnostics).toEqual([]);
 		expect(r.blocks).toHaveLength(1);
 		expect(r.blocks[0].code).toContain('return [];');
@@ -490,7 +519,7 @@ it('builds nested components, captured loop slots and deduplicated assets', asyn
 		await rm(root, { recursive: true, force: true });
 	}
 });
-it('distinguishes undefined from null and preserves optional chaining semantics', async () => {
+it('treats undefined and null as equal, as on the Rust target, and preserves optional chaining', async () => {
 	expect(
 		await render(
 			front(
@@ -499,7 +528,7 @@ it('distinguishes undefined from null and preserves optional chaining semantics'
 			),
 			{},
 		),
-	).toBe('absentotherfallback');
+	).toBe('absentnullfallback');
 	expect(
 		await render(
 			front(
@@ -508,7 +537,7 @@ it('distinguishes undefined from null and preserves optional chaining semantics'
 			),
 			{ value: null },
 		),
-	).toBe('presentnull');
+	).toBe('absentnull');
 });
 it('uses the same undefined sentinel for literals and missing values', async () => {
 	const result = await compile('{undefined}');
@@ -548,7 +577,9 @@ it('preserves lexical loop parameters across nested callbacks', async () =>
 		),
 	).toBe('<div><i>a</i><i>b</i>a</div><div><i>a</i><i>b</i>b</div>'));
 it('does not extract apparent server blocks from template strings', () =>
-	expect(extractPHP(`{ "<script is:server>return [];</script>" }`).blocks).toHaveLength(0));
+	expect(extractServerScript(`{ "<script is:server>return [];</script>" }`).blocks).toHaveLength(
+		0,
+	));
 it('preserves fragments', async () =>
 	expect(await render('<><b>a</b><i>b</i></>')).toBe('<b>a</b><i>b</i>'));
 it('does not leak Unicode-width PHP placeholders into HTML', async () =>
@@ -769,7 +800,7 @@ export const heroFields = [{ name: 'title', type: 'text' }, { name: 'count', typ
 		);
 		const source = `---
 import type { FieldsToObject } from 'acf-generator';
-import { heroFields } from './hero.fields';
+import type { heroFields } from './hero.fields';
 export interface Server { fields: FieldsToObject<typeof heroFields> }
 ---
 <script is:server>return ['fields' => ['title' => 'Hello', 'count' => 3]];</script>
@@ -1298,7 +1329,7 @@ describe('scopedStyleStrategy', () => {
 it.each(['<script is:server>', '<script id="setup" is:server>', '<script\n is:server\n>'])(
 	'extracts PHP implied by %s',
 	(opening) => {
-		const result = extractPHP(`${opening}return [];</script>`);
+		const result = extractServerScript(`${opening}return [];</script>`);
 		expect(result.diagnostics).toEqual([]);
 		expect(result.blocks.map((block) => block.code)).toEqual(['return [];']);
 	},
@@ -1306,7 +1337,7 @@ it.each(['<script is:server>', '<script id="setup" is:server>', '<script\n is:se
 it.each(['<script server lang="php">', '<script data-is:server>', '<script title=" is:server ">'])(
 	'does not extract PHP without the is:server directive: %s',
 	(opening) => {
-		expect(extractPHP(`${opening}console.log(1);</script>`).blocks).toEqual([]);
+		expect(extractServerScript(`${opening}console.log(1);</script>`).blocks).toEqual([]);
 	},
 );
 
@@ -1432,7 +1463,7 @@ article :global(h1) { color: red }
 		expect(css).toContain(`.child${scope}{`);
 		// Like Astro, & refers to the scoped or global parent and is never marked again.
 		expect(css).toContain(`.wrap{&:before{content:"a"}&.on{color:red}.tip${scope} &{color:#00f}}`);
-		expect(css).toContain(`.card${scope}{&:hover{color:red}+&{margin:0}}`);
+		expect(css).toContain(`.card${scope}{&:hover{color:red}&+&{margin:0}}`);
 	},
 );
 

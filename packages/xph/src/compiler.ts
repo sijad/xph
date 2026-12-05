@@ -1,37 +1,68 @@
 import { resolve } from 'node:path';
 import { parseTemplate, templateChildren, type TemplateNode, type TemplateRoot } from './astro.js';
-import { evaluateBuildTime, serializable } from './build-time.js';
-import { emptyContract, phpLiteral } from './contracts.js';
+import { evaluateBuildTime } from './build-time.js';
+import { serializable } from './literal.js';
+import { emptyContract } from './contracts.js';
 import { addInputs, hash, type CompileContext } from './context.js';
-import { emitPHP, isInert } from './emit-php.js';
-import { Expressions, ReportedError } from './expressions.js';
-import { analyzeFrontmatter } from './frontmatter.js';
+import { ReportedError, type Expressions } from './expressions.js';
+import { analyzeFrontmatter, type Frontmatter } from './frontmatter.js';
 import {
 	compressWhitespace,
 	gatherExpressions,
 	isDynamicTag,
-	Lowering,
+	isInert,
 	validateSlots,
 } from './lower.js';
-import { extractPHP } from './source.js';
+import { extractServerScript } from './source.js';
 import { Assets } from './styles.js';
+import { targetOf } from './targets.js';
+import type { SharedExpressionPrograms } from './typescript-host.js';
 import type { CompileOptions, CompileResult, Diagnostic } from './types.js';
 
 /**
  * Compile one component. The stages are:
- * 1. extract `<script is:server>` PHP and parse the masked template;
+ * 1. extract the `<script is:server>` block and parse the masked template;
  * 2. analyze the frontmatter into a virtual TypeScript prefix and Props/Server contracts;
- * 3. type-check every template expression in one virtual file and run build-time code;
+ * 3. type-check every template expression in one virtual file and run build-time code
+ *    (only for frontmatter outside the literal tier, or template calls to frontmatter functions);
  * 4. extract and scope styles and scripts;
- * 5. lower the template to IR, then emit PHP.
+ * 5. lower the template to IR, then emit the target's code.
  */
 export async function compile(
 	source: string,
 	options: CompileOptions = {},
 ): Promise<CompileResult> {
+	return finish(await prepare(source, options));
+}
+
+/** A component compiled up to its type check: stages 1–2 and its virtual TypeScript file. */
+export type Prepared =
+	| { result: CompileResult; done: true }
+	| {
+			result: CompileResult;
+			done: false;
+			ctx: CompileContext;
+			ast: TemplateRoot;
+			fm: Frontmatter;
+			extracted: ReturnType<typeof extractServerScript>;
+			refs: ReturnType<typeof gatherExpressions>['refs'];
+			expressions: Expressions;
+			target: ReturnType<typeof targetOf>;
+	  };
+
+/**
+ * Stages 1–2 of `compile`. A build prepares every component it recompiles with one
+ * `shared` program set, so their template expressions are type-checked by one checker.
+ */
+export async function prepare(
+	source: string,
+	options: CompileOptions = {},
+	shared?: SharedExpressionPrograms,
+): Promise<Prepared> {
 	const filename = resolve(options.filename ?? 'component.xph');
 	const id = hash(options.scopeId ?? filename);
-	const extracted = extractPHP(source);
+	const target = targetOf(options.target);
+	const extracted = extractServerScript(source, target.serverBlock);
 	const diagnostics: Diagnostic[] = [...extracted.diagnostics];
 	const result: CompileResult = {
 		php: '',
@@ -62,7 +93,7 @@ export async function compile(
 	const hasErrors = () => diagnostics.some((d) => d.severity === 'error');
 	if (!['attribute', 'class', 'where'].includes(ctx.strategy)) {
 		error('scopedStyleStrategy must be attribute, class, or where.');
-		return result;
+		return { result, done: true };
 	}
 
 	let ast: TemplateRoot;
@@ -79,14 +110,14 @@ export async function compile(
 				end: label?.end ?? 1,
 			});
 		}
-		if (!options.recover && hasErrors()) return result;
+		if (!options.recover && hasErrors()) return { result, done: true };
 	} catch (e) {
 		error(String(e));
-		return result;
+		return { result, done: true };
 	}
 
 	const fm = await analyzeFrontmatter(ctx, ast);
-	if (options.contractsOnly) return result;
+	if (options.contractsOnly) return { result, done: true };
 
 	const { inputs, refs } = gatherExpressions(source, ast, (name) => isDynamicTag(ctx, fm, name));
 	const methods = new Set(
@@ -96,19 +127,32 @@ export async function compile(
 					.map(([name]) => name)
 			: [],
 	);
-	const expressions = new Expressions(fm.prefix, inputs, filename, fm.prefixMappings, methods);
+	const expressions = target.createExpressions(
+		fm.prefix,
+		inputs,
+		filename,
+		fm.prefixMappings,
+		methods,
+		shared,
+	);
+	return { result, done: false, ctx, ast, fm, extracted, refs, expressions, target };
+}
+
+/** Stages 3–5 of `compile`: type-check, run build-time code, lower and emit. */
+export async function finish(prepared: Prepared): Promise<CompileResult> {
+	if (prepared.done) return prepared.result;
+	const { result, ctx, ast, fm, extracted, refs, expressions, target } = prepared;
+	const { diagnostics, error, options } = ctx;
+	const hasErrors = () => diagnostics.some((d) => d.severity === 'error');
+	expressions.typeCheck();
 	const constants = await evaluateBuildTime(ctx, fm, expressions);
 	expressions.constants = constants;
-	expressions.constantLiteral = (name) => {
-		serializable(constants[name]);
-		return phpLiteral(constants[name]);
-	};
 	result.virtual = { code: expressions.code, mappings: expressions.mappings };
 	diagnostics.push(...expressions.diagnostics);
 
 	const assets = new Assets(ctx);
 	await assets.extract(ast, fm);
-	const lowering = new Lowering(ctx, fm, expressions, assets, refs, extracted);
+	const lowering = target.createLowering(ctx, fm, expressions, assets, refs, extracted);
 	try {
 		// The first pass resolves build-time calls in lowering order and reports diagnostics.
 		// Only an error-free template is lowered again with constant folding; build-time calls
@@ -141,9 +185,13 @@ export async function compile(
 	}
 
 	result.renderless = !extracted.blocks.length && isInert(result.ir, options);
-	if (result.renderless) result.php = "<?php\nreturn static fn (): string => '';\n";
-	else
-		result.php = emitPHP(ctx, result.ir, lowering.markupHelpers, expressions, extracted.blocks[0]);
+	try {
+		target.emit(ctx, result.ir, lowering, expressions, extracted.blocks[0]);
+	} catch (e) {
+		if (!(e instanceof Error)) throw e;
+		if (!(e instanceof ReportedError)) error(e.message);
+	}
+	for (const d of expressions.diagnostics) if (!diagnostics.includes(d)) diagnostics.push(d);
 	addInputs(ctx, expressions.files());
 	return result;
 }

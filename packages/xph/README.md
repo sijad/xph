@@ -83,6 +83,12 @@ php -S localhost:8080 -t public
 Open <http://localhost:8080>. During development, run `npx xph dev` in another
 terminal to rebuild on changes.
 
+## Rust
+
+Components can also compile to Rust with typed `Props` structs, for Rust web servers:
+set `target: 'rust'` in `xph.config.ts` and add the [`xph` runtime crate](https://github.com/sijad/xph/tree/main/packages/xph-rust).
+See the [Rust guide](https://github.com/sijad/xph/blob/main/docs/rust.md).
+
 ## Editors
 
 - [VS Code](https://github.com/sijad/xph/tree/main/packages/vscode): syntax highlighting,

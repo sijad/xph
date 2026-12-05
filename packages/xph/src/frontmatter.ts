@@ -3,20 +3,15 @@ import { dirname, resolve } from 'node:path';
 import ts from 'typescript';
 import { decodeHTMLAttribute } from 'entities';
 import { parseTemplate, isTemplateElement, type TemplateRoot } from './astro.js';
-import {
-	contract,
-	hasFunction,
-	interfaceContract,
-	phpLiteral,
-	SyntaxOnlyContractError,
-} from './contracts.js';
+import { contract, hasFunction, interfaceContract, SyntaxOnlyContractError } from './contracts.js';
 import { contractResolver } from './resolved-contracts.js';
+import { literalValue, serializable } from './literal.js';
 import type { CompileContext } from './context.js';
 import type { Contract, Mapping } from './types.js';
 
 interface SvgImport {
-	/** Root `<svg>` attributes as PHP literals, used as overridable defaults. */
-	attributes: { name: string; code: string }[];
+	/** Root `<svg>` attributes, used as overridable defaults. */
+	attributes: { name: string; value: string | true }[];
 	content: string;
 }
 export interface Frontmatter {
@@ -26,9 +21,14 @@ export interface Frontmatter {
 	/** Declarations that precede the template expressions in the virtual TypeScript file. */
 	prefix: string;
 	prefixMappings: Mapping[];
-	/** Statements bundled and run at build time to produce template constants. */
-	executable: string;
+	/** Constants whose values are literal data, read without running anything. */
+	constants: Record<string, unknown>;
+	/** Names the frontmatter binds to values: constants and value imports. */
 	constantNames: string[];
+	/** Statements bundled and run at build time when the component needs a runtime. */
+	executable: string;
+	/** Why the frontmatter must run (the first statement outside the literal tier), if it must. */
+	runtime?: string;
 	cssImports: string[];
 	svgImports: Map<string, SvgImport>;
 }
@@ -59,8 +59,9 @@ export async function analyzeFrontmatter(
 		start,
 		prefix: JSX_PRELUDE,
 		prefixMappings: [],
-		executable: '',
+		constants: {},
 		constantNames: [],
+		executable: '',
 		cssImports: [],
 		svgImports: new Map(),
 	};
@@ -78,24 +79,41 @@ export async function analyzeFrontmatter(
 			sourceEnd: start + node.end,
 		});
 	};
+	const unexported = (node: ts.Node) => node.getText(sf).replace(/^export\s+/, '');
+	// A statement that also runs when the component needs a runtime (runtime tier).
 	const execute = (text: string, node: ts.Node) => {
 		fm.executable += text + '\n';
 		declare(text, node);
 	};
-	const unexported = (node: ts.Node) => node.getText(sf).replace(/^export\s+/, '');
+	const needsRuntime = (reason: string) => (fm.runtime ??= reason);
 
 	for (const n of sf.statements) {
 		try {
-			if (ts.isImportDeclaration(n)) await analyzeImport(ctx, fm, n, sf, execute);
+			if (ts.isImportDeclaration(n)) await analyzeImport(ctx, fm, n, sf, execute, needsRuntime);
 			else if (ts.isInterfaceDeclaration(n) || ts.isTypeAliasDeclaration(n))
 				declare(unexported(n), n);
 			else if (ts.isVariableStatement(n) && n.declarationList.flags & ts.NodeFlags.Const) {
-				for (const d of n.declarationList.declarations) {
+				// `declare const` exists only for types (e.g. `unique symbol` brands).
+				if (n.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) {
+					declare(unexported(n), n);
+					continue;
+				}
+				for (const d of n.declarationList.declarations)
 					if (!ts.isIdentifier(d.name))
 						throw new Error('Build-time constants require identifier names.');
-					fm.constantNames.push(d.name.text);
-				}
 				execute(unexported(n), n);
+				for (const d of n.declarationList.declarations) {
+					const name = (d.name as ts.Identifier).text;
+					fm.constantNames.push(name);
+					try {
+						if (!d.initializer) throw new Error('missing initializer');
+						const value = literalValue(d.initializer, fm.constants);
+						serializable(value);
+						fm.constants[name] = value;
+					} catch {
+						needsRuntime(`const ${name}`);
+					}
+				}
 			} else if (
 				ts.isFunctionDeclaration(n) ||
 				ts.isExpressionStatement(n) ||
@@ -103,9 +121,18 @@ export async function analyzeFrontmatter(
 				ts.isForStatement(n) ||
 				ts.isForOfStatement(n) ||
 				ts.isWhileStatement(n)
-			)
+			) {
 				execute(n.getText(sf), n);
-			else throw new Error('Unsupported frontmatter statement: ' + ts.SyntaxKind[n.kind]);
+				needsRuntime(
+					ts.isFunctionDeclaration(n)
+						? `function ${n.name?.text ?? ''}`.trim()
+						: ts.isExpressionStatement(n)
+							? 'statement'
+							: ts.isIfStatement(n)
+								? 'if statement'
+								: 'loop',
+				);
+			} else throw new Error('Unsupported frontmatter statement: ' + ts.SyntaxKind[n.kind]);
 		} catch (e) {
 			report(e, n);
 		}
@@ -175,6 +202,7 @@ async function analyzeImport(
 	n: ts.ImportDeclaration,
 	sf: ts.SourceFile,
 	execute: (text: string, node: ts.Node) => void,
+	needsRuntime: (reason: string) => void,
 ) {
 	const path = (n.moduleSpecifier as ts.StringLiteral).text;
 	const clause = n.importClause;
@@ -204,14 +232,18 @@ async function analyzeImport(
 		if (clause) throw new Error('CSS imports must use side-effect syntax: import "./styles.css";');
 		fm.cssImports.push(path);
 	} else {
+		const bindings = clause?.namedBindings;
+		const names: string[] = [];
 		if (!clause?.isTypeOnly) {
-			if (clause?.name) fm.constantNames.push(clause.name.text);
-			const bindings = clause?.namedBindings;
-			if (bindings && ts.isNamespaceImport(bindings)) fm.constantNames.push(bindings.name.text);
+			if (clause?.name) names.push(clause.name.text);
+			if (bindings && ts.isNamespaceImport(bindings)) names.push(bindings.name.text);
 			if (bindings && ts.isNamedImports(bindings))
 				for (const binding of bindings.elements)
-					if (!binding.isTypeOnly) fm.constantNames.push(binding.name.text);
+					if (!binding.isTypeOnly) names.push(binding.name.text);
 		}
+		fm.constantNames.push(...names);
+		// Type-only imports stay in the literal tier; a side-effect import runs too.
+		if (names.length || !clause) needsRuntime(`import '${path}'`);
 		execute(n.getText(sf), n);
 	}
 }
@@ -227,7 +259,7 @@ async function readSvg(file: string): Promise<SvgImport> {
 			throw new Error('SVG attributes must be static.');
 		return {
 			name: a.name,
-			code: phpLiteral(a.kind === 'empty' ? true : decodeHTMLAttribute(a.value)),
+			value: a.kind === 'empty' ? (true as const) : decodeHTMLAttribute(a.value),
 		};
 	});
 	const content = svgSource.slice(root.openingEnd, root.end).replace(/<\/svg\s*>\s*$/, '');

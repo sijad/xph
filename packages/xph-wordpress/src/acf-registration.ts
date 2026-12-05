@@ -1,8 +1,8 @@
 import { existsSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import vm from 'node:vm';
-import { build } from 'esbuild';
+import { build } from 'rolldown';
 import type { LocalGroup } from 'acf-generator';
 import { phpValue } from './php.js';
 
@@ -23,30 +23,28 @@ const groupHelper = (keys: string[]) => `if (!function_exists('xph_acf_group')) 
 async function load(
 	filename: string,
 ): Promise<{ exports: Record<string, unknown>; inputs: string[] }> {
-	const result = await build({
-		entryPoints: [filename],
-		bundle: true,
-		write: false,
-		metafile: true,
+	const {
+		output: [chunk],
+	} = await build({
+		input: filename,
 		platform: 'node',
-		format: 'cjs',
 		logLevel: 'silent',
+		write: false,
+		output: { format: 'cjs', codeSplitting: false },
 	});
 	const module = { exports: {} as Record<string, unknown> };
 	// Wrapped like a Node CommonJS module and run with Node's globals, so the module
 	// sees what it would under Node; evaluating the fresh bundle each time skips require's cache.
 	const run = vm.runInThisContext(
-		'(function (exports, require, module, __filename, __dirname) {' +
-			result.outputFiles[0].text +
-			'\n})',
+		'(function (exports, require, module, __filename, __dirname) {' + chunk.code + '\n})',
 		{ filename, timeout: 2000 },
 	);
 	run(module.exports, createRequire(filename), module, filename, dirname(filename));
 	return {
 		exports: module.exports,
-		inputs: Object.keys(result.metafile.inputs)
-			.filter((input) => !input.includes('node_modules/'))
-			.map((input) => resolve(input)),
+		inputs: chunk.moduleIds.filter(
+			(id) => isAbsolute(id) && !id.split(/[/\\]/).includes('node_modules'),
+		),
 	};
 }
 

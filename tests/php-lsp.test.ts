@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { LanguageServer } from '../packages/language-server/src/index.js';
-import { extractPHP, position } from '../packages/xph/src/source.js';
+import { extractServerScript, position } from '../packages/xph/src/source.js';
 
 it('uses an editor-discovered PHP backend for formatting and diagnostics', async () => {
 	const messages: any[] = [];
@@ -298,7 +298,7 @@ it.each([
 			options: { tabSize: 2, insertSpaces: margin !== '\t\t' },
 		};
 		const edits: any = await server.query('textDocument/formatting', params);
-		expect(extractPHP(edits[0].newText).blocks[0].code).toBe(
+		expect(extractServerScript(edits[0].newText).blocks[0].code).toBe(
 			code.replace('$local=1;', '$local = 1;'),
 		);
 		server.documents.set(uri, { text: edits[0].newText, version: 2 });

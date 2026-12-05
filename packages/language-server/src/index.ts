@@ -3,7 +3,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import ts from 'typescript';
-import { PHPClient } from './php.js';
+import { serverLanguage, type ServerLanguageClient } from './server-language.js';
 import {
 	htmlContext,
 	htmlService,
@@ -17,10 +17,10 @@ import { StylesheetLanguageService } from './css.js';
 import { cssPropertyDeclarations, VirtualTypeScript } from './typescript.js';
 import {
 	compile,
-	analyzePHP,
+	targetOf,
 	position,
 	offsetAt as sourceOffset,
-	extractPHP,
+	extractServerScript,
 	componentImports,
 	type ComponentBinding,
 	type CompileResult,
@@ -33,7 +33,8 @@ type Document = {
 	result?: CompileResult;
 	timer?: ReturnType<typeof setTimeout>;
 	abort?: AbortController;
-	phpDiagnostics?: any[];
+	/** Diagnostics from the server-block language server. */
+	serverDiagnostics?: any[];
 	diagnostics?: any[];
 	analysis?: { text: string; result: Promise<CompileResult> };
 };
@@ -74,7 +75,7 @@ function moveDiagnostics(items: any[], before: string, after: string) {
 export class LanguageServer {
 	documents = new Map<string, Document>();
 	config: Config = { srcDir: 'src' };
-	private php?: PHPClient;
+	private serverClient?: ServerLanguageClient;
 	private rootUri?: string;
 	private formatting = 0;
 	private stylesheets = new StylesheetLanguageService();
@@ -92,7 +93,13 @@ export class LanguageServer {
 		return this.diagnosticsWorker.run(
 			{
 				uri,
-				config: { root: this.config.root, php: this.config.php, debug: this.config.debug },
+				config: {
+					root: this.config.root,
+					php: this.config.php,
+					debug: this.config.debug,
+					target: this.config.target,
+					rust: this.config.rust,
+				},
 				documents: [...this.documents].map(([uri, doc]) => [
 					uri,
 					{ text: doc.text, version: doc.version },
@@ -120,7 +127,12 @@ export class LanguageServer {
 					const doc = server.documents.get(message.uri)!;
 					const result = await server.analyzeDocument(message.uri, doc);
 					if (abort.signal.aborted) return;
-					const native = await analyzePHP(result, message.config, abort.signal);
+					const native =
+						(await targetOf(message.config.target).check?.one(
+							result,
+							message.config,
+							abort.signal,
+						)) ?? [];
 					if (!abort.signal.aborted)
 						port.postMessage({
 							id: message.id,
@@ -134,20 +146,23 @@ export class LanguageServer {
 			});
 		});
 	}
-	private phpClient() {
-		if (!this.config.phpLanguageServer) return undefined;
-		return (this.php ??= new PHPClient(
-			this.config.phpLanguageServer,
-			this.rootUri ?? pathToFileURL(this.config.root ?? process.cwd()).href,
-			(uri, version, items) => {
+	/** How the target's `<script is:server>` blocks are scanned. */
+	private get serverBlock() {
+		return targetOf(this.config.target).serverBlock;
+	}
+	/** The target's server-block language server, started on first use; undefined without one. */
+	private languageClient() {
+		return (this.serverClient ??= serverLanguage(this.config).client(this.config, {
+			rootUri: this.rootUri ?? pathToFileURL(this.config.root ?? process.cwd()).href,
+			diagnostics: (uri, version, items) => {
 				const doc = this.documents.get(uri);
 				if (!doc || doc.version !== version) return;
-				doc.phpDiagnostics = items;
+				doc.serverDiagnostics = items;
 				if (doc.result) this.publish(uri, doc, doc.result);
 			},
-			(message) =>
+			log: (message) =>
 				this.send({ jsonrpc: '2.0', method: 'window/logMessage', params: { type: 1, message } }),
-		));
+		}));
 	}
 	constructor(
 		readonly send: (message: unknown) => void,
@@ -157,7 +172,8 @@ export class LanguageServer {
 	}
 	private async component(uri: string, source: string, recover = false): Promise<CompileResult> {
 		const filename = fileURLToPath(uri);
-		const first = await compile(source, { filename, contractsOnly: true, recover });
+		const target = this.config.target;
+		const first = await compile(source, { filename, contractsOnly: true, recover, target });
 		// Usage is checked against each import's contract, which a contracts-only compile
 		// provides; the import's own template and imports are irrelevant here.
 		const components: Record<string, ComponentBinding> = {};
@@ -168,7 +184,7 @@ export class LanguageServer {
 				if (file === filename) throw new Error('Circular component import.');
 				const text =
 					this.documents.get(pathToFileURL(file).href)?.text ?? (await readFile(file, 'utf8'));
-				const result = await compile(text, { filename: file, contractsOnly: true });
+				const result = await compile(text, { filename: file, contractsOnly: true, target });
 				components[name] = { id: file, props: result.props };
 			} catch (e) {
 				importErrors.push({
@@ -183,6 +199,7 @@ export class LanguageServer {
 			filename,
 			components,
 			recover,
+			target,
 			debug: this.config.debug,
 		});
 		const native = htmlVirtual(source, result.ir, result.virtual);
@@ -296,7 +313,7 @@ export class LanguageServer {
 				source: d.source,
 				message: d.message,
 			})),
-			...(doc.phpDiagnostics ?? []),
+			...(doc.serverDiagnostics ?? []),
 		]);
 	}
 	private publishDiagnostics(uri: string, doc: Document, diagnostics: any[]) {
@@ -334,7 +351,7 @@ export class LanguageServer {
 				doc.analysis = { text: doc.text, result: Promise.resolve(result) };
 				doc.result = result;
 				this.publish(uri, doc, result);
-				void this.phpClient()
+				void this.languageClient()
 					?.sync(uri, doc.text, version, result)
 					.catch((error) => {
 						this.send({
@@ -361,9 +378,16 @@ export class LanguageServer {
 				case 'initialize':
 					this.rootUri = params.rootUri;
 					{
-						const { phpLanguageServerFallback, ...options } = params.initializationOptions ?? {};
+						const { phpLanguageServerFallback, rustLanguageServerFallback, ...options } =
+							params.initializationOptions ?? {};
 						this.config = { ...this.config, ...options };
 						this.config.phpLanguageServer ??= phpLanguageServerFallback;
+						// Only a Rust project starts it: the server-language table picks by target.
+						if (rustLanguageServerFallback && !this.config.rust?.languageServer)
+							this.config.rust = {
+								...this.config.rust,
+								languageServer: rustLanguageServerFallback,
+							};
 					}
 					value = {
 						capabilities: {
@@ -403,8 +427,8 @@ export class LanguageServer {
 					void formatAstro('', fileURLToPath(d.uri), { tabSize: 2, insertSpaces: true }).catch(
 						() => {},
 					);
-					if (extractPHP(d.text).blocks.length)
-						void this.phpClient()
+					if (extractServerScript(d.text, this.serverBlock).blocks.length)
+						void this.languageClient()
 							?.start()
 							.catch(() => {});
 					this.schedule(d.uri);
@@ -417,8 +441,8 @@ export class LanguageServer {
 						// Remove diagnostics on edited text immediately, and move unaffected
 						// results while fresh analysis is pending.
 						const diagnostics = moveDiagnostics(d.diagnostics ?? [], d.text, text);
-						d.phpDiagnostics = extractPHP(text).blocks.length
-							? moveDiagnostics(d.phpDiagnostics ?? [], d.text, text)
+						d.serverDiagnostics = extractServerScript(text, this.serverBlock).blocks.length
+							? moveDiagnostics(d.serverDiagnostics ?? [], d.text, text)
 							: [];
 						d.text = text;
 						d.version = params.textDocument.version;
@@ -430,10 +454,8 @@ export class LanguageServer {
 					return;
 				}
 				case 'workspace/didChangeWatchedFiles':
-					// The PHP language server runs under xph, so it only hears of file changes from here.
-					this.php?.filesChanged(
-						params.changes.filter((change: { uri: string }) => change.uri.endsWith('.php')),
-					);
+					// The server-block language server runs under xph, so it only hears of file changes from here.
+					this.serverClient?.filesChanged(params.changes);
 					// Components, imported TypeScript (such as ACF group types) and PHP the native
 					// diagnostics see (such as a regenerated acf.generated.php) all affect open documents.
 					if (
@@ -448,7 +470,7 @@ export class LanguageServer {
 						d = this.documents.get(uri);
 					clearTimeout(d?.timer);
 					d?.abort?.abort();
-					this.php?.close(uri);
+					this.serverClient?.close(uri);
 					this.documents.delete(uri);
 					this.stylesheets.close(uri);
 					if (uri.startsWith('file:')) this.typescript.forget(fileURLToPath(uri) + '.tsx');
@@ -461,7 +483,7 @@ export class LanguageServer {
 					return;
 				}
 				case 'shutdown':
-					this.php?.dispose();
+					this.serverClient?.dispose();
 					for (const d of this.documents.values()) {
 						clearTimeout(d.timer);
 						d.abort?.abort();
@@ -469,7 +491,7 @@ export class LanguageServer {
 					this.diagnosticsWorker.dispose();
 					break;
 				case 'exit':
-					this.php?.dispose();
+					this.serverClient?.dispose();
 					this.diagnosticsWorker.dispose();
 					process.exit(0);
 					break;
@@ -502,19 +524,16 @@ export class LanguageServer {
 			try {
 				const version = doc.version,
 					source = doc.text;
-				const blocks = extractPHP(source).blocks;
-				const php = blocks.length ? this.phpClient() : undefined;
-				if (blocks.length && !php)
+				const blocks = extractServerScript(source, this.serverBlock).blocks;
+				const client = blocks.length ? this.languageClient() : undefined;
+				const unavailable = serverLanguage(this.config).unavailable;
+				if (blocks.length && !client && unavailable)
 					this.send({
 						jsonrpc: '2.0',
 						method: 'window/logMessage',
-						params: {
-							type: 3,
-							message:
-								'No PHP language server is configured or detected by the editor. Configure phpLanguageServer in xph.config.ts or install an editor-supported PHP backend. PHP contents are preserved exactly.',
-						},
+						params: { type: 3, message: unavailable },
 					});
-				const edits = php ? await php.format(uri, source, blocks, params.options) : [];
+				const edits = client ? await client.format(uri, source, blocks, params.options) : [];
 				let text = source;
 				for (const edit of [...edits].reverse()) {
 					text =
@@ -522,8 +541,17 @@ export class LanguageServer {
 						edit.newText +
 						text.slice(sourceOffset(source, edit.range.end));
 				}
-				text = await formatAstro(text, fileURLToPath(uri), params.options, (message) =>
-					this.send({ jsonrpc: '2.0', method: 'window/logMessage', params: { type: 3, message } }),
+				text = await formatAstro(
+					text,
+					fileURLToPath(uri),
+					params.options,
+					(message) =>
+						this.send({
+							jsonrpc: '2.0',
+							method: 'window/logMessage',
+							params: { type: 3, message },
+						}),
+					this.serverBlock,
 				);
 				if (doc.version !== version || this.documents.get(uri) !== doc || text === source)
 					return [];
@@ -545,7 +573,7 @@ export class LanguageServer {
 		const filename = fileURLToPath(uri) + '.tsx';
 		const queryPosition = params.position ?? params.range?.start;
 		const offset = sourceOffset(doc.text, queryPosition);
-		const block = extractPHP(doc.text).blocks.find(
+		const block = extractServerScript(doc.text, this.serverBlock).blocks.find(
 			(block) => offset >= block.contentStart && offset <= block.contentStart + block.code.length,
 		);
 		const fixAll =
@@ -555,21 +583,21 @@ export class LanguageServer {
 					kind === 'source' || kind === 'source.fixAll' || kind.startsWith('source.fixAll.'),
 			);
 		if (block || fixAll) {
-			const php = this.phpClient();
-			if (!php) return null;
+			const client = this.languageClient();
+			if (!client) return null;
 			const version = doc.version,
 				text = doc.text;
 			const result = await this.analyzeDocument(uri, doc);
 			if (doc.version !== version || this.documents.get(uri) !== doc) return null;
-			await php.sync(uri, text, version, result);
+			await client.sync(uri, text, version, result);
 			const response =
 				method === 'textDocument/codeAction'
-					? await php.codeActions(uri, params.range, params.context, version)
-					: await php.query(method, uri, params.position, version);
+					? await client.codeActions(uri, params.range, params.context, version)
+					: await client.query(method, uri, params.position, version);
 			return doc.version === version && this.documents.get(uri) === doc ? response : null;
 		}
 		if (method === 'textDocument/codeAction') return [];
-		const html = htmlContext(uri, doc.text, offset);
+		const html = htmlContext(uri, doc.text, offset, this.serverBlock);
 		if (html?.embedded === 'style')
 			return this.stylesheets.query(
 				method,

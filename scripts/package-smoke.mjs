@@ -15,7 +15,6 @@ try {
 	run(['--filter', 'xph-wordpress', 'pack', '--pack-destination', dir]);
 	const project = join(dir, 'app');
 	await mkdir(project);
-	await writeFile(join(project, 'pnpm-workspace.yaml'), 'allowBuilds:\n  esbuild: true\n');
 	await writeFile(
 		join(project, 'package.json'),
 		JSON.stringify({

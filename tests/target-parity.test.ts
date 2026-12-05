@@ -1,0 +1,82 @@
+import { expect, it } from 'vitest';
+import { compile } from '../packages/xph/src/index.js';
+
+/** xph diagnostics of a component compiled for one target. */
+async function messages(source: string, target: 'php' | 'rust') {
+	const result = await compile(source, {
+		filename: 'Case.xph',
+		...(target === 'rust' && { target }),
+	});
+	return result.diagnostics.filter((d) => d.source === 'xph').map((d) => d.message);
+}
+
+const props = `interface Props {
+  user: { name: string };
+  key: 'name';
+  scores: Record<string, number>;
+  items: string[];
+  i: number;
+  name: string;
+}`;
+
+// Each template expression rule applies to both targets, with the same message.
+it.each([
+	[
+		'dynamic key on a struct',
+		'{props.user[props.key]}',
+		'Dynamic property access requires an array or dictionary.',
+	],
+	['dynamic key on a dictionary', '{props.scores[props.name]}', undefined],
+	['dynamic index on an array', '{props.items[props.i]}', undefined],
+	['constant key on a struct', "{props.user['name']}", undefined],
+	[
+		'string length',
+		'{props.name.length}',
+		'String length is unsupported because PHP and JavaScript use different encodings.',
+	],
+	['array length', '{props.items.length}', undefined],
+	['array spread', '{[...props.items].length}', 'Array spreads are unsupported.'],
+	[
+		'slot argument spread',
+		"{xph.slots.render('row', [...props.items])}",
+		'Slot arguments cannot be spread.',
+	],
+	['shorthand property', '{props.items.map((name) => <i {...{ name }} />)}', undefined],
+])('%s: %s', async (_label, template, expected) => {
+	const source = `---\n${props}\n---\n${template}`;
+	const [php, rust] = await Promise.all([messages(source, 'php'), messages(source, 'rust')]);
+	expect(php).toEqual(rust);
+	if (expected) expect(php).toContain(expected);
+	else expect(php).toEqual([]);
+});
+
+it.each([
+	[
+		'an enum value outside the type',
+		"function pick(): 'a' | 'b' { return 'c' as any; }",
+		'{pick()}',
+		'Unexpected value c.',
+	],
+	[
+		'a missing value',
+		'function name(): string { return null as any; }',
+		'{name()}',
+		'A build-time value is missing.',
+	],
+	[
+		'a non-array for an array',
+		'function list(): string[] { return 1 as any; }',
+		'{list().length}',
+		'Expected an array build-time value.',
+	],
+	['a matching value', "function pick(): 'a' | 'b' { return 'a'; }", '{pick()}', undefined],
+])(
+	'checks build-time values against their type on both targets: %s',
+	async (_label, frontmatter, template, expected) => {
+		const source = `---\n${frontmatter}\n---\n${template}`;
+		const [php, rust] = await Promise.all([messages(source, 'php'), messages(source, 'rust')]);
+		expect(php).toEqual(rust);
+		if (expected) expect(php).toContain(expected);
+		else expect(php).toEqual([]);
+	},
+);

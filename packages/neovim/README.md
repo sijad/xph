@@ -109,13 +109,15 @@ require('xph').setup({
 })
 ```
 
+For a project with `target: 'rust'` in `xph.config.ts`, hover, completion, and diagnostics in server blocks come from rust-analyzer. The plugin reuses the `rust_analyzer` command your Neovim LSP config runs (for example, from Mason), otherwise the `rust-analyzer` on PATH, unless `rust.languageServer` is set in `xph.config.ts`. It runs as a second rust-analyzer process; pass `rust = false` to disable it.
+
 Call `setup()` once with your combined options. It accepts Neovim LSP client options such as `cmd`, `capabilities`, and `on_attach`. Existing completion plugins can supply their capabilities through the same options. See [Neovim's LSP documentation](https://neovim.io/doc/user/lsp/).
 
 Syntax highlighting reuses Neovim's Astro, TypeScript, HTML, CSS, and PHP syntax files. Server PHP blocks do not need `<?php` tags. PHP strings and comments can contain `</script>` without ending the highlighting region. Highlighting works before the language server starts.
 
 ## Tree-sitter highlighting
 
-Neovim already supports Astro through `nvim-treesitter`. xph reuses that parser and its highlight queries, with separate xph injection rules to parse `<script is:server>` bodies using `php_only`. Ordinary `.astro` buffers keep their existing queries. Frontmatter, expressions, and browser scripts use TypeScript; styles use CSS.
+Neovim already supports Astro through `nvim-treesitter`. xph reuses that parser and its highlight queries, with separate xph injection rules to parse `<script is:server>` bodies using `php_only`, or `rust` when `xph.config.ts` sets `target: 'rust'` (install the `rust` parser for those projects). Ordinary `.astro` buffers keep their existing queries. Frontmatter, expressions, and browser scripts use TypeScript; styles use CSS.
 
 Install the `astro`, `php_only`, `typescript`, and `css` parsers and their queries using your existing `nvim-treesitter` installation. On its `main` branch (see the requirements above):
 

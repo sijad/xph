@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { findProjectConfig } from './project.js';
 import { installedIntelephense } from './php.js';
+import { installedRustAnalyzer } from './rust.js';
 
 // The subset of LSP wire types this client reads from the xph language server.
 interface LspRange {
@@ -167,6 +168,17 @@ export async function activate(context: vscode.ExtensionContext) {
 		output.appendLine(
 			'Found installed Intelephense; using it unless the project config specifies a PHP backend.',
 		);
+	const rustAnalyzer = vscode.workspace.getConfiguration('rust-analyzer', active?.uri);
+	const rustBackend = configuration.get('rust.autoDetect', true)
+		? installedRustAnalyzer(
+				vscode.extensions.getExtension('rust-lang.rust-analyzer')?.extensionPath,
+				rustAnalyzer.get<string | null>('server.path') ?? undefined,
+			)
+		: undefined;
+	if (rustBackend)
+		output.appendLine(
+			'Found rust-analyzer; using it for Rust server blocks unless the project config specifies a Rust backend.',
+		);
 	const ready = request('initialize', {
 		processId: process.pid,
 		rootUri: (configFile ? vscode.Uri.file(dirname(configFile)) : folder?.uri)?.toString(),
@@ -174,6 +186,12 @@ export async function activate(context: vscode.ExtensionContext) {
 			phpLanguageServerFallback: phpBackend && {
 				...phpBackend,
 				settings: { intelephense: JSON.parse(JSON.stringify(intelephense)) },
+			},
+			rustLanguageServerFallback: rustBackend && {
+				...rustBackend,
+				// The editor's rust-analyzer settings, such as cargo features, apply here too.
+				initializationOptions: JSON.parse(JSON.stringify(rustAnalyzer)),
+				settings: { 'rust-analyzer': JSON.parse(JSON.stringify(rustAnalyzer)) },
 			},
 		},
 	}).then(() => {
