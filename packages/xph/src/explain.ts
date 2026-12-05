@@ -1,0 +1,281 @@
+import type { Diagnostic } from './types.js';
+
+/**
+ * Stable codes and fix hints for diagnostics, so tools and coding agents can act on them.
+ * Messages are matched here rather than tagged at each site: the compiler's messages stay the
+ * single source of wording, and tests assert that each rule still matches its message.
+ * Hints mostly target habits carried over from Astro, whose syntax xph shares.
+ */
+interface Rule {
+	code: string;
+	match: RegExp;
+	/** A fix hint; `text` is the source the diagnostic covers, `source` the whole component. */
+	hint?: (text: string, source: string, match: RegExpExecArray) => string | undefined;
+}
+
+const PROPS =
+	'Declare inputs with `export interface Props { … }` and read them as `props.name` in the template.';
+const SERVER =
+	'Request-time work goes in a `<script is:server>` block typed by `export interface Server { … }`, read as `server.name`.';
+const TEMPLATE_CALLS =
+	'Template expressions can call only `.map()` on arrays, declared `Server` methods, frontmatter helpers with build-time arguments, and `xph.slots.render()`. Compute other values in `<script is:server>` and read them from `server`.';
+
+/** Hints for an `Astro.*` expression, keyed by the property it reads. */
+function astroHint(text: string): string {
+	const property = /^Astro\s*\.\s*(\w+)/.exec(text)?.[1];
+	switch (property) {
+		case 'props':
+			return `xph has no \`Astro\` global. ${PROPS}`;
+		case 'slots':
+			return 'xph has no `Astro` global. Use `<slot />`, `<slot name="…" />`, or `xph.slots.render(name)`.';
+		case 'self':
+			return 'xph has no `Astro` global. Render the current component with `<xph.self … />`.';
+		case 'glob':
+			return 'xph has no `Astro` global. Import modules in the frontmatter instead; it runs at build time.';
+		default:
+			return `xph has no \`Astro\` global. ${SERVER}`;
+	}
+}
+
+const DIRECTIVES =
+	'Supported directives: `class:list`, `set:html`, `set:text`, `is:server`, `is:inline`, `is:global`, and `slot`.';
+
+const rules: Rule[] = [
+	// TypeScript, matched by code; the hint depends on the name.
+	{
+		code: 'TS2304',
+		match: /^Cannot find name '([^']+)'\./,
+		hint: (_text, _source, m) => {
+			const name = m[1];
+			if (name === 'Astro') return astroHint(_text);
+			if (name === 'Props' || name === 'Server')
+				return `Declare it in the frontmatter: \`export interface ${name} { … }\`.`;
+			if (name === '$props' || name.startsWith('$'))
+				return 'PHP variables are only available inside `<script is:server>`; templates read `props.name` and `server.name`.';
+			if (/^[A-Z]/.test(name))
+				return `Import components in the frontmatter: \`import ${name} from './${name}.xph';\`. Only .xph components can be imported as components.`;
+			return `Templates read \`props.${name}\`, \`server.${name}\`, or frontmatter constants. Frontmatter runs at build time, so it cannot destructure props.`;
+		},
+	},
+	{
+		code: 'TS2339',
+		match: /^Property '([^']+)' does not exist on type '(Props|Server)'\./,
+		hint: (_text, _source, m) => `Add \`${m[1]}\` to \`export interface ${m[2]}\`.`,
+	},
+	// Component structure.
+	{ code: 'multiple-server-scripts', match: /^Only one server script is allowed per component\./ },
+	{ code: 'unterminated-server-script', match: /^Unterminated \w+ server block\./ },
+	{
+		code: 'frontmatter-destructuring',
+		match: /^Build-time constants require identifier names\./,
+		hint: (text) =>
+			/\b(?:Astro|props)\b/.test(text)
+				? `Frontmatter runs once at build time and cannot read props. ${PROPS}`
+				: 'Declare each constant with its own name, such as `const title = data.title;`.',
+	},
+	{
+		code: 'frontmatter-statement',
+		match: /^Unsupported frontmatter statement/,
+	},
+	{
+		code: 'frontmatter-literal',
+		match: /^Frontmatter constants must be literal data\./,
+		hint: () =>
+			'Literal data is strings, numbers, booleans, null, and arrays or plain objects of them. Compute request-time values in `<script is:server>`.',
+	},
+	{
+		code: 'frontmatter-error',
+		match: /^Frontmatter: /,
+		hint: (_text, _source, m) =>
+			/top-level await/i.test(m.input)
+				? `Frontmatter runs at build time and cannot use top-level await. ${SERVER}`
+				: 'Frontmatter runs in Node at build time, once per build, not per request.',
+	},
+	{ code: 'build-time-call', match: /^Build-time call: / },
+	{
+		code: 'build-time-value',
+		match:
+			/^(?:Template build-time bindings must be serializable constants|Value must be a serializable constant|Unsupported build-time value|Unsupported template binding)/,
+		hint: () =>
+			'Values the template reads from the frontmatter must be serializable data: strings, numbers, booleans, null, arrays, and plain objects.',
+	},
+	// Contracts.
+	{
+		code: 'unsupported-contract',
+		match:
+			/^(?:Unsupported contract|Unknown contract|Recursive contract|Recursive contracts|Contract |Contracts |Tuples are unsupported|Conflicting inherited contract|Unsupported contract index)/,
+		hint: () =>
+			'Props and Server types support primitives, literals, arrays, records, aliases, and unions of them. Tuples, recursive types, and classes are unsupported.',
+	},
+	{
+		code: 'server-method',
+		match:
+			/^(?:Server method|Server methods|Functions are supported only as top-level Server methods)/,
+		hint: () =>
+			'Declare methods at the top level of `Server` with typed, required parameters and an explicit return type, such as `upper(value: string): string;`.',
+	},
+	{
+		code: 'undeclared-call',
+		match: /^Only declared Server methods can be called\./,
+		hint: () => TEMPLATE_CALLS,
+	},
+	{
+		code: 'rust-unsupported-type',
+		match:
+			/^(?:Unsupported type for the Rust target|Recursive types are unsupported by the Rust target|Tuples are unsupported by the Rust target|Unions of functions are unsupported by the Rust target)/,
+	},
+	// Template expressions.
+	{
+		code: 'unsupported-expression',
+		match: /^Unsupported expression: (\w+)\./,
+		hint: (_text, _source, m) => {
+			switch (m[1]) {
+				case 'CallExpression':
+					return TEMPLATE_CALLS;
+				case 'TemplateExpression':
+				case 'NoSubstitutionTemplateLiteral':
+					return "Template literals are unsupported in templates; join strings with `+`, such as `{'Hello, ' + props.name}`.";
+				case 'ArrowFunction':
+				case 'FunctionExpression':
+					return 'Functions are allowed only as `.map()` callbacks and slot callbacks.';
+				case 'AwaitExpression':
+					return `Templates cannot await. ${SERVER}`;
+				case 'NewExpression':
+					return `Templates cannot construct objects. ${SERVER}`;
+				default:
+					return 'See `npx xph docs` for the supported template expressions.';
+			}
+		},
+	},
+	{
+		code: 'non-scalar-output',
+		match: /^Only scalar values can be (?:rendered|escaped)/,
+		hint: () =>
+			'Render strings or numbers. Render lists with `.map((item) => <li>{item}</li>)` and objects through their properties.',
+	},
+	{ code: 'string-length', match: /^String length is unsupported/, hint: () => SERVER },
+	{ code: 'string-indexing', match: /^String indexing is unsupported/, hint: () => SERVER },
+	{
+		code: 'operator',
+		match:
+			/^(?:Addition requires|This operator requires|Strict comparisons support|Unsupported binary operator|Unsupported unary operator)/,
+		hint: () =>
+			'`+` joins two strings or adds two numbers; other arithmetic and comparisons need numbers; `===`/`!==` compare scalars. Convert values in `<script is:server>`.',
+	},
+	{
+		code: 'property-access',
+		match:
+			/^(?:Unsupported property access|Dynamic property access requires|Unknown property|Property \S+ is not set)/,
+	},
+	{
+		code: 'unsupported-literal',
+		match:
+			/^(?:Unsupported array literal|Unsupported object literal|Array spreads are unsupported|Only explicit object properties are supported)/,
+	},
+	// HTML, attributes and directives.
+	{
+		code: 'unsupported-directive',
+		match: /^Unsupported directive (\S+)/,
+		hint: (_text, _source, m) => {
+			const directive = m[1];
+			if (directive.startsWith('client:'))
+				return `xph renders on the server only and has no hydration or framework components. Add browser behavior with a plain \`<script>\` in the component. ${DIRECTIVES}`;
+			if (directive === 'define:vars')
+				return `Pass data to browser scripts through \`data-*\` attributes and read them from the DOM. ${DIRECTIVES}`;
+			if (directive.startsWith('server:'))
+				return `Every component renders on the server; there are no server islands. ${DIRECTIVES}`;
+			return DIRECTIVES;
+		},
+	},
+	{ code: 'event-handler-attribute', match: /^Event-handler attributes are unsupported/ },
+	{
+		code: 'unsupported-attribute',
+		match:
+			/^(?:Unsupported attribute|Unsupported HTML attribute|Unsupported spread attribute|Unsupported asset attribute|Spread attributes require|Style requires|Style properties require|Content directives cannot be combined|Fragment only supports)/,
+	},
+	{ code: 'unsafe-url', match: /^Unsafe URL scheme/ },
+	{
+		code: 'dynamic-tag',
+		match: /^Dynamic element names must have string type\./,
+		hint: (text) =>
+			/^[A-Z]/.test(text)
+				? `To render a component, import it: \`import ${/^\w+/.exec(text)?.[0] ?? 'Name'} from './${/^\w+/.exec(text)?.[0] ?? 'Name'}.xph';\`.`
+				: undefined,
+	},
+	{
+		code: 'script-interpolation',
+		match: /^Runtime interpolation in scripts and styles is unsupported\./,
+		hint: () =>
+			'Pass data to browser scripts through `data-*` attributes and read them from the DOM.',
+	},
+	{ code: 'asset-in-expression', match: /^Assets inside template expressions are unsupported\./ },
+	// Components and slots.
+	{
+		code: 'component-import',
+		match: /^(?:Component imports require a default binding|Components must be \.xph files)/,
+		hint: () => 'Import components with a default binding: `import Card from "./Card.xph";`.',
+	},
+	{ code: 'circular-component', match: /^Circular component dependency/ },
+	{
+		code: 'slot',
+		match: /^(?:Slot |Slots only support)/,
+	},
+	// Build.
+	{ code: 'asset', match: /^Asset: / },
+	{ code: 'postcss', match: /^PostCSS: / },
+	{ code: 'php-check-skipped', match: /^PHP syntax validation skipped/ },
+];
+
+/** The rule for a diagnostic: TypeScript's by code, others by message. */
+function ruleFor(d: Diagnostic): { rule: Rule; match: RegExpExecArray } | undefined {
+	for (const rule of rules) {
+		if (rule.code.startsWith('TS') ? d.code !== rule.code : d.source === 'typescript') continue;
+		const match = rule.match.exec(d.message);
+		if (match) return { rule, match };
+	}
+}
+
+/**
+ * The diagnostic with a stable `code` and, when there is a known fix, a `hint`.
+ * `source` is the component's text, used to tailor hints to the code at the diagnostic.
+ */
+export function explain(d: Diagnostic, source?: string): Diagnostic {
+	if (d.hint !== undefined) return d;
+	const found = ruleFor(d);
+	if (!found) return d.code || d.source !== 'xph' ? d : { ...d, code: 'xph' };
+	const text = source?.slice(d.start, Math.max(d.end, d.start + 80)) ?? '';
+	const hint = found.rule.hint?.(text, source ?? '', found.match);
+	return {
+		...d,
+		code: d.code ?? found.rule.code,
+		...(hint ? { hint } : {}),
+	};
+}
+
+/** Every rule's code, for documentation and tests. */
+export const diagnosticCodes = rules.map((rule) => rule.code);
+
+/** xph errors that follow from a TypeScript error at the same place, such as an unresolved name. */
+const FOLLOW_ON =
+	/^(?:Only scalar values can be rendered|Dynamic element names must have string type)/;
+
+/**
+ * Explain each diagnostic and drop follow-on xph errors at the place of a TypeScript error,
+ * which says why the value has no usable type.
+ */
+export function explainAll(
+	diagnostics: Diagnostic[],
+	sourceOf: (d: Diagnostic) => string | undefined,
+): Diagnostic[] {
+	const typeErrors = new Set(
+		diagnostics.filter((d) => d.source === 'typescript').map((d) => `${d.filename}:${d.start}`),
+	);
+	return diagnostics
+		.filter(
+			(d) =>
+				d.source !== 'xph' ||
+				!FOLLOW_ON.test(d.message) ||
+				!typeErrors.has(`${d.filename}:${d.start}`),
+		)
+		.map((d) => explain(d, sourceOf(d)));
+}

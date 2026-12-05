@@ -221,6 +221,7 @@ export abstract class Expressions {
 				message: ts.flattenDiagnosticMessageText(d.messageText, '\n'),
 				severity: 'error',
 				source: 'typescript',
+				code: `TS${d.code}`,
 				start: m ? m.sourceStart + d.start! - m.generatedStart : 0,
 				end: m
 					? Math.min(m.sourceEnd, m.sourceStart + d.start! - m.generatedStart + (d.length ?? 1))

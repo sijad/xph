@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodeHTML } from 'entities';
 import { createHighlighter } from 'shiki';
+import { llmsFull } from './llms-full.mjs';
 import { renderReference } from './reference.mjs';
 
 export const referencePath = resolve(import.meta.dirname, '../docs/reference.md');
@@ -79,6 +80,7 @@ export async function buildWebsite({
 			].map((file) => copyFile(resolve(sourceDir, file), resolve(outDir, file))),
 		);
 		await writeFile(resolve(outDir, 'index.html'), html);
+		await writeFile(resolve(outDir, 'llms-full.txt'), await llmsFull({ referenceFile }));
 		return { outDir, count };
 	} finally {
 		highlighter.dispose();

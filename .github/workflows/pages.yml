@@ -6,6 +6,11 @@ on:
     paths:
       - 'website/**'
       - 'scripts/build-website.mjs'
+      - 'scripts/llms-full.mjs'
+      - 'scripts/reference.mjs'
+      - 'docs/**'
+      - 'packages/xph/README.md'
+      - 'packages/xph-wordpress/README.md'
       - 'packages/vscode/syntaxes/xph.tmLanguage.json'
       - 'package.json'
       - 'pnpm-lock.yaml'

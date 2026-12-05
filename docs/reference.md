@@ -565,3 +565,93 @@ from the DOM. Runtime interpolation inside scripts and styles is unsupported.
 	if (el) el.textContent = 'Hello, ' + el.dataset.name;
 </script>
 ```
+
+## Differences from Astro
+
+### Props and build-time frontmatter
+
+Frontmatter runs once at build time, not on each request, so it cannot read
+props or the request. There is no `Astro` global: read inputs as `props.name`
+in the template, and don't destructure them in the frontmatter.
+
+```astro
+---
+export interface Props {
+	title: string;
+}
+// Runs at build time: no props, no request.
+const site = 'xph';
+---
+
+<h1>{props.title} · {site}</h1>
+```
+
+### Request-time data
+
+Instead of `Astro.request`, `Astro.cookies`, or `await fetch()` in the
+frontmatter, do request-time work in a `<script is:server>` block in PHP or
+Rust and read its result through `server`.
+
+```astro
+---
+export interface Server {
+	user: string | null;
+}
+---
+
+<script is:server>
+	return ['user' => $_SESSION['user'] ?? null];
+</script>
+
+<p>{server.user ?? 'Guest'}</p>
+```
+
+### Template expressions
+
+Templates support a fixed set of expressions, not arbitrary JavaScript.
+Method calls other than `.map()`, such as `.toUpperCase()`, `.filter()`, or
+`.join()`, and template literals are rejected. Compute such values in the
+server block, or declare a `Server` method and call it.
+
+```astro
+---
+export interface Props {
+	tags: string[];
+}
+export interface Server {
+	tagList: string;
+}
+---
+
+<script is:server>
+	return ['tagList' => implode(', ', $props['tags'])];
+</script>
+
+<p>Tags: {server.tagList}</p>
+```
+
+### Browser behavior
+
+Components render on the server only. There are no `client:*` directives,
+islands, `define:vars`, or React, Vue, and Svelte components. Write browser
+code in a plain `<script>` and pass it data through `data-*` attributes.
+
+```astro
+<button data-count={3}>Count</button>
+<script>
+	for (const button of document.querySelectorAll<HTMLElement>('[data-count]'))
+		button.addEventListener('click', () => console.log(button.dataset.count));
+</script>
+```
+
+### Pages and routing
+
+xph has no routing, `getStaticPaths`, `Astro.glob`, or content collections.
+Your PHP or Rust application picks a component for each request and renders it
+with props.
+
+```php
+<?php
+$renderer = \Xph\renderer(['Post']);
+echo $renderer->render('Post', ['title' => $post->title]);
+```

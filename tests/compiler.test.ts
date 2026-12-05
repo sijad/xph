@@ -717,6 +717,7 @@ it('rejects additional server scripts at their opening tags', async () => {
 			message: 'Only one server script is allowed per component.',
 			severity: 'error',
 			source: 'xph',
+			code: 'multiple-server-scripts',
 			start,
 			end: source.indexOf('>', start) + 1,
 		})),

@@ -26,6 +26,7 @@ import {
 	type CompileResult,
 	type Config,
 	type IR,
+	explain,
 } from 'xph';
 type Document = {
 	text: string;
@@ -307,12 +308,15 @@ export class LanguageServer {
 	}
 	private publish(uri: string, doc: Document, result: CompileResult) {
 		this.publishDiagnostics(uri, doc, [
-			...result.diagnostics.map((d) => ({
-				range: { start: position(doc.text, d.start), end: position(doc.text, d.end) },
-				severity: d.severity === 'error' ? 1 : 2,
-				source: d.source,
-				message: d.message,
-			})),
+			...result.diagnostics
+				.map((d) => explain(d, doc.text))
+				.map((d) => ({
+					range: { start: position(doc.text, d.start), end: position(doc.text, d.end) },
+					severity: d.severity === 'error' ? 1 : 2,
+					source: d.source,
+					...(d.code && d.code !== 'xph' ? { code: d.code } : {}),
+					message: d.hint ? `${d.message}\n${d.hint}` : d.message,
+				})),
 			...(doc.serverDiagnostics ?? []),
 		]);
 	}

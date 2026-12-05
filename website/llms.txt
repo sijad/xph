@@ -19,8 +19,28 @@ escaped by default. Register page components before calling the renderer's
 
 The syntax reference is the authoritative guide to supported syntax and behavior.
 
+xph looks like Astro but is not Astro. Frontmatter runs once at build time and cannot
+read props or the request; there is no `Astro` global, so templates read `props.name`;
+request-time data comes from `<script is:server>` as `server.name`; templates support a
+fixed set of expressions (no `.filter()`, `.join()` or template literals); and there is no
+hydration or `client:*` directive. In a project, `npx xph docs` prints the docs for the
+installed version, `npx xph check --format=json` reports diagnostics with codes and fix
+hints, `npx xph components` lists each component's props, server data and slots, and
+`npx xph init` (or `npx xph-wordpress init`) writes an AGENTS.md with these rules.
+
+xph looks like Astro but is not Astro. Frontmatter runs once at build time and cannot
+read props or the request; there is no `Astro` global, so templates read `props.name`;
+request-time data comes from `<script is:server>` as `server.name`; templates support a
+fixed set of expressions (no `.filter()`, `.join()` or template literals); and there is no
+hydration or `client:*` directive. In a project, `npx xph docs` prints the docs for the
+installed version, `npx xph check --format=json` reports diagnostics with codes and fix
+hints, `npx xph components` lists each component's props, server data and slots, and
+`npx xph init` (or `npx xph-wordpress init`) writes an AGENTS.md with these rules.
+
 ## Documentation
 
+- [Full documentation](https://xph.js.org/llms-full.txt): Getting started, the syntax reference, the Rust guide and the WordPress guide in one file.
+- [Full documentation](https://xph.js.org/llms-full.txt): Getting started, the syntax reference, the Rust guide and the WordPress guide in one file.
 - [Getting started](https://raw.githubusercontent.com/sijad/xph/main/packages/xph/README.md): Installation, component example, build configuration, and PHP rendering.
 - [Syntax reference](https://raw.githubusercontent.com/sijad/xph/main/docs/reference.md): Component data, expressions, control flow, composition, styles, and scripts.
 - [Rust guide](https://raw.githubusercontent.com/sijad/xph/main/docs/rust.md): Rust target setup, `build.rs`, rendering, server blocks, and type mapping.

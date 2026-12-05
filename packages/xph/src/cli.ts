@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Must stay the first import: it enables the compile cache before TypeScript loads.
 import './compile-cache.js';
-import { existsSync, realpathSync } from 'node:fs';
-import { dirname, resolve, sep } from 'node:path';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { dirname, relative, resolve, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -15,45 +15,77 @@ import {
 } from './build.js';
 import { check } from './check.js';
 import { findConfig, loadConfig } from './config.js';
+import { readDocs } from './docs.js';
+import { init, type ScaffoldResult } from './init.js';
+import { formatComponents, inspectComponents } from './inspect.js';
+import { formatDiagnostic, jsonReport } from './report.js';
 import { reportCargo } from './rust/cargo.js';
 import { diagnosticLocation } from './source.js';
 import type { Config, Diagnostic } from './types.js';
+const USAGE = `Usage:
+  xph build [config.ts] [--format=json] [--skip-php-check] [--out-dir=<dir>] [--cargo]
+  xph dev [config.ts] [--skip-php-check]
+  xph check [config.ts] [file.xph…] [--format=json]
+  xph components [config.ts] [--format=json]
+  xph init [directory] [--target=php|rust]
+  xph docs [reference|start|rust|all]
+  xph lsp [config.ts]`;
+
+function usage(): never {
+	throw new Error(USAGE);
+}
+
 function report(diagnostics: Diagnostic[]) {
 	const sources = new Map<string, string | undefined>();
-	for (const d of diagnostics)
-		console.error(`${diagnosticLocation(d, sources)}: ${d.source}: ${d.message}`);
+	for (const d of diagnostics) console.error(formatDiagnostic(d, sources));
 	return diagnostics.some((d) => d.severity === 'error');
 }
+
+const commands = ['build', 'dev', 'check', 'components', 'init', 'docs', 'lsp'];
+
 async function main() {
 	const command = process.argv[2] ?? 'build';
 	const args = process.argv.slice(3);
-	const compactPHP = args.includes('--compact-php')
-		? true
-		: args.includes('--no-compact-php')
-			? false
-			: undefined;
-	const skipPhpCheck = args.includes('--skip-php-check');
-	// Overrides the config's outDir, as xph::build does to build into cargo's OUT_DIR.
-	const outDirArg = args.find((arg) => arg.startsWith('--out-dir='))?.slice('--out-dir='.length);
-	// Machine output for Cargo build scripts: rerun-if-changed lines and warnings on stdout.
-	const cargo = args.includes('--cargo');
+	if (command === '--help' || command === '-h' || command === 'help') {
+		console.log(USAGE);
+		return;
+	}
+	if (!commands.includes(command)) usage();
+	const flags = new Map<string, string | true>();
+	for (const arg of args.filter((arg) => arg.startsWith('--'))) {
+		const [name, ...value] = arg.slice(2).split('=');
+		flags.set(name, value.length ? value.join('=') : true);
+	}
+	const allowed: Record<string, string[]> = {
+		build: ['skip-php-check', 'compact-php', 'no-compact-php', 'out-dir', 'cargo', 'format'],
+		dev: ['skip-php-check', 'compact-php', 'no-compact-php'],
+		check: ['format'],
+		components: ['format'],
+		init: ['target'],
+		docs: [],
+		lsp: [],
+	};
+	if ([...flags.keys()].some((flag) => !allowed[command].includes(flag))) usage();
+	const format = flags.get('format');
+	if (format !== undefined && format !== 'json' && format !== 'text') usage();
+	const json = format === 'json';
 	const paths = args.filter((arg) => !arg.startsWith('--'));
-	if (
-		paths.length > 1 ||
-		args.some(
-			(arg) =>
-				arg.startsWith('--') &&
-				!['--skip-php-check', '--compact-php', '--no-compact-php', '--cargo'].includes(arg) &&
-				!arg.startsWith('--out-dir='),
-		) ||
-		outDirArg === '' ||
-		(skipPhpCheck && command !== 'build' && command !== 'dev') ||
-		((outDirArg !== undefined || cargo) && command !== 'build')
-	)
-		throw new Error(
-			'Usage: xph build [config.ts] [--skip-php-check] [--out-dir=<dir>] [--cargo] | xph dev [config.ts] [--skip-php-check] | xph <check|lsp> [config.ts]',
-		);
+
+	if (command === 'docs') {
+		if (paths.length > 1) usage();
+		process.stdout.write(readDocs(paths[0]));
+		return;
+	}
+	if (command === 'init') {
+		const target = flags.get('target') ?? 'php';
+		if (paths.length > 1 || (target !== 'php' && target !== 'rust')) usage();
+		const directory = resolve(paths[0] ?? '.');
+		const result = await init(directory, { target });
+		console.log(describeInit(directory, result, target));
+		return;
+	}
 	if (command === 'lsp') {
+		if (paths.length > 1) usage();
 		const { start } = await import('./lsp.js');
 		const path = configPath(paths[0]);
 		let config: Config = { srcDir: 'src' };
@@ -65,30 +97,130 @@ async function main() {
 		start(process.stdin, process.stdout, config);
 		return;
 	}
-	if (!['build', 'dev', 'check'].includes(command))
-		throw new Error('Usage: xph <build|dev|check|lsp> [config.ts]');
-	const path = configPath(paths[0]);
-	const loaded = await loadConfig(path);
-	const config = outDirArg === undefined ? loaded : { ...loaded, outDir: resolve(outDirArg) };
-	if (command === 'check') {
-		if (report(await check(config))) process.exitCode = 1;
-		return;
-	}
-	if (command === 'dev') return develop(config, path, { skipPhpCheck, compactPHP });
+
+	// check takes component files to report on; other commands take only a config.
+	const files = command === 'check' ? paths.filter((path) => path.endsWith('.xph')) : [];
+	const configs = paths.filter((path) => !files.includes(path));
+	if (configs.length > 1) usage();
+	const outDirArg = flags.get('out-dir');
+	if (outDirArg === true || outDirArg === '') usage();
+	const compactPHP = flags.has('compact-php')
+		? true
+		: flags.has('no-compact-php')
+			? false
+			: undefined;
+	const skipPhpCheck = flags.has('skip-php-check');
+	// Machine output for Cargo build scripts: rerun-if-changed lines and warnings on stdout.
+	const cargo = flags.has('cargo');
+	const path = configPath(configs[0]);
+
 	try {
+		const loaded = await loadConfig(path);
+		const config = outDirArg === undefined ? loaded : { ...loaded, outDir: resolve(outDirArg) };
+		if (command === 'dev') return await develop(config, path, { skipPhpCheck, compactPHP });
+		if (command === 'components') {
+			const { components, diagnostics } = await inspectComponents(config);
+			if (json) process.stdout.write(jsonReport(diagnostics, { components }));
+			else {
+				if (components.length) console.log(formatComponents(components));
+				else
+					console.log(
+						'No components found in ' + resolve(config.root ?? '.', config.srcDir ?? 'src'),
+					);
+				report(diagnostics);
+			}
+			if (diagnostics.some((d) => d.severity === 'error')) process.exitCode = 1;
+			return;
+		}
+		if (command === 'check') {
+			let diagnostics = await check(config);
+			if (files.length) {
+				const wanted = new Set(files.map((file) => resolve(file)));
+				// Project-level diagnostics have no file and always show.
+				diagnostics = diagnostics.filter((d) => !d.filename || wanted.has(d.filename));
+			}
+			const failed = diagnostics.some((d) => d.severity === 'error');
+			if (json) process.stdout.write(jsonReport(diagnostics));
+			else {
+				report(diagnostics);
+				if (!diagnostics.length) console.error('No problems found.');
+			}
+			if (failed) process.exitCode = 1;
+			return;
+		}
 		const result = await build(config, { skipPhpCheck, compactPHP });
 		if (cargo) return reportCargo(config, path, result, xphFiles());
-		const failed = report(result.diagnostics);
-		console.error(
-			failed
-				? 'Build failed.'
-				: `Compiled ${result.compiled} of ${result.components.size} components in ${result.outDir}`,
-		);
+		const failed = result.diagnostics.some((d) => d.severity === 'error');
+		if (json)
+			process.stdout.write(
+				jsonReport(result.diagnostics, {
+					compiled: result.compiled,
+					components: result.components.size,
+					outDir: result.outDir,
+				}),
+			);
+		else {
+			report(result.diagnostics);
+			console.error(
+				failed
+					? 'Build failed.'
+					: `Compiled ${result.compiled} of ${result.components.size} components in ${result.outDir}`,
+			);
+		}
 		if (failed) process.exitCode = 1;
 	} catch (e) {
-		console.error((e as Error).message);
+		if (!json) throw e;
+		// Configuration and project errors, such as a missing config, in the same shape.
+		process.stdout.write(
+			jsonReport([
+				{ message: (e as Error).message, severity: 'error', source: 'xph', start: 0, end: 0 },
+			]),
+		);
 		process.exitCode = 1;
 	}
+}
+
+function readIfExists(file: string) {
+	try {
+		return readFileSync(file, 'utf8');
+	} catch {
+		return '';
+	}
+}
+
+/** What init did, and what to do next. */
+function describeInit(directory: string, result: ScaffoldResult, target: 'php' | 'rust') {
+	const fromHere = relative(process.cwd(), directory);
+	const where = fromHere.startsWith('..') ? directory : fromHere || '.';
+	const lines: string[] = [];
+	for (const file of result.created) lines.push(`  created  ${file}`);
+	for (const file of result.updated) lines.push(`  updated  ${file}`);
+	for (const file of result.skipped) lines.push(`  kept     ${file} (already exists)`);
+	const cd = where === '.' ? [] : [`cd ${where}`];
+	const next =
+		target === 'rust'
+			? [
+					...cd,
+					'npm install',
+					...(!/^\s*xph\s*=/m.test(readIfExists(resolve(directory, 'Cargo.toml')))
+						? [
+								'# add to Cargo.toml:',
+								`#   [dependencies] xph = "0.1.1"`,
+								`#   [build-dependencies] xph = { version = "0.1.1", features = ["build"] }`,
+							]
+						: []),
+					...(!['src/main.rs', 'src/lib.rs'].some((file) =>
+						readIfExists(resolve(directory, file)).includes('/xph.rs"'),
+					)
+						? [
+								'# declare the components in your crate root:',
+								'#   include!(concat!(env!("OUT_DIR"), "/xph.rs"));',
+							]
+						: []),
+					'cargo run',
+				]
+			: [...cd, 'npm install', 'npx xph build', 'npm run serve   # http://localhost:8080'];
+	return `${lines.join('\n')}\n\nNext:\n${next.map((line) => '  ' + line).join('\n')}`;
 }
 
 /** The running xph package's code directory and its package.json, for Cargo to watch. */
@@ -132,7 +264,7 @@ async function develop(config: Config, path: string, options: BuildOptions) {
 			const errors: string[] = [];
 			for (const d of result.diagnostics) {
 				const location = diagnosticLocation(d, sources);
-				const message = `${location.startsWith(root + sep) ? location.slice(root.length + 1) : location} ${d.message}`;
+				const message = `${location.startsWith(root + sep) ? location.slice(root.length + 1) : location} ${d.message}${d.hint ? `\n  hint: ${d.hint}` : ''}`;
 				if (d.severity === 'error') errors.push(message);
 				else logger.warn(message);
 			}

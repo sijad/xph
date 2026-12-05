@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 import { writeFile } from 'node:fs/promises';
-import { resolve, sep } from 'node:path';
+import { relative, resolve, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { createLogger, dev, inside } from './dev.js';
 import {
 	diagnosticLocation,
 	findConfig,
+	jsonReport,
 	loadConfig,
 	stylesOnly as stylesOnlyBuild,
 	type Diagnostic,
 } from 'xph';
 import { build, createBuilder, type Config, type Result } from './build.js';
+import { init } from './init.js';
 
 const logger = createLogger('xph-wordpress');
 
@@ -22,18 +24,49 @@ const stylesOnly = (before: Result, after: Result) =>
 async function main() {
 	const [command = 'build', ...args] = process.argv.slice(2);
 	const skipPhpCheck = args.includes('--skip-php-check');
+	const json = args.includes('--format=json');
+	const theme = !args.includes('--blocks');
+	const allowed: Record<string, string[]> = {
+		build: ['--skip-php-check'],
+		dev: ['--skip-php-check'],
+		check: ['--format=json', '--format=text'],
+		init: ['--blocks'],
+	};
 	const paths = args.filter((arg) => !arg.startsWith('--'));
+	// check takes component files to report on; other commands take only a config.
+	const files = command === 'check' ? paths.filter((path) => path.endsWith('.xph')) : [];
+	const configs = paths.filter((path) => !files.includes(path));
 	if (
-		!['build', 'dev', 'check'].includes(command) ||
-		paths.length > 1 ||
-		args.some((arg) => arg.startsWith('--') && arg !== '--skip-php-check') ||
-		(skipPhpCheck && command === 'check')
+		!Object.hasOwn(allowed, command) ||
+		configs.length > 1 ||
+		args.some((arg) => arg.startsWith('--') && !allowed[command].includes(arg))
 	)
 		throw new Error(
-			'Usage: xph-wordpress <build|dev> [config.ts] [--skip-php-check] | xph-wordpress check [config.ts]',
+			'Usage: xph-wordpress <build|dev> [config.ts] [--skip-php-check] | xph-wordpress check [config.ts] [file.xph…] [--format=json] | xph-wordpress init [directory] [--blocks]',
 		);
-	const path = paths[0]
-		? resolve(paths[0])
+	if (command === 'init') {
+		const directory = resolve(configs[0] ?? '.');
+		const result = await init(directory, theme ? 'theme' : 'blocks');
+		for (const file of result.created) console.log(`  created  ${file}`);
+		for (const file of result.updated) console.log(`  updated  ${file}`);
+		for (const file of result.skipped) console.log(`  kept     ${file} (already exists)`);
+		const where = relative(process.cwd(), directory);
+		console.log(
+			`\nNext:\n${[
+				...(where ? [`cd ${where.startsWith('..') ? directory : where}`] : []),
+				'npm install',
+				'npx xph-wordpress dev',
+				theme
+					? '# point outDir in xph.config.ts at wp-content/themes/<name>, then activate the theme;\n  # install ACF for the Landing Page template fields'
+					: '# put this directory in wp-content/plugins, then activate the plugin',
+			]
+				.map((line) => '  ' + line)
+				.join('\n')}`,
+		);
+		return;
+	}
+	const path = configs[0]
+		? resolve(configs[0])
 		: (findConfig(process.cwd()) ?? resolve('xph.config.ts'));
 	let config = await loadConfig(path);
 	const root = resolve(config.root ?? '.');
@@ -46,7 +79,7 @@ async function main() {
 		const errors: string[] = [];
 		for (const d of diagnostics) {
 			const location = diagnosticLocation(d, sources);
-			const message = `${location.startsWith(root + sep) ? location.slice(root.length + 1) : location} ${d.message}`;
+			const message = `${location.startsWith(root + sep) ? location.slice(root.length + 1) : location} ${d.message}${d.code && d.code !== 'xph' ? ` [${d.code}]` : ''}${d.hint ? `\n  hint: ${d.hint}` : ''}`;
 			if (d.severity === 'error') errors.push(message);
 			else logger.warn(message);
 		}
@@ -59,6 +92,16 @@ async function main() {
 	if (command !== 'dev') {
 		const started = performance.now();
 		const result = await build(config, { write: command !== 'check', skipPhpCheck });
+		if (files.length) {
+			const wanted = new Set(files.map((file) => resolve(file)));
+			// Project-level diagnostics have no file and always show.
+			result.diagnostics = result.diagnostics.filter((d) => !d.filename || wanted.has(d.filename));
+		}
+		if (json) {
+			process.stdout.write(jsonReport(result.diagnostics));
+			if (result.diagnostics.some((d) => d.severity === 'error')) process.exitCode = 1;
+			return;
+		}
 		const errors = report(result.diagnostics);
 		if (errors) {
 			logger.error(errors);

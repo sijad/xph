@@ -53,6 +53,7 @@ export function checkBrowser(code: string, filename: string, offset: number): Di
 			message: ts.flattenDiagnosticMessageText(d.messageText, '\n'),
 			severity: 'error',
 			source: 'typescript',
+			code: `TS${d.code}`,
 			start: offset + (d.start ?? 0),
 			end: offset + (d.start ?? 0) + (d.length ?? 1),
 		}),

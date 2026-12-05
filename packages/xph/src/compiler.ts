@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { parseTemplate, templateChildren, type TemplateNode, type TemplateRoot } from './astro.js';
 import { evaluateBuildTime } from './build-time.js';
+import { explainAll } from './explain.js';
 import { serializable } from './literal.js';
 import { emptyContract } from './contracts.js';
 import { addInputs, hash, type CompileContext } from './context.js';
@@ -32,7 +33,9 @@ export async function compile(
 	source: string,
 	options: CompileOptions = {},
 ): Promise<CompileResult> {
-	return finish(await prepare(source, options));
+	const result = await finish(await prepare(source, options));
+	result.diagnostics = explainAll(result.diagnostics, () => source);
+	return result;
 }
 
 /** A component compiled up to its type check: stages 1–2 and its virtual TypeScript file. */

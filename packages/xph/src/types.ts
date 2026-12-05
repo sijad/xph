@@ -6,6 +6,10 @@ export interface Diagnostic {
 	end: number;
 	source: 'xph' | 'typescript' | 'php';
 	filename?: string;
+	/** A stable identifier, such as `TS2304` or `unsupported-directive`. */
+	code?: string;
+	/** How to fix it, when xph knows. */
+	hint?: string;
 }
 export interface Mapping {
 	generatedStart: number;

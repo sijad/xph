@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import type { BuildResult } from '../build.js';
-import { diagnosticLocation } from '../source.js';
+import { formatDiagnostic } from '../report.js';
 import type { Config } from '../types.js';
 
 /**
@@ -27,7 +27,7 @@ export function reportCargo(
 	const sources = new Map<string, string | undefined>();
 	const errors: string[] = [];
 	for (const d of result.diagnostics) {
-		const message = `${diagnosticLocation(d, sources)}: ${d.source}: ${d.message}`;
+		const message = formatDiagnostic(d, sources);
 		if (d.severity === 'error') errors.push(message);
 		// One warning per line: Cargo ends a directive at the newline.
 		else lines.push(...message.split('\n').map((line) => `cargo::warning=${line}`));

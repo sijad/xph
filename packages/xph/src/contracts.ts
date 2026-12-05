@@ -198,3 +198,36 @@ export function phpLiteral(value: unknown): string {
 		);
 	throw new Error('Value must be a serializable constant.');
 }
+/** A contract as a TypeScript type, for listings such as `xph components`. */
+export function typeScriptType(type: Contract): string {
+	const key = (name: string) => (/^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name));
+	const inner = (t: Contract) =>
+		t.kind === 'union' || t.kind === 'function' ? `(${typeScriptType(t)})` : typeScriptType(t);
+	switch (type.kind) {
+		case 'string':
+			return type.pattern ?? 'string';
+		case 'number':
+		case 'boolean':
+		case 'null':
+			return type.kind;
+		case 'literal':
+			return typeof type.value === 'string'
+				? `'${type.value.replaceAll("'", "\\'")}'`
+				: String(type.value);
+		case 'array':
+			return `${inner(type.element)}[]`;
+		case 'union':
+			return type.types.map(typeScriptType).join(' | ');
+		case 'function':
+			return `(${type.parameters.map((p) => `${p.name}: ${typeScriptType(p.type)}`).join(', ')}) => ${typeScriptType(type.returns)}`;
+		case 'object': {
+			const fields = Object.entries(type.fields).map(([name, field]) =>
+				field.type.kind === 'function'
+					? `${key(name)}(${field.type.parameters.map((p) => `${p.name}: ${typeScriptType(p.type)}`).join(', ')}): ${typeScriptType(field.type.returns)}`
+					: `${key(name)}${field.optional ? '?' : ''}: ${typeScriptType(field.type)}`,
+			);
+			if (type.index) fields.push(`[key: ${type.index.key}]: ${typeScriptType(type.index.value)}`);
+			return fields.length ? `{ ${fields.join('; ')} }` : '{}';
+		}
+	}
+}

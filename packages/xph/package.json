@@ -1,7 +1,7 @@
 {
 	"name": "xph",
 	"version": "0.1.7",
-	"description": "Typed components compiled to PHP",
+	"description": "Typed Astro-like components compiled to PHP or Rust",
 	"homepage": "https://xph.js.org/",
 	"license": "MIT",
 	"repository": {
@@ -29,7 +29,7 @@
 		"registry": "https://registry.npmjs.org/"
 	},
 	"scripts": {
-		"build": "node ../../scripts/clean.mjs && tsc -p tsconfig.json && node ../../scripts/bundle-lsp.mjs && node ../../scripts/bundle-dev.mjs"
+		"build": "node ../../scripts/clean.mjs && tsc -p tsconfig.json && node ../../scripts/bundle-lsp.mjs && node ../../scripts/bundle-dev.mjs && node ../../scripts/copy-docs.mjs"
 	},
 	"dependencies": {
 		"@astrojs/compiler-rs": "^0.5.2",

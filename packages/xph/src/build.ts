@@ -6,6 +6,7 @@ import { compile, finish, prepare, type Prepared } from './compiler.js';
 import { SharedExpressionPrograms } from './typescript-host.js';
 import { bundleInputs, cssPlugin, errorInputs } from './bundle.js';
 import { componentImports, type ComponentBinding } from './components.js';
+import { explainAll } from './explain.js';
 import type { Manifest } from './target.js';
 import { targetOf } from './targets.js';
 import type { CompileResult, Config, Diagnostic, Target } from './types.js';
@@ -336,6 +337,11 @@ async function buildProject(
 			diagnostics.push(...checked.map((d) => ({ ...d, filename: file })));
 		}
 	}
+	diagnostics.splice(
+		0,
+		diagnostics.length,
+		...explainAll(diagnostics, (d) => (d.filename ? sourceText.get(d.filename) : undefined)),
+	);
 	if (options.write === false || diagnostics.some((d) => d.severity === 'error'))
 		return {
 			compiled,

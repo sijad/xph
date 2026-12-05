@@ -5,3 +5,4 @@ Allow: /
 Sitemap: https://xph.js.org/sitemap.xml
 
 # AI-readable project overview: https://xph.js.org/llms.txt
+# Full documentation in one file: https://xph.js.org/llms-full.txt

@@ -14,6 +14,25 @@ export {
 	extractServerScript,
 } from './source.js';
 export { targetOf } from './targets.js';
+export { explain, diagnosticCodes } from './explain.js';
+export {
+	formatDiagnostic,
+	diagnosticRecords,
+	jsonReport,
+	type DiagnosticRecord,
+} from './report.js';
+export { inspectComponents, formatComponents, type ComponentInfo } from './inspect.js';
+export { readDocs, docTopics } from './docs.js';
+export {
+	init,
+	scaffold,
+	agentsGuide,
+	xphVersion,
+	packageVersion,
+	type ScaffoldOptions,
+	type ScaffoldResult,
+	type AgentsGuideOptions,
+} from './init.js';
 export { outDirOf } from './build.js';
 export { moduleName as rustModuleName } from './rust/types.js';
 export { SERVER_BLOCK_END, SERVER_BLOCK_START } from './rust/emit.js';

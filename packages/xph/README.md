@@ -1,22 +1,32 @@
 # xph
 
-Typed Astro-like components compiled to PHP, CSS, and JavaScript. Build with Node.js;
-run on PHP without Node.js in production.
+Typed Astro-like components compiled to PHP or Rust, with scoped CSS and bundled
+JavaScript. Build with Node.js; render from PHP or Rust without Node.js in production.
 
-[Website](https://xph.js.org/) · [Syntax reference](https://github.com/sijad/xph/blob/main/docs/reference.md) · [WordPress integration](https://www.npmjs.com/package/xph-wordpress) · [Laravel integration](https://github.com/sijad/xph-laravel)
+[Website](https://xph.js.org/) · [Syntax reference](https://github.com/sijad/xph/blob/main/docs/reference.md) · [Rust guide](https://github.com/sijad/xph/blob/main/docs/rust.md) · [WordPress integration](https://www.npmjs.com/package/xph-wordpress) · [Laravel integration](https://github.com/sijad/xph-laravel)
 
 ## Get started
 
 ```sh
-npm install --save-dev xph
+npx xph init                # PHP project
+npx xph init --target=rust  # Rust crate
+npx xph-wordpress init      # WordPress theme; --blocks for a blocks plugin
 ```
 
-Create `src/Page.xph`:
+`init` creates a working project (or adds xph to an existing one without overwriting files)
+and an `AGENTS.md` for coding agents. The sections below set up the same projects by hand.
+
+## Components
+
+A component declares its inputs as `Props`. Request-time work goes in a
+`<script is:server>` block, written in the target's language, which returns the data
+described by `Server`:
 
 ```astro
 ---
 export interface Props {
   title: string;
+  items: string[];
 }
 export interface Server {
   heading: string;
@@ -24,20 +34,41 @@ export interface Server {
 ---
 
 <script is:server>
-    return ['heading' => strtoupper($props['title'])];
+  return ['heading' => strtoupper($props['title'])];
 </script>
 
 <h1>{server.heading}</h1>
-<slot />
+<ul>
+  {props.items.map((item) => <li>{item}</li>)}
+</ul>
 
 <style>
   h1 { color: navy; }
 </style>
 ```
 
-## Build and render
+On the Rust target, the server block is the body of a Rust function that receives
+`props: &Props` and returns `Server`:
 
-Create `xph.config.ts`:
+```astro
+<script is:server>
+  Server {
+    heading: props.title.to_uppercase(),
+  }
+</script>
+```
+
+Templates, styles and browser scripts are the same on both targets and render the same
+HTML. The [syntax reference](https://github.com/sijad/xph/blob/main/docs/reference.md)
+covers them.
+
+## Render with PHP
+
+```sh
+npm install --save-dev xph
+```
+
+Put the component in `src/Page.xph` and create `xph.config.ts`:
 
 ```ts
 export default {
@@ -47,11 +78,8 @@ export default {
 };
 ```
 
-```sh
-npx xph build
-```
-
-Create `public/index.php`:
+Run `npx xph build`, or `npx xph dev` to rebuild on changes, then create
+`public/index.php`:
 
 ```php
 <?php
@@ -66,7 +94,7 @@ $renderer = \Xph\renderer(['Page']);
     <?php echo $renderer->styles(); ?>
 </head>
 <body>
-    <?php echo $renderer->render('Page', ['title' => 'Hello from xph']); ?>
+    <?php echo $renderer->render('Page', ['title' => 'Hello', 'items' => ['One', 'Two']]); ?>
     <?php echo $renderer->scripts(); ?>
 </body>
 </html>
@@ -74,20 +102,80 @@ $renderer = \Xph\renderer(['Page']);
 
 Register every page component with `renderer()` before calling `styles()` so its CSS
 and component dependencies are included. Component names are relative to `srcDir`,
-without the `.xph` extension.
+without the `.xph` extension. Serve it with `php -S localhost:8080 -t public`.
+
+## Render with Rust
+
+Each component compiles to a Rust module with typed `Props` and `Server` structs, so
+`rustc` checks the props you pass and the data your server block returns.
 
 ```sh
-php -S localhost:8080 -t public
+npm install --save-dev xph
 ```
 
-Open <http://localhost:8080>. During development, run `npx xph dev` in another
-terminal to rebuild on changes.
+Put the component in `components/Page.xph` and create `xph.config.ts`:
 
-## Rust
+```ts
+export default {
+	target: 'rust',
+	srcDir: 'components',
+	assetBase: '/assets/',
+};
+```
 
-Components can also compile to Rust with typed `Props` structs, for Rust web servers:
-set `target: 'rust'` in `xph.config.ts` and add the [`xph` runtime crate](https://github.com/sijad/xph/tree/main/packages/xph-rust).
-See the [Rust guide](https://github.com/sijad/xph/blob/main/docs/rust.md).
+Add the [`xph` crate](https://github.com/sijad/xph/tree/main/packages/xph-rust), and
+compile the components on `cargo build` from a build script:
+
+```toml
+[dependencies]
+xph = "0.1.1"
+
+[build-dependencies]
+xph = { version = "0.1.1", features = ["build"] }
+```
+
+```rust
+// build.rs
+fn main() {
+    xph::build::Builder::new().build();
+}
+```
+
+```rust
+// src/main.rs
+include!(concat!(env!("OUT_DIR"), "/xph.rs")); // declares `mod views`
+
+fn main() -> xph::Result<()> {
+    let mut renderer = xph::Renderer::new(&views::MANIFEST);
+    renderer.prepare(&["Page"])?;
+    let body = renderer.render::<views::Page>(&views::page::Props {
+        title: "Hello".into(),
+        items: vec!["One".into(), "Two".into()],
+    })?;
+    println!("{}{body}{}", renderer.styles(), renderer.scripts());
+    Ok(())
+}
+```
+
+Assets are embedded in the binary: serve `views::MANIFEST.file(name)` under `assetBase`.
+The [Rust guide](https://github.com/sijad/xph/blob/main/docs/rust.md) covers rendering
+without a build script, type mapping and converting request data into props.
+
+## Coding agents
+
+xph syntax looks like Astro's, so agents tend to write Astro code. These commands help them
+correct course:
+
+- `npx xph check --format=json` reports diagnostics as JSON with stable codes and fix hints.
+  Pass component files, such as `npx xph check src/Card.xph`, to report only theirs.
+- `npx xph components` lists each component's props, server data, slots and children.
+- `npx xph docs` prints the syntax reference of the installed version (`rust`, `start` and
+  `all` print other guides).
+- `npx xph init` writes an `AGENTS.md` section with xph's rules, kept between
+  `<!-- xph:start -->` markers so running it again updates it, and a `CLAUDE.md` that
+  imports it.
+
+The whole documentation is also at <https://xph.js.org/llms-full.txt>.
 
 ## Editors
 
@@ -95,5 +183,5 @@ See the [Rust guide](https://github.com/sijad/xph/blob/main/docs/rust.md).
   diagnostics, completion, and navigation.
 - [Neovim](https://github.com/sijad/xph/tree/main/packages/neovim): file detection,
   highlighting, and language-server setup.
-- Other LSP clients can launch `xph lsp`. PHP IntelliSense in server blocks requires
-  a separately installed PHP language server; see the editor guides.
+- Other LSP clients can launch `xph lsp`. IntelliSense in server blocks uses a PHP language
+  server or rust-analyzer, installed separately; see the editor guides.

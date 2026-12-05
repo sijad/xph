@@ -38,6 +38,15 @@ try {
 	await cp(join(root, 'examples/basic/src'), join(project, 'src'), { recursive: true });
 	await cp(join(root, 'examples/basic/xph.config.ts'), join(project, 'xph.config.ts'));
 	run(['exec', 'xph', 'build'], project);
+	// The packed docs and the init template, as an agent in an installed project would use them.
+	const docs = execFileSync(pnpm, ['exec', 'xph', 'docs', 'all'], {
+		cwd: project,
+		encoding: 'utf8',
+	});
+	if (!docs.includes('## Differences from Astro') || !docs.includes('# Rust target'))
+		throw new Error('xph docs does not print the packaged documentation.');
+	run(['exec', 'xph', 'init', 'scaffold'], project);
+	run(['exec', 'xph', 'check', join(project, 'scaffold/xph.config.ts')], project);
 	const wpProject = join(project, 'wordpress');
 	await cp(join(root, 'examples/wordpress-blocks/src'), join(wpProject, 'src'), {
 		recursive: true,
