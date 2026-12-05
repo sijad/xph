@@ -503,6 +503,16 @@ describe('init', () => {
 	it('wires xph into a Laravel Rust app once confirmed', async () => {
 		const root = await project({
 			'Cargo.toml': '[package]\nname = "app"\n\n[dependencies]\nlaravel = "0.2"\n',
+			'package.json': JSON.stringify(
+				{
+					scripts: {
+						'dev:server':
+							'nodemon --watch src --watch .env --ext rs,env --delay 300ms --exec "cargo run"',
+					},
+				},
+				null,
+				4,
+			),
 			'src/http/handlers/mod.rs': 'pub mod home;\npub mod posts;\n',
 			'src/routes/web.rs':
 				'use laravel::prelude::*;\n\nuse crate::http::handlers::home;\n\n' +
@@ -523,6 +533,11 @@ describe('init', () => {
 				'    route.get("/xph", xph_pages::welcome);\n' +
 				'    route.get("/xph/{*path}", xph_pages::asset);\n' +
 				'    route.get("/", home::index);\n}\n',
+		);
+		expect(
+			JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).scripts['dev:server'],
+		).toBe(
+			'nodemon --watch resources/xph --watch src --watch .env --ext xph,rs,env --delay 300ms --exec "cargo run"',
 		);
 		expect(result.next).toEqual(['npm install', 'laravel dev   # then open /xph']);
 	});

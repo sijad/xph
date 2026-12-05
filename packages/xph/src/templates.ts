@@ -40,11 +40,14 @@ export interface TemplateEdit {
 /**
  * `text` goes after the last line matching `after`, before the first line matching `before`, or
  * at the start or end of the file. Lines inserted next to a matching line get its indentation.
+ * With `replace`, `text` replaces the first match of that pattern, and can refer to its groups
+ * as `$1`.
  */
 export type TemplateInsert = { text: string } & (
 	| { after: string }
 	| { before: string }
 	| { at: 'start' | 'end' }
+	| { replace: string }
 );
 
 /** A template's `template.json`; the other files in its directory are the project's. */

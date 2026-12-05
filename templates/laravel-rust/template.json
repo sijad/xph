@@ -158,6 +158,26 @@
         ]
       }
     },
+    {
+      "unless": {
+        "files": [
+          "package.json"
+        ],
+        "matches": "--watch resources/xph"
+      },
+      "say": [
+        "# restart the server when components change: in package.json's dev:server script, add",
+        "#   --watch resources/xph, and xph to --ext"
+      ],
+      "edit": {
+        "insert": [
+          {
+            "replace": "(\"dev:server\":\\s*\"nodemon )((?:[^\"\\\\]|\\\\.)*?--ext )",
+            "text": "$1--watch resources/xph $2xph,"
+          }
+        ]
+      }
+    },
     "npm install",
     "laravel dev   # then open /xph"
   ]

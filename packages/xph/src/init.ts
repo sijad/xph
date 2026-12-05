@@ -297,6 +297,11 @@ export function applyEdit(content: string | undefined, edit: TemplateEdit): stri
 	const block = (text: string, indent = '') =>
 		text.split('\n').map((line) => (line ? indent + line : line));
 	for (const insert of edit.insert ?? []) {
+		if ('replace' in insert) {
+			const pattern = new RegExp(insert.replace, 'm');
+			if (pattern.test(content)) return content.replace(pattern, insert.text);
+			continue;
+		}
 		if ('at' in insert) {
 			if (insert.at === 'start') return block(insert.text).join(eol) + eol + content;
 			const ending = content === '' || content.endsWith('\n') ? '' : eol;
