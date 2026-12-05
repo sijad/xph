@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { compilerHost, isLibrary } from './typescript-host.js';
+import { compilerHost, isLibrary, typescriptName } from './typescript-host.js';
 import type { Contract } from './types.js';
 import { hasFunction } from './contracts.js';
 
@@ -11,6 +11,7 @@ const resolvers = new Map<string, { files: [string, string][]; resolve: Resolver
 
 /** Resolve imported and computed contracts without executing their modules. */
 export function contractResolver(filename: string, code: string): Resolver {
+	filename = typescriptName(filename);
 	const key = filename + '\0' + code;
 	const cached = resolvers.get(key);
 	resolvers.delete(key);

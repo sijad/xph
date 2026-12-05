@@ -5,6 +5,7 @@ import {
 	expressionOptions,
 	expressionProgram,
 	isLibrary,
+	typescriptName,
 	type SharedExpressionPrograms,
 } from './typescript-host.js';
 import type { Diagnostic, Mapping } from './types.js';
@@ -153,7 +154,7 @@ export abstract class Expressions {
 			});
 			this.code += '); }\n';
 		}
-		const virtualName = filename + '.tsx';
+		const virtualName = typescriptName(filename + '.tsx');
 		const options = expressionOptions;
 		this.file = ts.createSourceFile(
 			virtualName,
