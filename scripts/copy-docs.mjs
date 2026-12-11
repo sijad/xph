@@ -9,6 +9,7 @@ await Promise.all(
 	[
 		['docs/reference.md', 'reference.md'],
 		['docs/rust.md', 'rust.md'],
+		['docs/go.md', 'go.md'],
 		['packages/xph/README.md', 'README.md'],
 	].map(([from, to]) => copyFile(resolve(root, from), resolve(out, to))),
 );

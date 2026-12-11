@@ -1,3 +1,4 @@
+import type { GoTypeDef } from './go/types.js';
 import type { TypeDef } from './rust/types.js';
 export interface Diagnostic {
 	message: string;
@@ -41,7 +42,7 @@ export interface Asset {
 }
 export type ScopedStyleStrategy = 'where' | 'class' | 'attribute';
 /** The language components compile to. */
-export type Target = 'php' | 'rust';
+export type Target = 'php' | 'rust' | 'go';
 /** An external language server that xph lsp runs and proxies for `<script is:server>` code. */
 export interface LanguageServerOptions {
 	command: string;
@@ -64,11 +65,21 @@ export interface RustOptions {
 	 */
 	serde?: boolean;
 }
+/** Options of the Go target. */
+export interface GoOptions {
+	/**
+	 * Proxy gopls for server blocks in xph lsp, for example `{ command: 'gopls' }`. It overlays
+	 * each component's generated file in outDir, so the components must have been built once.
+	 */
+	languageServer?: LanguageServerOptions;
+}
 export interface CompileOptions {
 	/** The output language. Defaults to php. */
 	target?: Target;
 	/** Rust target options. */
 	rust?: RustOptions;
+	/** Go target options. */
+	go?: GoOptions;
 	/** Omit compiler-generated PHPDoc. Defaults to false. */
 	compactPHP?: boolean;
 	/** Include opt-in runtime diagnostic instrumentation. Defaults to false. */
@@ -89,10 +100,12 @@ export interface CompileOptions {
 }
 export interface CompileResult {
 	renderless?: boolean;
-	/** The PHP component; empty for the Rust target. */
+	/** The PHP component; empty for the Rust and Go targets. */
 	php: string;
 	/** The Rust component module and the shared types it uses, before linking. */
 	rust?: { code: string; types: TypeDef[] };
+	/** The Go component file and the shared types it uses, before linking. */
+	go?: { code: string; types: GoTypeDef[] };
 	diagnostics: Diagnostic[];
 	mappings: Mapping[];
 	virtual: { code: string; mappings: Mapping[] };
@@ -142,10 +155,12 @@ export type IR =
 	  }
 	| { kind: 'slot'; name?: string; children: IR[]; start: number; end: number };
 export interface Config {
-	/** The output language: php (default) or rust. */
+	/** The output language: php (default), rust or go. */
 	target?: Target;
 	/** Rust target options. */
 	rust?: RustOptions;
+	/** Go target options. */
+	go?: GoOptions;
 	/** Omit compiler-generated PHPDoc. WordPress defaults to true. */
 	compactPHP?: boolean;
 	/** Include opt-in runtime diagnostic instrumentation. Defaults to false. */

@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { Target } from './types.js';
 
 /**
  * Starter templates live in the xph repository's `templates/` directory, one directory each,
@@ -16,6 +17,8 @@ export const templateNames = [
 	'wordpress-blocks',
 	'laravel',
 	'laravel-rust',
+	'go',
+	'laravel-go',
 ] as const;
 
 const REPOSITORY = 'sijad/xph';
@@ -55,7 +58,7 @@ export interface TemplateManifest {
 	description?: string;
 	/** Every other file in the template directory, as downloads need the list. */
 	files: string[];
-	target: 'php' | 'rust';
+	target: Target;
 	/** The CLI that builds and checks the project, for AGENTS.md. Defaults to xph. */
 	cli?: string;
 	srcDir: string;

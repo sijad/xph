@@ -192,7 +192,9 @@ h1 .serif {
 	text-decoration: none;
 }
 html:not([data-target='rust']) [data-only='rust'],
-html[data-target='rust'] [data-only='php'] {
+html:not([data-target='go']) [data-only='go'],
+html[data-target='rust'] [data-only='php'],
+html[data-target='go'] [data-only='php'] {
 	display: none !important;
 }
 .target-switch {
@@ -321,6 +323,10 @@ pre,
 code {
 	font-family: var(--mono);
 	tab-size: 2;
+}
+/* Go is indented with tabs, which read as too shallow at 2. */
+code[data-language='go'] {
+	tab-size: 4;
 }
 .section {
 	padding-block: 90px;

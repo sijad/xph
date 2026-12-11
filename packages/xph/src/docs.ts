@@ -7,6 +7,7 @@ export const docTopics = {
 	reference: 'reference.md',
 	start: 'README.md',
 	rust: 'rust.md',
+	go: 'go.md',
 } as const;
 export type DocTopic = keyof typeof docTopics | 'all';
 
@@ -17,10 +18,12 @@ function docsDirectory(): string {
 	return existsSync(packaged) ? packaged : resolve(here, '../../../docs');
 }
 
-/** The Markdown of a topic; `all` joins getting started, the reference and the Rust guide. */
+/** The Markdown of a topic; `all` joins getting started, the reference and the Rust and Go guides. */
 export function readDocs(topic: string = 'reference'): string {
 	if (topic === 'all')
-		return (['start', 'reference', 'rust'] as const).map((name) => readDocs(name)).join('\n\n');
+		return (['start', 'reference', 'rust', 'go'] as const)
+			.map((name) => readDocs(name))
+			.join('\n\n');
 	if (!Object.hasOwn(docTopics, topic))
 		throw new Error(
 			`Unknown docs topic "${topic}". Topics: ${[...Object.keys(docTopics), 'all'].join(', ')}.`,

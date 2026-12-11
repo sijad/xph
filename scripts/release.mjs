@@ -5,6 +5,8 @@ import { execFileSync } from 'node:child_process';
 
 // Publishes every package whose package.json version is not on npm yet, then tags and releases it.
 // Order matters: xph-wordpress and prettier-plugin-xph peer on xph.
+// The Go runtime (packages/xph-go) is not published here: Go fetches it from this repository, so
+// a version is a `packages/xph-go/vX.Y.Z` tag on the commit to release.
 const root = resolve(import.meta.dirname, '..');
 const packages = ['xph', 'xph-wordpress', 'prettier-plugin-xph'];
 const dryRun = process.argv.includes('--dry-run');

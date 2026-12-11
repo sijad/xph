@@ -1,0 +1,50 @@
+{
+  "description": "A Go program: components compile into the views package, and main.go serves them with net/http.",
+  "files": [
+    ".air.toml",
+    ".prettierrc",
+    "components/Card.xph",
+    "components/Page.xph",
+    "go.mod",
+    "main.go",
+    "xph.config.ts"
+  ],
+  "target": "go",
+  "srcDir": "components",
+  "output": "`views/` (`*.xph.go` and `assets/`)",
+  "skip": {
+    "go.mod": ["go.mod"],
+    "main.go": ["main.go"],
+    ".air.toml": [".air.toml"]
+  },
+  "scripts": {
+    "dev": "concurrently --kill-others --names xph,go \"npm:watch\" \"npm:serve\"",
+    "watch": "xph dev",
+    "serve": "go run github.com/air-verse/air@v1.67.4",
+    "build": "xph build",
+    "check": "xph check",
+    "components": "xph components",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.7",
+    "prettier": "^3.9.10",
+    "prettier-plugin-xph": "^0.1.1"
+  },
+  "gitignore": ["node_modules/", "tmp/"],
+  "agents": "### Go\n\n- `npx xph build` (or `go generate ./...`) compiles the components into the `views` package; commit it, so `go build` works without Node.\n- Render with typed props: `views.Page.Render(views.PageProps{…})`, or `views.Page.RenderWith(renderer, …)` with `xph.NewRenderer(views.Manifest)` to collect styles and scripts.",
+  "next": [
+    "npm install",
+    {
+      "unless": { "files": ["main.go"], "matches": "//go:generate npx xph build" },
+      "say": [
+        "# compile the components with go generate, in a file of your main package:",
+        "#   //go:generate npx xph build"
+      ]
+    },
+    "npx xph build",
+    "go mod tidy",
+    "npm run dev   # http://localhost:8080"
+  ]
+}

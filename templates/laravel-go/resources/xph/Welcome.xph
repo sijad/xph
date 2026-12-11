@@ -1,0 +1,34 @@
+---
+export interface Props {
+  title: string;
+  items: string[];
+}
+
+export interface Server {
+  year: string;
+}
+---
+
+<script is:server>
+	import "time"
+
+	return Server{
+		Year: time.Now().Format("2006"),
+	}
+</script>
+
+<main class="welcome">
+  <h1>{props.title}</h1>
+  <ul>
+    {props.items.map((item) => <li>{item}</li>)}
+  </ul>
+  <footer>© {server.year}</footer>
+</main>
+
+<style>
+  .welcome {
+    max-width: 40rem;
+    margin: 3rem auto;
+    font-family: system-ui, sans-serif;
+  }
+</style>

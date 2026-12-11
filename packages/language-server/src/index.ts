@@ -100,6 +100,7 @@ export class LanguageServer {
 					debug: this.config.debug,
 					target: this.config.target,
 					rust: this.config.rust,
+					go: this.config.go,
 				},
 				documents: [...this.documents].map(([uri, doc]) => [
 					uri,
@@ -382,8 +383,12 @@ export class LanguageServer {
 				case 'initialize':
 					this.rootUri = params.rootUri;
 					{
-						const { phpLanguageServerFallback, rustLanguageServerFallback, ...options } =
-							params.initializationOptions ?? {};
+						const {
+							phpLanguageServerFallback,
+							rustLanguageServerFallback,
+							goLanguageServerFallback,
+							...options
+						} = params.initializationOptions ?? {};
 						this.config = { ...this.config, ...options };
 						this.config.phpLanguageServer ??= phpLanguageServerFallback;
 						// Only a Rust project starts it: the server-language table picks by target.
@@ -392,6 +397,9 @@ export class LanguageServer {
 								...this.config.rust,
 								languageServer: rustLanguageServerFallback,
 							};
+						// Likewise, only a Go project starts gopls.
+						if (goLanguageServerFallback && !this.config.go?.languageServer)
+							this.config.go = { ...this.config.go, languageServer: goLanguageServerFallback };
 					}
 					value = {
 						capabilities: {
