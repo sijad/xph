@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { findProjectConfig } from './project.js';
 import { installedIntelephense } from './php.js';
+import { installedGopls } from './go.js';
 import { installedRustAnalyzer } from './rust.js';
 
 // The subset of LSP wire types this client reads from the xph language server.
@@ -179,6 +180,15 @@ export async function activate(context: vscode.ExtensionContext) {
 		output.appendLine(
 			'Found rust-analyzer; using it for Rust server blocks unless the project config specifies a Rust backend.',
 		);
+	const goTools = vscode.workspace.getConfiguration('go', active?.uri);
+	const gopls = vscode.workspace.getConfiguration('gopls', active?.uri);
+	const goBackend = configuration.get('go.autoDetect', true)
+		? installedGopls(goTools.get<Record<string, string>>('alternateTools')?.gopls)
+		: undefined;
+	if (goBackend)
+		output.appendLine(
+			'Found gopls; using it for Go server blocks unless the project config specifies a Go backend.',
+		);
 	const ready = request('initialize', {
 		processId: process.pid,
 		rootUri: (configFile ? vscode.Uri.file(dirname(configFile)) : folder?.uri)?.toString(),
@@ -192,6 +202,12 @@ export async function activate(context: vscode.ExtensionContext) {
 				// The editor's rust-analyzer settings, such as cargo features, apply here too.
 				initializationOptions: JSON.parse(JSON.stringify(rustAnalyzer)),
 				settings: { 'rust-analyzer': JSON.parse(JSON.stringify(rustAnalyzer)) },
+			},
+			goLanguageServerFallback: goBackend && {
+				...goBackend,
+				// The editor's gopls settings, such as build flags, apply here too.
+				initializationOptions: JSON.parse(JSON.stringify(gopls)),
+				settings: { gopls: JSON.parse(JSON.stringify(gopls)) },
 			},
 		},
 	}).then(() => {

@@ -52,6 +52,11 @@
 					"type": "boolean",
 					"default": true,
 					"description": "For Rust projects, use the rust-analyzer of the installed rust-analyzer extension (or its rust-analyzer.server.path) for Rust features in server blocks when the project config sets no rust.languageServer. It runs as a second rust-analyzer process. Reload the window after changing this setting."
+				},
+				"xph.go.autoDetect": {
+					"type": "boolean",
+					"default": true,
+					"description": "For Go projects, use the gopls of the Go extension (its go.alternateTools setting, else gopls in GOPATH/bin or on PATH) for Go features in server blocks when the project config sets no go.languageServer. It runs as a second gopls process. Reload the window after changing this setting."
 				}
 			}
 		},

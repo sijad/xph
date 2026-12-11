@@ -120,9 +120,9 @@ const rules: Rule[] = [
 		hint: () => TEMPLATE_CALLS,
 	},
 	{
-		code: 'rust-unsupported-type',
+		code: 'unsupported-type',
 		match:
-			/^(?:Unsupported type for the Rust target|Recursive types are unsupported by the Rust target|Tuples are unsupported by the Rust target|Unions of functions are unsupported by the Rust target)/,
+			/^(?:Unsupported type for the (?:Rust|Go) target|(?:Recursive types|Tuples|Unions of functions) are unsupported by the (?:Rust|Go) target)/,
 	},
 	// Template expressions.
 	{

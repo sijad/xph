@@ -1,0 +1,21 @@
+---
+export interface Props {
+  title: string;
+}
+---
+
+<section class="card">
+  <h1>{props.title}</h1>
+  <slot />
+</section>
+
+<style>
+  .card {
+    padding: 1.5rem;
+    border: 1px solid #ccd;
+    border-radius: 0.75rem;
+  }
+  h1 {
+    margin-top: 0;
+  }
+</style>

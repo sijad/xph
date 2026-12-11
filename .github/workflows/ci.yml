@@ -27,6 +27,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
       - run: pnpm install --frozen-lockfile
       - run: pnpm release:check
       - name: Rust runtime
@@ -35,6 +39,9 @@ jobs:
       - name: Rust example
         working-directory: examples/rust-basic
         run: cargo fmt --check && cargo clippy -- -D warnings && cargo run -- --print
+      - name: Go runtime
+        working-directory: packages/xph-go
+        run: test -z "$(gofmt -l .)" && go vet ./... && go test ./...
 
   release:
     needs: release-check

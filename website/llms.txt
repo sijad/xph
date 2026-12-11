@@ -1,17 +1,19 @@
 # xph
 
-> xph is a fast, typesafe template engine built for both humans and LLMs. It compiles typed Astro-like components to PHP or Rust, scoped CSS, and bundled JavaScript.
+> xph is a fast, typesafe template engine built for both humans and LLMs. It compiles typed Astro-like components to PHP, Rust or Go, scoped CSS, and bundled JavaScript.
 
 Install with `npm install --save-dev xph`. Write `.xph` components in `src/`,
 configure `xph.config.ts`, and run `npx xph build`. Run `npx xph dev` to rebuild
 on changes. Generated PHP is loaded through `xph.php` and the `\Xph\renderer()` API.
 With `target: 'rust'`, components compile to a Rust module with typed `Props` and
 `Server` structs, rendered with the `xph` crate's `xph::Renderer`; a `build.rs` using
-the crate's `build` feature compiles them on `cargo build`.
+the crate's `build` feature compiles them on `cargo build`. With `target: 'go'`, they
+compile to one Go package with typed props structs such as `PageProps`, rendered with
+`views.Page.Render(props)` and the `xph-go` module's `xph.Renderer`.
 
 Component frontmatter runs at build time. `Props` defines component inputs;
 `Server` describes data returned by a `<script is:server>` block at render time, written
-in PHP or, on the Rust target, in Rust.
+in PHP or, on the Rust and Go targets, in Rust or Go.
 Templates support slots, scoped styles, and bundled browser scripts. In the project's
 benchmarks, xph renders faster than Blade, Twig, and MiniJinja. Output is
 escaped by default. Register page components before calling the renderer's
@@ -26,15 +28,16 @@ fixed set of expressions (no `.filter()`, `.join()` or template literals); and t
 hydration or `client:*` directive. In a project, `npx xph docs` prints the docs for the
 installed version, `npx xph check --format=json` reports diagnostics with codes and fix
 hints, `npx xph components` lists each component's props, server data and slots, and
-`npx xph init --template=<php|rust|laravel|laravel-rust|wordpress-theme|wordpress-blocks>` writes an AGENTS.md with these rules.
+`npx xph init --template=<php|rust|go|laravel|laravel-rust|laravel-go|wordpress-theme|wordpress-blocks>` writes an AGENTS.md with these rules.
 
 ## Documentation
 
-- [Full documentation](https://xph.js.org/llms-full.txt): Getting started, the syntax reference, the Rust guide and the WordPress guide in one file.
-- [Full documentation](https://xph.js.org/llms-full.txt): Getting started, the syntax reference, the Rust guide and the WordPress guide in one file.
+- [Full documentation](https://xph.js.org/llms-full.txt): Getting started, the syntax reference, the Rust and Go guides and the WordPress guide in one file.
+- [Full documentation](https://xph.js.org/llms-full.txt): Getting started, the syntax reference, the Rust and Go guides and the WordPress guide in one file.
 - [Getting started](https://raw.githubusercontent.com/sijad/xph/main/packages/xph/README.md): Installation, component example, build configuration, and PHP rendering.
 - [Syntax reference](https://raw.githubusercontent.com/sijad/xph/main/docs/reference.md): Component data, expressions, control flow, composition, styles, and scripts.
 - [Rust guide](https://raw.githubusercontent.com/sijad/xph/main/docs/rust.md): Rust target setup, `build.rs`, rendering, server blocks, and type mapping.
+- [Go guide](https://raw.githubusercontent.com/sijad/xph/main/docs/go.md): Go target setup, `go generate`, rendering, server blocks, type mapping, and Laravel Go.
 - [Website](https://xph.js.org/): Project overview, getting started, syntax reference, and integrations.
 
 ## Integrations
@@ -42,6 +45,7 @@ hints, `npx xph components` lists each component's props, server data and slots,
 - [WordPress](https://raw.githubusercontent.com/sijad/xph/main/packages/xph-wordpress/README.md): WordPress integration.
 - [Laravel](https://github.com/sijad/xph-laravel): Laravel integration repository.
 - [Rust crate](https://github.com/sijad/xph/tree/main/packages/xph-rust): The `xph` runtime crate for the Rust target.
+- [Go module](https://github.com/sijad/xph/tree/main/packages/xph-go): The `xph` runtime package for the Go target.
 - [VS Code](https://raw.githubusercontent.com/sijad/xph/main/packages/vscode/README.md): Syntax highlighting, diagnostics, completion, and navigation.
 - [Neovim](https://raw.githubusercontent.com/sijad/xph/main/packages/neovim/README.md): File detection, highlighting, and language-server setup.
 

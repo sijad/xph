@@ -1,6 +1,7 @@
 export { compile } from './compiler.js';
 export { frontmatterConstants } from './literal.js';
 export { linkRust, type RustComponent, type RustLinkOptions } from './rust/link.js';
+export { linkGo, type GoComponent, type GoLinkOptions } from './go/link.js';
 export { build, createBuilder, stylesOnly } from './build.js';
 export { componentImports, type ComponentBinding } from './components.js';
 export type { BuildOptions, BuildResult } from './build.js';
@@ -46,5 +47,12 @@ export {
 export { outDirOf } from './build.js';
 export { moduleName as rustModuleName } from './rust/types.js';
 export { SERVER_BLOCK_END, SERVER_BLOCK_START } from './rust/emit.js';
+export { moduleName as goModuleName } from './go/types.js';
+export {
+	RUNTIME as GO_RUNTIME,
+	SERVER_BLOCK_END as GO_SERVER_BLOCK_END,
+	SERVER_BLOCK_START as GO_SERVER_BLOCK_START,
+	splitImports as splitGoImports,
+} from './go/emit.js';
 export type { ServerBlockLanguage, TargetBackend, Manifest } from './target.js';
 export type * from './types.js';

@@ -1,5 +1,6 @@
 import type { CompileResult, Config, Target } from 'xph';
 import { targetOf } from 'xph';
+import { GoClient } from './go.js';
 import { PHPClient } from './php.js';
 import { RustClient } from './rust.js';
 
@@ -58,6 +59,12 @@ const languages: Record<Target, ServerLanguage> = {
 		client: (config, host) =>
 			config.rust?.languageServer &&
 			new RustClient(config, config.rust.languageServer, host.rootUri, host.diagnostics, host.log),
+	},
+	go: {
+		// Opt-in: it runs a second gopls beside the editor's.
+		client: (config, host) =>
+			config.go?.languageServer &&
+			new GoClient(config, config.go.languageServer, host.rootUri, host.diagnostics, host.log),
 	},
 };
 

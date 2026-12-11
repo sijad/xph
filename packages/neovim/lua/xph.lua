@@ -13,7 +13,7 @@ local function target(root)
 end
 
 ---Enable the xph language server. Requires Neovim 0.11+ and xph on PATH.
----@param opts? vim.lsp.ClientConfig|{treesitter: boolean, php: boolean, rust: boolean}
+---@param opts? vim.lsp.ClientConfig|{treesitter: boolean, php: boolean, rust: boolean, go: boolean}
 function M.setup(opts)
   if vim.fn.has('nvim-0.11') == 0 then
     error('xph requires Neovim 0.11 or newer')
@@ -24,6 +24,7 @@ function M.setup(opts)
   lsp_opts.treesitter = nil
   lsp_opts.php = nil
   lsp_opts.rust = nil
+  lsp_opts.go = nil
   local group = vim.api.nvim_create_augroup('xph_lsp', { clear = true })
   local function attach(bufnr)
     if vim.bo[bufnr].filetype ~= 'xph' or vim.api.nvim_buf_get_name(bufnr) == '' then
@@ -54,6 +55,12 @@ function M.setup(opts)
       config.init_options = config.init_options or {}
       config.init_options.rustLanguageServerFallback = config.init_options.rustLanguageServerFallback
         or require('xph.rust').detect(root)
+    end
+    -- Likewise gopls, only for a Go target without go.languageServer in xph.config.ts.
+    if opts.go ~= false and vim.b[bufnr].xph_target == 'go' then
+      config.init_options = config.init_options or {}
+      config.init_options.goLanguageServerFallback = config.init_options.goLanguageServerFallback
+        or require('xph.go').detect(root)
     end
     vim.lsp.start(config, { bufnr = bufnr })
   end
