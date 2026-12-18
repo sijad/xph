@@ -647,7 +647,7 @@ code in a plain `<script>` and pass it data through `data-*` attributes.
 ### Pages and routing
 
 xph has no routing, `getStaticPaths`, `Astro.glob`, or content collections.
-Your PHP or Rust application picks a component for each request and renders it
+Your PHP, Rust or Go application picks a component for each request and renders it
 with props.
 
 ```php
@@ -655,3 +655,6 @@ with props.
 $renderer = \Xph\renderer(['Post']);
 echo $renderer->render('Post', ['title' => $post->title]);
 ```
+
+Pass every page component to `renderer()` before calling `styles()`, so its CSS and the
+components it uses are included. Names are relative to `srcDir`, without `.xph`.
