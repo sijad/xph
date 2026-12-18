@@ -4,10 +4,12 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodeHTML } from 'entities';
 import { createHighlighter } from 'shiki';
+import { renderBenchmarks } from './benchmarks-chart.mjs';
 import { llmsFull } from './llms-full.mjs';
 import { renderReference } from './reference.mjs';
 
 export const referencePath = resolve(import.meta.dirname, '../docs/reference.md');
+export const benchmarksPath = resolve(import.meta.dirname, '../benchmarks/results.json');
 
 const root = resolve(import.meta.dirname, '..');
 
@@ -15,6 +17,7 @@ export async function buildWebsite({
 	sourceDir = resolve(root, 'website'),
 	outDir = resolve(sourceDir, 'dist'),
 	referenceFile = referencePath,
+	benchmarksFile = benchmarksPath,
 } = {}) {
 	const grammar = JSON.parse(
 		await readFile(resolve(root, 'packages/vscode/syntaxes/xph.tmLanguage.json'), 'utf8'),
@@ -56,6 +59,10 @@ export async function buildWebsite({
 		if (source.includes('<!-- xph:reference -->')) {
 			const reference = renderReference(await readFile(referenceFile, 'utf8'));
 			source = source.replace(/^\t*<!-- xph:reference -->/m, () => reference);
+		}
+		if (source.includes('<!-- xph:benchmarks -->')) {
+			const chart = renderBenchmarks(JSON.parse(await readFile(benchmarksFile, 'utf8')));
+			source = source.replace(/^\t*<!-- xph:benchmarks -->/m, () => chart);
 		}
 		let count = 0;
 		const html = source.replace(

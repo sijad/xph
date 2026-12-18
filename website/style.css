@@ -712,3 +712,102 @@ footer > a:last-child {
 .manual-intro + .steps {
 	margin-top: 24px;
 }
+
+.bench-section {
+	padding-block: 80px;
+	border-top: 1px solid var(--line);
+}
+.bench-layout {
+	display: grid;
+	grid-template-columns: 1fr 1.15fr;
+	gap: 100px;
+	align-items: start;
+}
+.bench {
+	min-width: 0;
+}
+.bench-headline {
+	font-size: 26px;
+	letter-spacing: -0.8px;
+	margin: 0 0 22px;
+}
+.bench-headline strong {
+	font-weight: 650;
+}
+.bench-headline span {
+	display: block;
+	margin-top: 6px;
+	font-size: 14px;
+	letter-spacing: 0;
+	color: var(--muted);
+}
+.bench-chart {
+	width: 100%;
+	border-collapse: collapse;
+}
+.bench-chart th {
+	width: 1%;
+	padding: 9px 18px 9px 0;
+	text-align: left;
+	white-space: nowrap;
+	font: 500 12px var(--mono);
+	color: var(--muted);
+}
+.bench-chart td {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding-block: 9px;
+}
+.bench-bar {
+	/* Leave room for the value label beside the longest bar. */
+	width: calc(var(--size) * 0.8);
+	min-width: 3px;
+	height: 18px;
+	border-radius: 0 4px 4px 0;
+	background: #cdd0c0;
+}
+.bench-value {
+	font: 12px var(--mono);
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+}
+.bench-xph th,
+.bench-xph .bench-value {
+	color: var(--ink);
+	font-weight: 600;
+}
+.bench-xph .bench-bar {
+	background: #74823d;
+}
+.bench-note {
+	margin: 26px 0 0;
+	padding-top: 18px;
+	border-top: 1px solid var(--line);
+	font: 11px/1.8 var(--mono);
+	color: var(--muted);
+}
+.bench-note a {
+	color: #5f7124;
+	white-space: nowrap;
+}
+@media (max-width: 1000px) {
+	.bench-layout {
+		gap: 45px;
+	}
+}
+@media (max-width: 720px) {
+	.bench-section {
+		padding-block: 50px;
+	}
+	.bench-layout {
+		grid-template-columns: 1fr;
+		gap: 12px;
+	}
+	.bench-headline {
+		font-size: 22px;
+	}
+	.header nav a[href='#performance'] {
+		display: none;
+	}
+}
