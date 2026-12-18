@@ -148,10 +148,10 @@ compile the components on `cargo build` from a build script:
 
 ```toml
 [dependencies]
-xph = "0.1.1"
+xph = "0.1.2"
 
 [build-dependencies]
-xph = { version = "0.1.1", features = ["build"] }
+xph = { version = "0.1.2", features = ["build"] }
 ```
 
 ```rust
@@ -186,7 +186,8 @@ without a build script, type mapping and converting request data into props.
 All components compile to one Go package with a typed props struct per component, so the Go
 compiler checks the props you pass and the data your server block returns. With
 `target: 'go'` and `srcDir: 'components'` in `xph.config.ts`, `npx xph build` writes the
-`views` package; add the runtime module and render:
+`views` package; add the [`xph-go` runtime module](https://github.com/sijad/xph/tree/main/packages/xph-go)
+and render:
 
 ```sh
 go get github.com/sijad/xph/packages/xph-go
