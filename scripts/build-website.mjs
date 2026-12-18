@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -74,6 +75,22 @@ export async function buildWebsite({
 			},
 		);
 		if (!count) throw new Error('No website examples found.');
+		// Bust caches: version local asset URLs by content, so a deploy never mixes old CSS/JS with new HTML.
+		const versions = Object.fromEntries(
+			await Promise.all(
+				['style.css', 'site.js', 'favicon.svg'].map(async (file) => [
+					file,
+					createHash('sha256')
+						.update(await readFile(resolve(sourceDir, file)))
+						.digest('hex')
+						.slice(0, 10),
+				]),
+			),
+		);
+		const versioned = html.replace(
+			/\b(href|src)="\.\/(style\.css|site\.js|favicon\.svg)"/g,
+			(_, attribute, file) => `${attribute}="./${file}?v=${versions[file]}"`,
+		);
 		// Finish highlighting before writing, so invalid examples leave the previous build intact.
 		await mkdir(outDir, { recursive: true });
 		await Promise.all(
@@ -87,7 +104,7 @@ export async function buildWebsite({
 				'og-image.png',
 			].map((file) => copyFile(resolve(sourceDir, file), resolve(outDir, file))),
 		);
-		await writeFile(resolve(outDir, 'index.html'), html);
+		await writeFile(resolve(outDir, 'index.html'), versioned);
 		await writeFile(resolve(outDir, 'llms-full.txt'), await llmsFull({ referenceFile }));
 		return { outDir, count };
 	} finally {
