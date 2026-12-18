@@ -46,7 +46,10 @@ const fixtures = [
 		gotmpl: '<article><h1>{{.Title}}</h1><p>{{.Body}}</p></article>',
 		react:
 			'export default function Page({ title, body }) { return <article><h1>{title}</h1><p>{body}</p></article>; }',
-		data: { title: 'Hello <world> & "friends"', body: "Text with <tags>, & and 'quotes'." },
+		data: {
+			title: 'Hello <world> & "friends"',
+			body: "Text with <tags>, & and 'quotes'.",
+		},
 	},
 	{
 		name: 'list-100',
@@ -134,7 +137,7 @@ const freePort = () =>
 		});
 		server.on('error', fail);
 	});
-/** Inertia's SSR server, shared by the PHP and Rust benchmarks. */
+/** Inertia's SSR server, shared by the PHP, Rust and Go benchmarks. */
 let ssrServer;
 const directory = await mkdtemp(join(tmpdir(), 'xph-template-bench-'));
 const measure = async (operation, count) => {
@@ -153,7 +156,10 @@ try {
 	const rustCompilation = {};
 	const goCompilation = {};
 	for (const fixture of fixtures) {
-		const options = { debug: false, filename: resolve(directory, `${fixture.name}.xph`) };
+		const options = {
+			debug: false,
+			filename: resolve(directory, `${fixture.name}.xph`),
+		};
 		const compileChecked = async () => {
 			const result = await compile(fixture.xph, options);
 			if (result.diagnostics.some((d) => d.severity === 'error'))
@@ -164,7 +170,11 @@ try {
 		await writeFile(join(directory, `${fixture.name}.php`), result.php);
 		await writeFile(join(directory, `${fixture.name}.blade.php`), fixture.blade);
 		await writeFile(join(directory, `${fixture.name}.html.twig`), fixture.twig);
-		manifest[fixture.name] = { file: `${fixture.name}.php`, assets: [], dependencies: [] };
+		manifest[fixture.name] = {
+			file: `${fixture.name}.php`,
+			assets: [],
+			dependencies: [],
+		};
 		for (let i = 0; i < 10; i++) await compileChecked();
 		const times = [];
 		for (let s = 0; s < samples; s++) {
@@ -225,12 +235,14 @@ export { default as createServer } from '@inertiajs/react/server';`,
 		// Rolldown gives bundled CommonJS (react-dom/server) a `require` for Node built-ins.
 		output: { file: ssrFile, format: 'esm', codeSplitting: false },
 	});
-	// Inertia's compilation is the JSX transform. Its rendering is timed from PHP and Rust, each
-	// posting pages to the SSR server as Laravel and Laravel for Rust do.
+	// Inertia's compilation is the JSX transform. Its rendering is timed from PHP, Rust and Go,
+	// each posting pages to the SSR server as Laravel, Laravel for Rust and Laravel Go do.
 	const inertiaCompilation = {};
 	for (const fixture of fixtures) {
 		const compileJSX = () =>
-			transform(fixture.name + '.jsx', fixture.react, { jsx: { runtime: 'automatic' } });
+			transform(fixture.name + '.jsx', fixture.react, {
+				jsx: { runtime: 'automatic' },
+			});
 		for (let i = 0; i < 10; i++) await compileJSX();
 		const compileTimes = [];
 		for (let s = 0; s < samples; s++) compileTimes.push(await measure(compileJSX, iterations));
@@ -265,7 +277,10 @@ export { default as createServer } from '@inertiajs/react/server';`,
 	});
 	if (rustBuild.diagnostics.some((d) => d.severity === 'error'))
 		throw new Error(JSON.stringify(rustBuild.diagnostics));
-	execFileSync(cargo, ['build', '--release', '--quiet'], { cwd: rustCrate, stdio: 'inherit' });
+	execFileSync(cargo, ['build', '--release', '--quiet'], {
+		cwd: rustCrate,
+		stdio: 'inherit',
+	});
 	await writeFile(
 		join(directory, 'rust-fixtures.json'),
 		JSON.stringify(fixtures.map(({ name, data, jinja }) => ({ name, data, jinja }))),
@@ -308,13 +323,22 @@ export { default as createServer } from '@inertiajs/react/server';`,
 	const goResults = JSON.parse(
 		execFileSync(
 			goBinary,
-			[join(directory, 'go-fixtures.json'), String(iterations), String(samples), String(renders)],
+			[
+				join(directory, 'go-fixtures.json'),
+				ssrURL,
+				String(iterations),
+				String(samples),
+				String(renders),
+			],
 			{ encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 },
 		),
 	);
 	const lock = await readFile(join(rustCrate, 'Cargo.lock'), 'utf8');
 	const crateVersion = (crate) =>
 		lock.match(new RegExp(`name = "${crate}"\\nversion = "([^"]+)"`))?.[1];
+	const laravelGo = (await readFile(join(goModule, 'go.mod'), 'utf8')).match(
+		/^\s*go\.laravel\.com v(\S+)/m,
+	)?.[1];
 	await writeFile(
 		join(directory, 'manifest.php'),
 		'<?php return ' +
@@ -353,10 +377,18 @@ export { default as createServer } from '@inertiajs/react/server';`,
 			minijinja: crateVersion('minijinja'),
 			inertiaRust: crateVersion('inertia-laravel-rust'),
 			go: execFileSync(go, ['env', 'GOVERSION'], { encoding: 'utf8' }).trim().replace(/^go/, ''),
+			laravelGo,
 			cpu: cpus()[0]?.model,
 			...php.environment,
 		},
-		settings: { iterations, samples, renders, warmup: 10, debug: false, phpCheck: false },
+		settings: {
+			iterations,
+			samples,
+			renders,
+			warmup: 10,
+			debug: false,
+			phpCheck: false,
+		},
 		fixtures: fixtures.map((f) => ({
 			name: f.name,
 			bytes: php.results[f.name].bytes,
@@ -376,6 +408,7 @@ export { default as createServer } from '@inertiajs/react/server';`,
 				'inertia-rust': rust[f.name].render.inertia,
 				'xph-go': goResults[f.name].render.xph,
 				'go-template': goResults[f.name].render.template,
+				'inertia-go': goResults[f.name].render.inertia,
 			},
 		})),
 	};
@@ -391,6 +424,7 @@ export { default as createServer } from '@inertiajs/react/server';`,
 			'go-template': goResults[f.name].html.template
 				.replaceAll('&#39;', '&#039;')
 				.replaceAll('&#34;', '&quot;'),
+			'inertia-go': goResults[f.name].html.inertia.replaceAll('&#x27;', '&#039;'),
 		};
 		for (const [engine, actual] of Object.entries(outputs))
 			if (actual !== expected)
@@ -425,6 +459,7 @@ export { default as createServer } from '@inertiajs/react/server';`,
 			engines: [
 				['xph', 'xph-go'],
 				['html/template', 'go-template'],
+				['Inertia', 'inertia-go'],
 			],
 		},
 	];
@@ -467,7 +502,7 @@ Median microseconds per operation; lower is better. Percentages show the fastest
 
 ${tables}
 
-${environment.cpu} · PHP ${environment.php} · Node ${environment.node} · Rust ${environment.rustc} · Blade ${environment.blade} · Twig ${environment.twig} · MiniJinja ${environment.minijinja} · Inertia ${environment.inertia} (React ${environment.react}) · inertia-laravel-rust ${environment.inertiaRust} · Go ${environment.go}.
+${environment.cpu} · PHP ${environment.php} · Node ${environment.node} · Rust ${environment.rustc} · Blade ${environment.blade} · Twig ${environment.twig} · MiniJinja ${environment.minijinja} · Inertia ${environment.inertia} (React ${environment.react}) · inertia-laravel-rust ${environment.inertiaRust} · Go ${environment.go} · Laravel Go ${environment.laravelGo}.
 
 [Raw results](<${relative(root, output).split('\\').join('/')}>)
 
@@ -485,6 +520,7 @@ The Go tables are for Laravel Go:
 
 - xph uses the Go target, rendering typed props. Its compilation is xph's code generation with TypeScript checks; the Go compiler builds the generated package once per build and is not included.
 - html/template is the engine behind Laravel Go's views, rendering the same typed props; Laravel Go's template helpers are not used. Its compilation is parsing the template; escaping is analyzed once, on the first render.
+- Inertia is Laravel Go's \`go.laravel.com/inertia\`, the default for its starter's pages, with server-side rendering turned on (\`INERTIA_SSR=true\`). Each render is a request through a Laravel Go application whose only middleware is Inertia's: it builds the page, posts it to Inertia's Node SSR server for the same React pages over localhost HTTP, and renders an \`html/template\` root view around the result. It has no compilation step of its own.
 
 Every engine's output is checked against Blade's before timing.
 

@@ -1,4 +1,6 @@
+import { writeFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { connect } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import type { BuildResult } from '../build.js';
 import { formatDiagnostic } from '../report.js';
@@ -14,7 +16,7 @@ export function reportCargo(
 	result: BuildResult,
 	/** xph's own files: upgrading or rebuilding it can change the generated code. */
 	xph: string[],
-	/** The file `xph dev --cargo` publishes its live reload script in, if it exists. */
+	/** The file `xph dev --cargo` publishes its live reload script in. */
 	dev?: string,
 ) {
 	const root = resolve(config.root ?? '.');
@@ -70,4 +72,47 @@ export async function writeDev(path: string, value: { port: number; client?: str
 	if ((await readFile(file, 'utf8').catch(() => undefined)) === content) return;
 	await mkdir(dirname(file), { recursive: true });
 	await writeFile(file, content);
+}
+
+/**
+ * The dev file as the build script should use it. A missing file is created empty, since Cargo
+ * cannot notice a file it was never told to watch. A client whose server is gone, after `xph dev`
+ * was killed or crashed, is dropped from the file, so pages do not load a dead script and the next
+ * `xph dev` reruns the build script when it writes the client back.
+ */
+export async function liveDev(path: string): Promise<{ port?: number; client?: string }> {
+	const dev = await readDev(path);
+	if (!dev) {
+		const file = devFile(path);
+		await mkdir(dirname(file), { recursive: true });
+		// 'wx': never overwrite what a starting `xph dev` just wrote.
+		await writeFile(file, '{}\n', { flag: 'wx' }).catch(() => undefined);
+		return (await readDev(path)) ?? {};
+	}
+	if (!dev.client || (await listening(new URL(dev.client)))) return dev;
+	const rest = { port: dev.port };
+	await writeFile(devFile(path), JSON.stringify(rest) + '\n');
+	return rest;
+}
+
+function listening(url: URL): Promise<boolean> {
+	return new Promise((done) => {
+		const socket = connect({ host: url.hostname, port: Number(url.port), timeout: 500 });
+		const finish = (alive: boolean) => {
+			socket.destroy();
+			done(alive);
+		};
+		socket.once('connect', () => finish(true));
+		socket.once('error', () => finish(false));
+		socket.once('timeout', () => finish(false));
+	});
+}
+
+/** {@link writeDev} for exit handlers, which cannot wait. */
+export function writeDevSync(path: string, value: { port: number; client?: string }) {
+	try {
+		writeFileSync(devFile(path), JSON.stringify(value) + '\n');
+	} catch {
+		// The cache directory is gone; the next build script recreates it.
+	}
 }

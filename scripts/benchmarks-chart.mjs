@@ -28,6 +28,7 @@ const stacks = [
 		engines: [
 			['xph', 'xph-go'],
 			['html/template', 'go-template'],
+			['Inertia (React SSR)', 'inertia-go'],
 		],
 	},
 ];

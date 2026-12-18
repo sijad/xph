@@ -1,19 +1,33 @@
-// The Go half of the template benchmark: xph's Go target and html/template, the engine
-// behind Laravel Go's views. Run by ../run.mjs, which prints the results.
+// The Go half of the template benchmark: xph's Go target, html/template, the engine
+// behind Laravel Go's views, and Laravel Go's Inertia adapter rendering through the Inertia
+// SSR server. Run by ../run.mjs, which prints the results.
 //
-// Usage: xph-bench <fixtures.json> <iterations> <samples> <renders>
+// Usage: xph-bench <fixtures.json> <ssr url> <iterations> <samples> <renders>
 package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strconv"
+	"strings"
+	"testing/fstest"
 	"time"
 
 	xph "github.com/sijad/xph/packages/xph-go"
+	laravel "go.laravel.com"
+	"go.laravel.com/config"
+	"go.laravel.com/crypt"
+	"go.laravel.com/inertia"
+	"go.laravel.com/routing"
+	"go.laravel.com/web"
 
 	"xph-bench/views"
 )
@@ -65,9 +79,70 @@ func measure(count int, operation func()) float64 {
 	return float64(time.Since(start).Nanoseconds()) / 1e3 / float64(count)
 }
 
+// inertiaApp is a Laravel Go application whose web routes render each fixture's page with
+// Inertia, server-side rendered by the SSR server at ssr. Only Inertia's middleware runs, and
+// the root view puts the page's head and body in a document, like the starter's app.html.
+func inertiaApp(ssr string, fixtures []fixture) *laravel.App {
+	props := map[string]inertia.Props{}
+	for _, f := range fixtures {
+		var data map[string]any
+		if err := json.Unmarshal(f.Data, &data); err != nil {
+			panic(fmt.Sprintf("%s data: %v", f.Name, err))
+		}
+		props[f.Name] = data
+	}
+	env := config.NewEnv(map[string]string{
+		"APP_ENV":           "production",
+		"APP_DEBUG":         "false",
+		"APP_KEY":           crypt.GenerateKey(crypt.AES256CBC),
+		"CACHE_STORE":       "memory",
+		"SESSION_DRIVER":    "memory",
+		"QUEUE_CONNECTION":  "sync",
+		"OTEL_SDK_DISABLED": "true",
+		"INERTIA_SSR":       "true",
+		"INERTIA_SSR_URL":   ssr,
+	})
+	app, err := laravel.New(laravel.Options{
+		Env:    env,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		// A failed server-side render would render in the browser instead: stop rather than time it.
+		Errors: web.Errors{Report: func(_ context.Context, err error) { panic(err) }},
+		Views: fstest.MapFS{"app.html": {Data: []byte("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n" +
+			"<meta charset=\"utf-8\">\n{{.Head}}\n</head>\n<body>\n{{.Body}}\n</body>\n</html>\n")}},
+		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+			m.Global = nil
+			// Without Vite, the asset version is fixed rather than the manifest's hash.
+			m.Web = web.Stack{inertia.Middleware{Version: func(*web.Request) string { return "1" }}}
+		},
+		Routes: laravel.Routes{
+			Web: func(route *routing.Router, cfg *config.Config) {
+				route.Get("/{page}", func(r *web.Request) *web.Response {
+					return inertia.Render(r.PathValue("page"), props[r.PathValue("page")])
+				})
+			},
+		},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return app
+}
+
+// inertiaPage is the server-rendered page inside Inertia's root element.
+func inertiaPage(document string) string {
+	open := `<div data-server-rendered="true" id="app">`
+	start := strings.Index(document, open)
+	if start < 0 {
+		panic("Inertia did not render on the server: " + document)
+	}
+	start += len(open)
+	end := start + strings.LastIndex(document[start:], "</div>")
+	return document[start:end]
+}
+
 func main() {
-	if len(os.Args) != 5 {
-		panic("usage: xph-bench <fixtures.json> <iterations> <samples> <renders>")
+	if len(os.Args) != 6 {
+		panic("usage: xph-bench <fixtures.json> <ssr url> <iterations> <samples> <renders>")
 	}
 	count := func(value string) int {
 		n, err := strconv.Atoi(value)
@@ -76,7 +151,7 @@ func main() {
 		}
 		return n
 	}
-	iterations, samples, renders := count(os.Args[2]), count(os.Args[3]), count(os.Args[4])
+	iterations, samples, renders := count(os.Args[3]), count(os.Args[4]), count(os.Args[5])
 	source, err := os.ReadFile(os.Args[1])
 	if err != nil {
 		panic(err)
@@ -85,6 +160,9 @@ func main() {
 	if err := json.Unmarshal(source, &fixtures); err != nil {
 		panic(err)
 	}
+
+	app := inertiaApp(os.Args[2], fixtures)
+	defer app.Close()
 
 	results := map[string]any{}
 	for _, f := range fixtures {
@@ -102,22 +180,41 @@ func main() {
 			return buffer.String()
 		}
 
-		html := map[string]string{"xph": xphRender(), "template": goTemplate()}
+		inertiaRender := func() string {
+			response := httptest.NewRecorder()
+			app.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/"+f.Name, nil))
+			if response.Code != http.StatusOK {
+				panic(fmt.Sprintf("Inertia responded %d: %s", response.Code, response.Body))
+			}
+			return response.Body.String()
+		}
+
+		html := map[string]string{
+			"xph":      xphRender(),
+			"template": goTemplate(),
+			"inertia":  inertiaPage(inertiaRender()),
+		}
 		for range 10 {
 			xphRender()
 			goTemplate()
 			compile()
+			inertiaRender()
 		}
-		var xphTimes, templateTimes, compileTimes []float64
+		var xphTimes, templateTimes, compileTimes, inertiaTimes []float64
 		for range samples {
 			compileTimes = append(compileTimes, measure(iterations, func() { compile() }))
 			xphTimes = append(xphTimes, measure(renders, func() { xphRender() }))
 			templateTimes = append(templateTimes, measure(renders, func() { goTemplate() }))
+			inertiaTimes = append(inertiaTimes, measure(renders, func() { inertiaRender() }))
 		}
 		results[f.Name] = map[string]any{
 			"html":    html,
 			"compile": map[string]any{"template": compileTimes},
-			"render":  map[string]any{"xph": xphTimes, "template": templateTimes},
+			"render": map[string]any{
+				"xph":      xphTimes,
+				"template": templateTimes,
+				"inertia":  inertiaTimes,
+			},
 		}
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(results); err != nil {

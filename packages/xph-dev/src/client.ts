@@ -45,7 +45,12 @@ async function rendered(build) {
     await sleep(250);
   }
 }
+// Set once a reload is under way. A newer build cancels its wait but must still reload the page,
+// even when that build changed only styles: the server compared it with the build being waited for,
+// not with the one this page shows.
+let reloading = false;
 async function reload(build) {
+  reloading = true;
   if (await rendered(build)) location.reload();
 }
 // Hashed stylesheet URLs change with their content, so take the new set from a fresh render of this page.
@@ -95,7 +100,9 @@ events.addEventListener('reload', (event) => {
 });
 events.addEventListener('styles', (event) => {
   clear();
-  swapStyles(JSON.parse(event.data)).catch(() => location.reload());
+  const build = JSON.parse(event.data);
+  if (reloading) reload(build);
+  else swapStyles(build).catch(() => location.reload());
 });
 events.addEventListener('ok', clear);
 events.addEventListener('failed', (event) => {
