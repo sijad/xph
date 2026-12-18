@@ -7,7 +7,7 @@
 //! xph = "0.1"
 //!
 //! [build-dependencies]
-//! xph = { version = "0.1.2", features = ["build"] }
+//! xph = { version = "0.1.3", features = ["build"] }
 //! ```
 //!
 //! ```ignore

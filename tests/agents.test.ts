@@ -350,8 +350,8 @@ describe('init', () => {
 		expect(asked).toEqual(['Cargo.toml', 'build.rs', 'src/lib.rs']);
 		expect(result.updated).toEqual(expect.arrayContaining(asked));
 		expect(await readFile(join(root, 'Cargo.toml'), 'utf8')).toBe(
-			'[package]\nname = "app"\n\n[dependencies]\nxph = "0.1.2"\nserde = "1"\n\n' +
-				'[build-dependencies]\nxph = { version = "0.1.2", features = ["build"] }\n',
+			'[package]\nname = "app"\n\n[dependencies]\nxph = "0.1.3"\nserde = "1"\n\n' +
+				'[build-dependencies]\nxph = { version = "0.1.3", features = ["build"] }\n',
 		);
 		expect(await readFile(join(root, 'build.rs'), 'utf8')).toBe(
 			'fn main() {\n    xph::build::Builder::new().build();\n    println!("cargo:rerun-if-changed=build.rs");\n}\n',

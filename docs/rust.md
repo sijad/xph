@@ -39,7 +39,7 @@ Node.js and the `xph` npm package are still required:
 
 ```toml
 [build-dependencies]
-xph = { version = "0.1.2", features = ["build"] }
+xph = { version = "0.1.3", features = ["build"] }
 ```
 
 ```rust
