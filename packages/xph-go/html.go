@@ -207,8 +207,22 @@ func scalarText(s scalar) string {
 	return ""
 }
 
+// obviouslySafeURL reports common URLs that cannot carry a scheme, or carry http(s):
+// paths, fragments, queries and web links.
+func obviouslySafeURL(url string) bool {
+	if url == "" {
+		return false
+	}
+	switch url[0] {
+	case '/', '#', '?', '.':
+		return true
+	}
+	return len(url) >= 8 && strings.EqualFold(url[:8], "https://") ||
+		len(url) >= 7 && strings.EqualFold(url[:7], "http://")
+}
+
 func attributeValue(out *strings.Builder, name string, s scalar, kind int, tag string, spread bool) {
-	if (kind == AttrText || kind == AttrAriaData) && s.kind == kStr {
+	if (kind == AttrText || kind == AttrAriaData || kind == AttrURL && obviouslySafeURL(s.s)) && s.kind == kStr {
 		out.WriteByte(' ')
 		out.WriteString(name)
 		out.WriteString(`="`)
@@ -455,6 +469,10 @@ func (o *Out) Text(value any) {
 	}
 }
 
+// TextString appends an escaped string. Generated code calls it for string-typed values,
+// which avoids boxing them into `any`.
+func (o *Out) TextString(text string) { escapeInto(&o.buffer, text) }
+
 // HTML appends a value unescaped, as `set:html` does.
 func (o *Out) HTML(value any) {
 	switch s := view(value); s.kind {
@@ -472,6 +490,11 @@ func (o *Out) HTML(value any) {
 // Attr appends an attribute whose name the compiler validated and classified.
 func (o *Out) Attr(name string, kind int, tag string, value any) {
 	attributeValue(&o.buffer, name, view(value), kind, tag, false)
+}
+
+// AttrString is Attr for a string-typed value, which avoids boxing it into `any`.
+func (o *Out) AttrString(name string, kind int, tag string, value string) {
+	attributeValue(&o.buffer, name, scalar{kind: kStr, s: value}, kind, tag, false)
 }
 
 // Attribute appends an attribute of a dynamically named element.

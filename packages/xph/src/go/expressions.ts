@@ -123,8 +123,13 @@ export class GoExpressions extends Expressions {
 		return `__xph_${name}${this.counter++}`;
 	}
 
+	/** Emitted code of Go type `string`, which output passes to Out's string methods unboxed. */
+	readonly stringValues = new Set<string>();
+
 	override emit(n: ts.Expression): string {
-		return this.typed(n).code;
+		const emitted = this.typed(n);
+		if (emitted.rt.k === 'string') this.stringValues.add(emitted.code);
+		return emitted.code;
 	}
 
 	/** Emit with constant folding: known scalars become literals that emission can inline. */

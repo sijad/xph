@@ -74,15 +74,20 @@ interface Props { value: string; attrs: { title: string } }
 ---
 <input title={props.value} disabled={props.value} aria-label={props.value} href={props.value} srcset={props.value}/><p {...props.attrs}/>`);
 	expect(result.diagnostics).toEqual([]);
+	const value = "($props['value'] ?? \\Xph\\get($props, 'value', false))";
 	for (const [name, kind] of [
-		['title', 0],
 		['disabled', 1],
-		['aria-label', 2],
 		['href', 3],
 		['srcset', 4],
 	])
+		expect(result.php).toContain(`\\Xph\\attributeValue('${name}', ${value}, ${kind}, 'input')`);
+	// String-typed text attributes escape inline and fall back to the helper for other values.
+	for (const [name, kind] of [
+		['title', 0],
+		['aria-label', 2],
+	])
 		expect(result.php).toContain(
-			`\\Xph\\attributeValue('${name}', \\Xph\\get($props, 'value', false), ${kind}, 'input')`,
+			`(\\is_string($__xph_value = ${value}) ? ' ${name}="' . \\htmlspecialchars($__xph_value, \\ENT_QUOTES | \\ENT_SUBSTITUTE, 'UTF-8') . '"' : \\Xph\\attributeValue('${name}', $__xph_value, ${kind}, 'input'))`,
 		);
 	expect(result.php).toContain('\\Xph\\attributes(');
 });

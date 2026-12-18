@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile, readdir, realpath } from 'node:fs/promises';
 import { resolve, relative, sep, join } from 'node:path';
 import { build as bundle } from 'rolldown';
@@ -18,7 +19,10 @@ export interface BuildOptions {
 	sourceOnly?: boolean;
 	/** Files changed since the builder's previous build; cached components that read one are recompiled. */
 	changed?: string[];
-	/** Development live reload script, added to the scripts of every component. */
+	/**
+	 * Development live reload script, added to the scripts of every component. Its URL gets the
+	 * build's fingerprint as `?build=`, so a page can tell which build rendered it.
+	 */
 	client?: string;
 }
 
@@ -32,6 +36,11 @@ export interface BuildResult {
 	manifest: Manifest;
 	/** The language the components compiled to. */
 	target: Target;
+	/**
+	 * A fingerprint of the compiled output, the same for the same output whichever process built
+	 * it; undefined when the build failed.
+	 */
+	build?: string;
 }
 /** Whether a rebuild changed only stylesheets: every component renders the same code and loads the same scripts. */
 export function stylesOnly(before: BuildResult, after: BuildResult): boolean {
@@ -158,7 +167,11 @@ async function buildProject(
 		// First pass discovers imports and contracts; component checking runs after dependencies resolve.
 		const first = unchangedOf(file)
 			? cache!.get(file)!.result
-			: await compile(source, { filename: file, contractsOnly: true, target: config.target });
+			: await compile(source, {
+					filename: file,
+					contractsOnly: true,
+					target: config.target,
+				});
 		for (const { file: child } of componentImports(file, first)) await visit(child);
 		firsts.set(file, first);
 		order.push(file);
@@ -215,7 +228,11 @@ async function buildProject(
 		const bindings: Record<string, ComponentBinding> = {};
 		for (const { name, file: child } of componentImports(file, firsts.get(file)!)) {
 			const result = components.get(child)!;
-			bindings[name] = { id: id(child), props: result.props, renderless: result.renderless };
+			bindings[name] = {
+				id: id(child),
+				props: result.props,
+				renderless: result.renderless,
+			};
 		}
 		const signature = signatureOf(bindings);
 		const ready = prepared.get(file);
@@ -296,7 +313,10 @@ async function buildProject(
 			});
 			inputs.push(...bundleInputs(output));
 			for (const [file, result] of components)
-				components.set(file, { ...result, assets: result.assets.filter((a) => a.type !== 'js') });
+				components.set(file, {
+					...result,
+					assets: result.assets.filter((a) => a.type !== 'js'),
+				});
 			for (const asset of output.output) {
 				const filename = asset.fileName;
 				const key = filename.match(/^(entry-\d+)-/)?.[1];
@@ -343,7 +363,9 @@ async function buildProject(
 		diagnostics.length,
 		...explainAll(diagnostics, (d) => (d.filename ? sourceText.get(d.filename) : undefined)),
 	);
-	if (options.write === false || diagnostics.some((d) => d.severity === 'error'))
+	const failed = diagnostics.some((d) => d.severity === 'error');
+	const fingerprint = failed ? undefined : outputFingerprint(root, config, components);
+	if (options.write === false || failed)
 		return {
 			compiled,
 			components,
@@ -352,13 +374,15 @@ async function buildProject(
 			inputs: [...new Set(inputs)],
 			manifest: {},
 			target: target.name,
+			build: fingerprint,
 		};
+	const client = options.client && `${options.client}?build=${fingerprint}`;
 	const manifest = await target.write({
 		config,
 		components,
 		id,
 		outDir,
-		resolveAssets: (entries) => resolveAssets(entries, options.client),
+		resolveAssets: (entries) => resolveAssets(entries, client),
 	});
 	return {
 		compiled,
@@ -368,7 +392,24 @@ async function buildProject(
 		inputs: [...new Set(inputs)],
 		manifest,
 		target: target.name,
+		build: fingerprint,
 	};
+}
+
+/**
+ * What the build writes, but for the outDir and the live reload script: `xph dev` and a Cargo build
+ * script that compile the same sources get the same fingerprint.
+ */
+function outputFingerprint(root: string, config: Config, components: Map<string, CompileResult>) {
+	const { output } = targetOf(config.target);
+	const hash = createHash('sha256').update(JSON.stringify([config.assetBase ?? null]));
+	for (const file of [...components.keys()].sort()) {
+		const component = components.get(file)!;
+		hash.update(`\0${relative(root, file)}\0${output(component)}`);
+		for (const asset of component.assets)
+			hash.update(`\0${asset.type}\0${asset.filename}\0`).update(asset.content);
+	}
+	return hash.digest('hex').slice(0, 12);
 }
 
 /**

@@ -1,4 +1,5 @@
-import { resolve } from 'node:path';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
 import type { BuildResult } from '../build.js';
 import { formatDiagnostic } from '../report.js';
 import type { Config } from '../types.js';
@@ -13,6 +14,8 @@ export function reportCargo(
 	result: BuildResult,
 	/** xph's own files: upgrading or rebuilding it can change the generated code. */
 	xph: string[],
+	/** The file `xph dev --cargo` publishes its live reload script in, if it exists. */
+	dev?: string,
 ) {
 	const root = resolve(config.root ?? '.');
 	const watched = new Set([
@@ -22,6 +25,8 @@ export function reportCargo(
 		...result.components.keys(),
 		...result.inputs,
 		...xph,
+		// Starting or stopping `xph dev --cargo` adds or removes the live reload script.
+		...(dev ? [dev] : []),
 	]);
 	const lines = [...watched].map((file) => `cargo::rerun-if-changed=${file}`);
 	const sources = new Map<string, string | undefined>();
@@ -37,4 +42,32 @@ export function reportCargo(
 		console.error(errors.join('\n'));
 		process.exitCode = 1;
 	}
+}
+
+/**
+ * Where `xph dev --cargo` tells the build script about its live reload server: `{ port, client }`
+ * while it runs, `{ port }` after, so the next run keeps the port and open pages reconnect.
+ */
+export function devFile(path: string): string {
+	return resolve(dirname(path), 'node_modules', '.cache', 'xph', 'dev.json');
+}
+
+export async function readDev(
+	path: string,
+): Promise<{ port?: number; client?: string } | undefined> {
+	try {
+		const value = JSON.parse(await readFile(devFile(path), 'utf8'));
+		return typeof value === 'object' && value ? value : {};
+	} catch {
+		return undefined;
+	}
+}
+
+/** Write the dev file when its content changes: Cargo reruns the build script on any write. */
+export async function writeDev(path: string, value: { port: number; client?: string }) {
+	const file = devFile(path);
+	const content = JSON.stringify(value) + '\n';
+	if ((await readFile(file, 'utf8').catch(() => undefined)) === content) return;
+	await mkdir(dirname(file), { recursive: true });
+	await writeFile(file, content);
 }

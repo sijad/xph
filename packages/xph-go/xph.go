@@ -18,6 +18,8 @@ package xph
 import (
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 // Error is a render failure, with the components it passed through, innermost first.
@@ -143,11 +145,25 @@ type Component[P any] struct {
 	RenderInto func(out *Out, props *P, slots Slots)
 }
 
+// sizeHints holds each component's last output size, by ID, so a render allocates its buffer
+// once instead of growing it.
+var sizeHints sync.Map // string → *atomic.Int64
+
+// maxSizeHint keeps one large render from making every later render allocate as much.
+const maxSizeHint = 1 << 20
+
 // Render renders the component to HTML.
 func (c Component[P]) Render(props P) (html HTML, err error) {
 	defer catch(&err)
+	hint, ok := sizeHints.Load(c.ID)
+	if !ok {
+		hint, _ = sizeHints.LoadOrStore(c.ID, new(atomic.Int64))
+	}
+	size := hint.(*atomic.Int64)
 	var out Out
+	out.buffer.Grow(int(size.Load()))
 	c.RenderInto(&out, &props, nil)
+	size.Store(int64(min(out.buffer.Len(), maxSizeHint)))
 	return out.Markup(), nil
 }
 

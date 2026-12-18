@@ -12,7 +12,10 @@ export interface BuildContext {
 	sourceOnly: boolean;
 	/** Absolute paths changed since the last build; empty for the initial build. */
 	changed: string[];
-	/** URL of the live reload script to load on every page in development. */
+	/**
+	 * URL of the live reload script to load on every page in development. Add `?build=` with the
+	 * build's `build` tag, if the build returns one.
+	 */
 	client: string;
 	/**
 	 * Also watch files the build read outside `paths`, such as imported modules. Report them even
@@ -33,9 +36,11 @@ export interface DevOptions {
 	/**
 	 * Build once, then after each batch of changes. Throw to report a failure and keep the last good output.
 	 * Return 'styles' when only stylesheets changed, or 'reload' when the page did; by default only a batch
-	 * of .css files updates styles in place.
+	 * of .css files updates styles in place. Return `{ update, build }` to tag the build: pages wait
+	 * until the server renders them with the client URL tagged so, for servers that serve a build
+	 * only after a restart.
 	 */
-	build(context: BuildContext): Promise<Update | void>;
+	build(context: BuildContext): Promise<Update | BuildOutcome | void>;
 	/** Called with the message of each failed build, after it is logged. */
 	onError?(message: string): void | Promise<void>;
 	logger?: Logger;
@@ -43,6 +48,12 @@ export interface DevOptions {
 
 /** How open pages pick up a successful build. */
 export type Update = 'styles' | 'reload';
+
+export interface BuildOutcome {
+	update?: Update;
+	/** The tag in the client URL of pages this build renders. */
+	build?: string;
+}
 
 export interface DevServer {
 	/** URL of the live reload script. */
@@ -150,20 +161,27 @@ export async function dev(options: DevOptions): Promise<DevServer> {
 			for (const file of files) read.add(resolve(root, file));
 		};
 		try {
+			const outcome = await options.build({
+				sourceOnly,
+				changed,
+				client: url,
+				watch,
+			});
+			const { update: chosen, build = null } =
+				typeof outcome === 'object' ? outcome : { update: outcome || undefined };
 			const update =
-				(await options.build({ sourceOnly, changed, client: url, watch })) ??
-				(changed.every((file) => file.endsWith('.css')) ? 'styles' : 'reload');
+				chosen ?? (changed.every((file) => file.endsWith('.css')) ? 'styles' : 'reload');
 			track(read, true);
 			if (closed) return;
 			const recovered = failure !== undefined;
 			failure = undefined;
 			// Stylesheets swap in place; anything else may change the page itself.
 			if (!recovered && changed.length > 0 && update === 'styles') {
-				send('styles');
+				send('styles', build);
 				logger.info(`${logger.bold('css update')} ${names(changed)}`);
 			} else {
 				send('ok');
-				send('reload');
+				send('reload', build);
 				if (changed.length) logger.info(`${logger.bold('page reload')} ${names(changed)}`);
 			}
 		} catch (e) {

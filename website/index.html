@@ -45,8 +45,8 @@
 		<header class="header wrap">
 			<a class="wordmark" href="./" aria-label="xph home">xph<span> /</span></a>
 			<nav aria-label="Main navigation">
-				<a href="#get-started">Getting started</a><a href="#syntax">Syntax</a
-				><a href="#ecosystem">Integrations</a
+				<a href="#get-started">Getting started</a><a href="#performance">Performance</a
+				><a href="#syntax">Syntax</a><a href="#ecosystem">Integrations</a
 				><a href="https://github.com/sijad/xph">GitHub <span aria-hidden="true">↗</span></a>
 			</nav>
 		</header>
@@ -57,7 +57,7 @@
 					<h1><strong>Write JSX.</strong><br />Ship <span class="serif">native.</span></h1>
 					<p class="lede">
 						The fastest<sup
-							><a href="https://github.com/sijad/xph/tree/main/benchmarks"
+							><a href="#performance"
 								><span class="sr-only">See the benchmarks</span><span aria-hidden="true">↗</span></a
 							></sup
 						>
@@ -863,10 +863,28 @@ func main() {
 					</div>
 				</div>
 			</section>
+			<section class="bench-section" id="performance">
+				<div class="wrap bench-layout">
+					<div class="section-heading">
+						<p class="eyebrow">02 / Performance</p>
+						<h2>Fast where it counts.</h2>
+						<p>
+							xph does its work at build time, so each request runs plain native code. Here is how
+							long one render takes next to the template engines you would use otherwise.
+						</p>
+						<div class="target-switch" role="group" aria-label="Server language">
+							<button type="button" data-target-choice="php" aria-pressed="true">PHP</button
+							><button type="button" data-target-choice="rust" aria-pressed="false">Rust</button
+							><button type="button" data-target-choice="go" aria-pressed="false">Go</button>
+						</div>
+					</div>
+					<!-- xph:benchmarks -->
+				</div>
+			</section>
 			<section class="syntax-section" id="syntax">
 				<div class="wrap">
 					<div class="section-heading">
-						<p class="eyebrow">02 / Syntax</p>
+						<p class="eyebrow">03 / Syntax</p>
 						<h2>Syntax reference.</h2>
 						<p>
 							The supported component syntax, from typed inputs to browser scripts. Snippets use
@@ -880,7 +898,7 @@ func main() {
 			<section class="section ecosystem-section" id="ecosystem">
 				<div class="wrap integrations">
 					<div>
-						<p class="eyebrow">03 / In your workflow</p>
+						<p class="eyebrow">04 / In your workflow</p>
 						<h2>Bring your tools.</h2>
 						<p class="lede small">
 							Use xph components in your PHP application, WordPress theme, Laravel project, or Rust

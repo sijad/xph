@@ -276,3 +276,27 @@ func TestErrors(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+// The string methods and the URL fast path must match the general path exactly.
+func TestStringMethodsMatchGeneral(t *testing.T) {
+	for _, value := range []string{"", `<a href="x">'&'</a>`, "/a?b&c", "#top", "?q=1", "./x", "//cdn.example", "HTTPS://x", "http://x", "mailto:a@b", "JavaScript:x", " javascript:x", "java\tscript:x"} {
+		for _, kind := range []int{AttrText, AttrAriaData, AttrURL} {
+			var general, typed Out
+			want := failure(func() { general.Attr("href", kind, "a", value) })
+			got := failure(func() { typed.AttrString("href", kind, "a", value) })
+			if got != want || typed.String() != general.String() {
+				t.Errorf("%q kind %d: %q %q, want %q %q", value, kind, typed.String(), got, general.String(), want)
+			}
+		}
+		var general, typed Out
+		general.Text(value)
+		typed.TextString(value)
+		if typed.String() != general.String() {
+			t.Errorf("%q: %q, want %q", value, typed.String(), general.String())
+		}
+	}
+	var out Out
+	if failure(func() { out.AttrString("href", AttrURL, "a", "javascript:alert(1)") }) == "" {
+		t.Error("javascript: URL accepted")
+	}
+}

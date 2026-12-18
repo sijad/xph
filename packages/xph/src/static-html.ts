@@ -29,7 +29,7 @@ const urlAttributes = new Set(
 const urlLists = new Set('srcset imagesrcset ping archive'.split(' '));
 /** Serialization modes shared with runtime attributeValue(); the values must match the
  * runtime's ATTRIBUTE_* constants because generated PHP passes them as integers. */
-const AttributeKind = {
+export const AttributeKind = {
 	Text: 0,
 	Boolean: 1,
 	/** Booleans serialize as "true"/"false" text. */

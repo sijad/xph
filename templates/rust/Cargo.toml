@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-xph = "0.1.2"
+xph = "0.1.3"
 
 [build-dependencies]
-xph = { version = "0.1.2", features = ["build"] }
+xph = { version = "0.1.3", features = ["build"] }

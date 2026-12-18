@@ -4,36 +4,36 @@
 
 | Operation           | Median µs/op |
 | ------------------- | -----------: |
-| compiler-process    |    229883.88 |
-| build-process       |    262367.46 |
-| php-request-process |     46168.17 |
+| compiler-process    |    232112.29 |
+| build-process       |    258959.71 |
+| php-request-process |     44569.58 |
 
 ## Builds
 
 | Operation         | Median µs/op |
 | ----------------- | -----------: |
-| full-build        |     13902.76 |
-| noop-rebuild      |      7310.56 |
-| leaf-edit-rebuild |      9431.42 |
+| full-build        |     13235.58 |
+| noop-rebuild      |      6181.28 |
+| leaf-edit-rebuild |      8396.67 |
 
 ## Rendering
 
 | Operation            | Median µs/op |
 | -------------------- | -----------: |
-| components-and-slots |       144.85 |
-| configure-and-render |       146.77 |
-| renderer-and-assets  |       146.95 |
+| components-and-slots |       145.14 |
+| configure-and-render |       147.93 |
+| renderer-and-assets  |       148.00 |
 
 ## Runtime membership lookups
 
 | Literal list       | in_array µs/op | isset µs/op |
 | ------------------ | -------------: | ----------: |
-| boolean-attributes |         0.0184 |      0.0221 |
-| url-attributes     |         0.0193 |      0.0230 |
-| url-lists          |         0.0188 |      0.0227 |
-| unsafe-tags        |         0.0171 |      0.0208 |
-| unsafe-schemes     |         0.0206 |      0.0242 |
-| asset-types        |         0.0167 |      0.0201 |
+| boolean-attributes |         0.0187 |      0.0225 |
+| url-attributes     |         0.0191 |      0.0228 |
+| url-lists          |         0.0186 |      0.0223 |
+| unsafe-tags        |         0.0170 |      0.0209 |
+| unsafe-schemes     |         0.0203 |      0.0240 |
+| asset-types        |         0.0166 |      0.0199 |
 
 Five components render 100 cards with nested component calls, default slots, numeric attributes, and escaped text. Renderer measurements include dependency asset collection and stylesheet emission. Builds include output writes and PHP syntax checks for every component. Leaf edits include the source write; unchanged importers are reused. Cold timings include process startup and module loading; filesystem caches may be warm. PHP CLI OPcache is enabled but its cache is not shared between processes. These are CLI request proxies, not HTTP/FPM latency measurements.
 

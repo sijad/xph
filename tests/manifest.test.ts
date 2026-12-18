@@ -146,7 +146,10 @@ echo $r->scripts();`,
 		expect((await build({ root }, { client })).diagnostics).toEqual([]);
 		const tags = scripts();
 		expect(tags.match(/<script /g)).toHaveLength(2);
-		expect(tags).toMatch(new RegExp(`<script type="module" src="${client}"></script>$`));
+		// Tagged with the build, so a page can tell which build rendered it.
+		expect(tags).toMatch(
+			new RegExp(`<script type="module" src="${client}\\?build=[0-9a-f]{12}"></script>$`),
+		);
 		expect((await build({ root })).diagnostics).toEqual([]);
 		expect(scripts()).not.toContain(client);
 	} finally {

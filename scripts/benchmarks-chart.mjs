@@ -1,0 +1,99 @@
+// Renders the website's rendering benchmark chart from benchmarks/results.json.
+// The chart is static HTML: one panel per server language for the nested dashboard fixture,
+// the most realistic one, with bars drawn in CSS.
+
+const fixtureName = 'dashboard-nested';
+
+// The first engine is xph; the second is what xph is compared against in the headline.
+const stacks = [
+	{
+		target: 'php',
+		engines: [
+			['xph', 'xph'],
+			['Blade', 'blade'],
+			['Twig', 'twig'],
+			['Inertia (React SSR)', 'inertia'],
+		],
+	},
+	{
+		target: 'rust',
+		engines: [
+			['xph', 'xph-rust'],
+			['MiniJinja', 'minijinja'],
+			['Inertia (React SSR)', 'inertia-rust'],
+		],
+	},
+	{
+		target: 'go',
+		engines: [
+			['xph', 'xph-go'],
+			['html/template', 'go-template'],
+		],
+	},
+];
+
+const median = (values) => {
+	const sorted = [...values].sort((a, b) => a - b);
+	const middle = Math.floor(sorted.length / 2);
+	return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+};
+
+const escape = (text) =>
+	String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
+// Microseconds in, a short label out: sub-microsecond times read better in nanoseconds.
+export const formatTime = (us) => {
+	if (us < 1) return `${Math.max(1, Math.round(us * 1000))} ns`;
+	if (us < 10) return `${us.toFixed(1)} µs`;
+	return `${Math.round(us).toLocaleString('en-US')} µs`;
+};
+
+const formatRatio = (ratio) => `${ratio < 10 ? ratio.toFixed(1) : Math.round(ratio)}×`;
+
+export function renderBenchmarks(results) {
+	const fixture = results.fixtures.find((candidate) => candidate.name === fixtureName);
+	if (!fixture) throw new Error(`Benchmark results have no ${fixtureName} fixture.`);
+	const panels = stacks.map(({ target, engines }) => {
+		const rows = engines
+			.filter(([, key]) => fixture.render[key])
+			.map(([label, key]) => ({ label, time: median(fixture.render[key]) }));
+		const [xph, incumbent] = rows;
+		const slowest = Math.max(...rows.map((row) => row.time));
+		const ratio = incumbent.time / xph.time;
+		const headline =
+			ratio >= 1
+				? `<strong>${formatRatio(ratio)}</strong> faster than ${escape(incumbent.label)}`
+				: `<strong>${formatRatio(1 / ratio)}</strong> slower than ${escape(incumbent.label)}`;
+		const body = rows
+			.map(
+				(row, index) =>
+					`<tr${index === 0 ? ' class="bench-xph"' : ''}><th scope="row">${escape(row.label)}</th><td><span class="bench-bar" style="--size:${((row.time / slowest) * 100).toFixed(2)}%"></span><span class="bench-value">${formatTime(row.time)}</span></td></tr>`,
+			)
+			.join('');
+		return (
+			`<div class="bench-panel" data-only="${target}">` +
+			`<p class="bench-headline">${headline} <span>rendering a nested dashboard</span></p>` +
+			`<table class="bench-chart"><caption class="sr-only">Median time to render a nested dashboard; lower is better.</caption>` +
+			`<thead class="sr-only"><tr><th scope="col">Engine</th><th scope="col">Median time</th></tr></thead>` +
+			`<tbody>${body}</tbody></table></div>`
+		);
+	});
+	const environment = results.environment;
+	const versions = {
+		php: `PHP ${environment.php} · Blade ${environment.blade} · Twig ${environment.twig} · React ${environment.react}`,
+		rust: `Rust ${environment.rustc} · MiniJinja ${environment.minijinja} · inertia-laravel-rust ${environment.inertiaRust}`,
+		go: `Go ${environment.go}`,
+	};
+	const notes = Object.entries(versions)
+		.map(
+			([target, text]) =>
+				`<span data-only="${target}">${escape(environment.cpu)} · ${escape(text)}</span>`,
+		)
+		.join('');
+	return [
+		`<div class="bench">`,
+		...panels,
+		`<p class="bench-note">Median time per render, warm caches; lower is better. ${notes}. <a href="https://github.com/sijad/xph/tree/main/benchmarks">All templates, methodology and compile times ↗</a></p>`,
+		`</div>`,
+	].join('\n');
+}

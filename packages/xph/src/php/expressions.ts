@@ -5,6 +5,8 @@ import { serializable } from '../literal.js';
 
 /** Template expressions as PHP, through the `\\Xph\\` runtime helpers for JavaScript semantics. */
 export class PhpExpressions extends Expressions {
+	/** Emitted code whose checked type is a string, which output can escape without the runtime helper. */
+	readonly stringValues = new Set<string>();
 	override condition(node: ts.Expression): string {
 		if (this.is(node, ts.TypeFlags.BooleanLike)) return this.emit(node);
 		const code = this.emit(node);
@@ -16,6 +18,7 @@ export class PhpExpressions extends Expressions {
 	override emit(n: ts.Expression): string {
 		// Validate every operand before folding, including unreachable branches.
 		const code = this.emitDynamic(n);
+		if (this.is(n, ts.TypeFlags.StringLike)) this.stringValues.add(code);
 		if (!this.foldConstants) return code;
 		const constant = this.staticValue(n);
 		if (!constant) return code;
@@ -199,14 +202,14 @@ export class PhpExpressions extends Expressions {
 				)
 			)
 				return '\\Xph\\length(' + this.emit(n.expression) + ')';
+			const base = this.emit(n.expression);
+			const key = phpLiteral(n.name.text);
+			// Inline the common case, a present non-null key on a variable; get() handles the rest
+			// (missing keys, nullish bases, non-arrays) exactly as before.
+			if (!ts.isOptionalChain(n) && /^\$\w+$/.test(base))
+				return `(${base}[${key}] ?? \\Xph\\get(${base}, ${key}, false))`;
 			return (
-				'\\Xph\\get(' +
-				this.emit(n.expression) +
-				', ' +
-				phpLiteral(n.name.text) +
-				', ' +
-				(ts.isOptionalChain(n) ? 'true' : 'false') +
-				')'
+				'\\Xph\\get(' + base + ', ' + key + ', ' + (ts.isOptionalChain(n) ? 'true' : 'false') + ')'
 			);
 		}
 		if (ts.isElementAccessExpression(n)) {

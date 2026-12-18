@@ -229,6 +229,18 @@ fn scalar_text(value: ValueRef<'_>) -> String {
     }
 }
 
+/// Common URLs that cannot carry a scheme, or carry http(s): paths, fragments, queries and web links.
+fn obviously_safe_url(url: &str) -> bool {
+    let bytes = url.as_bytes();
+    matches!(bytes.first(), Some(b'/' | b'#' | b'?' | b'.'))
+        || bytes
+            .get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case(b"https://"))
+        || bytes
+            .get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case(b"http://"))
+}
+
 fn attribute_value(
     out: &mut String,
     name: &str,
@@ -237,7 +249,9 @@ fn attribute_value(
     tag: &str,
     spread: bool,
 ) -> Result<()> {
-    if matches!(kind, kind::TEXT | kind::ARIA_DATA) {
+    if matches!(kind, kind::TEXT | kind::ARIA_DATA)
+        || (kind == kind::URL && matches!(value, ValueRef::Str(text) if obviously_safe_url(text)))
+    {
         if let ValueRef::Str(text) = value {
             out.push(' ');
             out.push_str(name);
@@ -598,6 +612,24 @@ mod tests {
             escape(r#"<a href="x">'&'</a>"#),
             "&lt;a href=&quot;x&quot;&gt;&#039;&amp;&#039;&lt;/a&gt;"
         );
+    }
+
+    #[test]
+    fn url_fast_path_keeps_the_policy() {
+        let mut out = Out::new();
+        for url in ["/a?b&c", "#top", "?q=1", "./x", "HTTPS://x", "http://x\"y"] {
+            out.attr("href", kind::URL, "a", url).unwrap();
+        }
+        assert_eq!(
+            out.as_str(),
+            r##" href="/a?b&amp;c" href="#top" href="?q=1" href="./x" href="HTTPS://x" href="http://x&quot;y""##
+        );
+        for url in ["javascript:x", " JaVa\tScript:x", "data:text/html,x"] {
+            assert!(
+                Out::new().attr("href", kind::URL, "a", url).is_err(),
+                "{url}"
+            );
+        }
     }
 
     #[test]
