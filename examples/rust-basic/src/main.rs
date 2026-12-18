@@ -12,7 +12,6 @@ use views::page;
 
 fn page() -> xph::Result<String> {
     let mut renderer = xph::Renderer::new(&views::MANIFEST);
-    renderer.prepare(&["Page"])?;
     let title = "Hello from xph";
     let body = renderer.render::<views::Page>(&page::Props {
         title: title.into(),

@@ -42,6 +42,9 @@ jobs:
       - name: Go runtime
         working-directory: packages/xph-go
         run: test -z "$(gofmt -l .)" && go vet ./... && go test ./...
+      - name: Go example
+        working-directory: examples/go-basic
+        run: pnpm build && test -z "$(gofmt -l main.go)" && go vet ./... && go run . -print
 
   release:
     needs: release-check

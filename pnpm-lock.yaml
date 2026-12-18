@@ -66,6 +66,12 @@ importers:
         specifier: workspace:^
         version: link:../../packages/xph
 
+  examples/go-basic:
+    dependencies:
+      xph:
+        specifier: workspace:^
+        version: link:../../packages/xph
+
   examples/rust-basic:
     dependencies:
       xph:
