@@ -45,7 +45,9 @@ async function start(root: string, build: (context: BuildContext) => Promise<voi
 async function listen(server: DevServer) {
 	const events: { event: string; data: unknown }[] = [];
 	const controller = new AbortController();
-	const response = await fetch(new URL('events', server.client), { signal: controller.signal });
+	const response = await fetch(new URL('events', server.client), {
+		signal: controller.signal,
+	});
 	const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
 	let buffer = '';
 	void (async () => {
@@ -106,6 +108,8 @@ it('builds once, serves the client and batches changes into serialized rebuilds'
 	expect(builds[1].sourceOnly).toBe(true);
 	expect(builds[1].changed.sort()).toEqual([join(root, 'src/A.xph'), join(root, 'src/B.xph')]);
 	await until(() => events.some((e) => e.event === 'reload'));
+	// An untagged build reloads pages at once.
+	expect(events.find((e) => e.event === 'reload')?.data).toBe(null);
 	await writeFile(join(root, 'src/A.xph'), '<p>A2</p>');
 	await until(() => builds.length > 2);
 	await writeFile(join(root, 'src/A.xph'), '<p>A3</p>');
@@ -167,9 +171,18 @@ it('reports failures to open pages and new connections, then reloads after recov
 
 it('swaps changed stylesheets in place and refreshes unhashed same-origin ones', async () => {
 	const { client } = await import('../packages/xph-dev/src/client.js');
-	type Link = { rel: string; href: string; onload?: () => void; parent?: Link[] };
+	type Link = {
+		rel: string;
+		href: string;
+		onload?: () => void;
+		parent?: Link[];
+	};
 	const head: Link[] = [];
-	const link = (href: string): Link => ({ rel: 'stylesheet', href, parent: head });
+	const link = (href: string): Link => ({
+		rel: 'stylesheet',
+		href,
+		parent: head,
+	});
 	const attribute = (l: Link) => l.href;
 	const nodes = (list: Link[]) =>
 		list.map((l) =>
@@ -209,7 +222,9 @@ it('swaps changed stylesheets in place and refreshes unhashed same-origin ones',
 		DOMParser: class {
 			parseFromString(text: string) {
 				const hrefs = [...text.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
-				return { querySelectorAll: () => hrefs.map((href) => ({ getAttribute: () => href })) };
+				return {
+					querySelectorAll: () => hrefs.map((href) => ({ getAttribute: () => href })),
+				};
 			}
 		},
 		document: {
@@ -240,6 +255,58 @@ it('swaps changed stylesheets in place and refreshes unhashed same-origin ones',
 			if (value === undefined) Reflect.deleteProperty(globalThis, key);
 			else Reflect.set(globalThis, key, value);
 	}
+});
+
+it('reloads once the server renders the new build', async () => {
+	const { client } = await import('../packages/xph-dev/src/client.js');
+	const listeners: Record<string, (event: { data: string }) => void> = {};
+	let reloaded = false;
+	// The old server answers first, then none while the new one starts, then the new one.
+	const responses = ['b1', 'b1', 'down', 'b2'];
+	let fetches = 0;
+	const globals = {
+		location: { href: 'http://go.test/page', reload: () => (reloaded = true) },
+		EventSource: class {
+			addEventListener(name: string, listener: (event: { data: string }) => void) {
+				listeners[name] = listener;
+			}
+		},
+		fetch: async () => {
+			const build = responses[Math.min(fetches++, responses.length - 1)];
+			if (build === 'down') throw new TypeError('Failed to fetch');
+			return { ok: true, status: 200, text: async () => String(build) };
+		},
+		DOMParser: class {
+			parseFromString(build: string) {
+				const src = `http://127.0.0.1:1/client.js?build=${build}`;
+				return { querySelectorAll: () => [{ getAttribute: () => src }] };
+			}
+		},
+	};
+	const saved = Object.keys(globals).map((key) => [key, Reflect.get(globalThis, key)] as const);
+	Object.assign(globalThis, globals);
+	try {
+		new Function(client.replace('import.meta.url', "'http://127.0.0.1:1/client.js?build=b1'"))();
+		listeners.reload({ data: JSON.stringify('b2') });
+		await until(() => reloaded);
+		expect(fetches).toBe(4);
+	} finally {
+		for (const [key, value] of saved)
+			if (value === undefined) Reflect.deleteProperty(globalThis, key);
+			else Reflect.set(globalThis, key, value);
+	}
+});
+
+it('names the build a runtime tags in its updates', async () => {
+	const root = await project();
+	let tag = 'b1';
+	const server = await dev({ root, logger: silent, build: async () => ({ build: tag }) });
+	cleanup.unshift(() => server.close());
+	const events = await listen(server);
+	tag = 'b2';
+	await writeFile(join(root, 'src/A.xph'), '<p>A</p>');
+	await until(() => events.some((e) => e.event === 'reload'));
+	expect(events.find((e) => e.event === 'reload')?.data).toBe('b2');
 });
 
 it('lets the runtime decide between swapping styles and reloading', async () => {

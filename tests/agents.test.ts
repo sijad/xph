@@ -535,6 +535,7 @@ describe('init', () => {
 			'package.json': JSON.stringify(
 				{
 					scripts: {
+						dev: 'concurrently --kill-others --names server,vite --prefix-colors blue,magenta "npm run dev:server" "npm run dev:vite"',
 						'dev:server':
 							'nodemon --watch src --watch .env --ext rs,env --delay 300ms --exec "cargo run"',
 					},
@@ -563,11 +564,15 @@ describe('init', () => {
 				'    route.get("/xph/{*path}", xph_pages::asset);\n' +
 				'    route.get("/", home::index);\n}\n',
 		);
-		expect(
-			JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).scripts['dev:server'],
-		).toBe(
+		const scripts = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).scripts;
+		expect(scripts['dev:server']).toBe(
 			'nodemon --watch resources/xph --watch src --watch .env --ext xph,rs,env --delay 300ms --exec "cargo run"',
 		);
+		// xph dev checks components and live reloads pages; the build script compiles them.
+		expect(scripts.dev).toBe(
+			'concurrently --kill-others --names server,vite,xph --prefix-colors blue,magenta,yellow "npm run dev:server" "npm run dev:vite" "npm run dev:xph"',
+		);
+		expect(scripts['dev:xph']).toBe('xph dev --cargo');
 		expect(result.next).toEqual(['npm install', 'laravel dev   # then open /xph']);
 	});
 
@@ -612,7 +617,6 @@ describe('init', () => {
 		expect(result.next).toEqual([
 			'npm install',
 			'go get github.com/sijad/xph/packages/xph-go',
-			'npm run xph:build',
 			'laravel dev   # then open /xph',
 		]);
 		// Nothing is left to change.

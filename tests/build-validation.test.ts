@@ -99,10 +99,11 @@ it('parses CLI skip flags with default and explicit configs and rejects unsuppor
 			bundled.replaceAll('../../runtime/runtime.php', './runtime/runtime.php'),
 		);
 		try {
-			const invoke = async (args: string[]) => {
+			const invoke = async (args: string[], env: Record<string, string> = {}) => {
 				try {
 					const result = await promisify(execFile)(process.execPath, [localCli, ...args], {
 						cwd: root,
+						env: { ...process.env, ...env },
 					});
 					return { ...result, code: 0 };
 				} catch (error) {
@@ -131,11 +132,48 @@ it('parses CLI skip flags with default and explicit configs and rejects unsuppor
 			expect(cargo.stdout).toContain(`cargo::rerun-if-changed=${dirname(localCli)}\n`);
 			expect(cargo.stdout).toMatch(/^cargo::warning=.*PHP/m);
 			expect(await readdir(join(root, 'elsewhere/components'))).toEqual(['Page.php']);
+			expect(cargo.stdout).not.toContain('dev.json');
+			// A running `xph dev --cargo` publishes its live reload script to debug builds.
+			const devFile = join(root, 'node_modules/.cache/xph/dev.json');
+			await mkdir(dirname(devFile), { recursive: true });
+			await writeFile(devFile, JSON.stringify({ port: 1, client: 'http://127.0.0.1:1/client.js' }));
+			const args = ['build', config, '--skip-php-check', '--cargo', '--out-dir=elsewhere'];
+			const debug = (await invoke(args, { PROFILE: 'debug' })) as { stdout: string };
+			expect(debug.stdout).toContain(`cargo::rerun-if-changed=${devFile}\n`);
+			expect(await readFile(join(root, 'elsewhere/manifest.php'), 'utf8')).toMatch(
+				/http:\/\/127\.0\.0\.1:1\/client\.js\?build=[0-9a-f]{12}/,
+			);
+			await invoke(args, { PROFILE: 'release' });
+			expect(await readFile(join(root, 'elsewhere/manifest.php'), 'utf8')).not.toContain(
+				'client.js',
+			);
 			expect((await invoke(['check', config, '--cargo'])).stderr).toContain('Usage:');
 			expect((await invoke(['build', config, '--out-dir='])).stderr).toContain('Usage:');
 		} finally {
 			await rm(localCli, { force: true });
 		}
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+it('fingerprints the output the same whether or not the build writes it', async () => {
+	const root = await mkdtemp(join(tmpdir(), 'xph-fingerprint-'));
+	try {
+		await mkdir(join(root, 'src'));
+		await writeFile(join(root, 'src/Page.xph'), '<p>One</p><style>p { color: red }</style>');
+		const options = { skipPhpCheck: true, client: 'http://127.0.0.1:1/client.js' };
+		const checked = await build({ root }, { ...options, write: false });
+		const written = await build({ root }, options);
+		expect(checked.build).toMatch(/^[0-9a-f]{12}$/);
+		expect(written.build).toBe(checked.build);
+		expect(await readFile(join(root, 'dist/manifest.php'), 'utf8')).toContain(
+			`client.js?build=${written.build}`,
+		);
+		await writeFile(join(root, 'src/Page.xph'), '<p>One</p><style>p { color: blue }</style>');
+		expect((await build({ root }, { ...options, write: false })).build).not.toBe(written.build);
+		await writeFile(join(root, 'src/Page.xph'), '<p>{</p>');
+		expect((await build({ root }, { ...options, write: false })).build).toBeUndefined();
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}

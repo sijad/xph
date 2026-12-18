@@ -1,16 +1,60 @@
 /** Browser script the runtime loads on every page in development; it connects back to the dev server. */
-export const client = `const events = new EventSource(new URL('events', import.meta.url));
+export const client = `const script = new URL(import.meta.url);
+const events = new EventSource(new URL('events', script));
 let overlay;
 function clear() {
   overlay?.remove();
   overlay = undefined;
 }
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// The build that rendered a page, from the build query of its client script's URL.
+function buildOf(doc) {
+  for (const element of doc.querySelectorAll('script[src]')) {
+    const src = new URL(element.getAttribute('src'), location.href);
+    if (src.origin !== script.origin || src.pathname !== script.pathname) continue;
+    return src.searchParams.get('build') ?? undefined;
+  }
+}
+const fetchPage = async () => {
+  const response = await fetch(location.href, { cache: 'no-store', credentials: 'same-origin' });
+  return { response, next: new DOMParser().parseFromString(await response.text(), 'text/html') };
+};
+let latest;
+// A compiled server (Go, Rust) serves the new build only once it has been rebuilt and restarted,
+// so render this page again until that build renders it: until then the old server may still answer,
+// or none. Resolves to the fresh page, or undefined when a newer build arrived meanwhile.
+// An untagged build is served at once.
+async function rendered(build) {
+  latest = build;
+  if (build === null) return {};
+  const deadline = Date.now() + 120000;
+  for (;;) {
+    if (latest !== build) return;
+    try {
+      const page = await fetchPage();
+      const { status, ok } = page.response;
+      const current = buildOf(page.next);
+      // A restarting server or a proxy in front of it may answer 502 to 504. A page without the
+      // client, such as an error page or a redirect, is reloaded as it is.
+      if (![502, 503, 504].includes(status) && (!ok || current === undefined || current === build))
+        return page;
+    } catch {
+      // Not listening yet.
+    }
+    if (Date.now() > deadline) return {};
+    await sleep(250);
+  }
+}
+async function reload(build) {
+  if (await rendered(build)) location.reload();
+}
 // Hashed stylesheet URLs change with their content, so take the new set from a fresh render of this page.
 // Same-origin stylesheets whose URL is unchanged may still be stale, so they are fetched again too.
-async function swapStyles() {
-  const response = await fetch(location.href, { cache: 'no-store', credentials: 'same-origin' });
-  if (!response.ok) throw new Error('Status ' + response.status);
-  const next = new DOMParser().parseFromString(await response.text(), 'text/html');
+async function swapStyles(build) {
+  const fresh = await rendered(build);
+  if (!fresh) return;
+  const { response, next } = fresh.response ? fresh : await fetchPage();
+  if (!response?.ok) throw new Error('Status ' + response?.status);
   const selector = 'link[rel="stylesheet"][href]';
   const url = (link) => {
     const href = new URL(link.getAttribute('href'), location.href);
@@ -46,10 +90,12 @@ async function swapStyles() {
   await Promise.all(loads);
   for (const link of old) link.remove();
 }
-events.addEventListener('reload', () => location.reload());
-events.addEventListener('styles', () => {
+events.addEventListener('reload', (event) => {
+  reload(JSON.parse(event.data));
+});
+events.addEventListener('styles', (event) => {
   clear();
-  swapStyles().catch(() => location.reload());
+  swapStyles(JSON.parse(event.data)).catch(() => location.reload());
 });
 events.addEventListener('ok', clear);
 events.addEventListener('failed', (event) => {

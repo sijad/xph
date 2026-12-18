@@ -39,7 +39,7 @@ Node.js and the `xph` npm package are still required:
 
 ```toml
 [build-dependencies]
-xph = { version = "0.1.1", features = ["build"] }
+xph = { version = "0.1.2", features = ["build"] }
 ```
 
 ```rust
@@ -60,6 +60,11 @@ changes. xph warnings show up as Cargo warnings, and errors fail the build. The 
 looks for `node_modules/.bin/xph` in the crate directory and its parents. Set `XPH_BIN` or call
 `Builder::program` to use another executable. `Builder::config` and `Builder::module` change
 the config path and the module name.
+
+For live reload, run `npx xph dev --cargo` next to a server that restarts on changes, such as
+`cargo watch -x run`. It checks the components on each change without writing them, and debug
+builds load its live reload script. Open pages reload once the restarted server renders the new
+build. Release builds never load it.
 
 The generated module contains:
 

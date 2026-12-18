@@ -10,6 +10,7 @@
   "srcDir": "resources/xph",
   "output": "cargo's `OUT_DIR` (written by `build.rs`)",
   "scripts": {
+    "dev:xph": "xph dev --cargo",
     "xph:check": "xph check",
     "xph:components": "xph components",
     "format": "prettier --write .",
@@ -19,7 +20,7 @@
     "prettier": "^3.9.10",
     "prettier-plugin-xph": "^0.1.1"
   },
-  "agents": "### Laravel Rust\n\n- `build.rs` compiles the components in `resources/xph` on `cargo build`; xph errors fail the build.\n- Handlers render them with typed props through `xph::Renderer` and return `Html::raw(...)`; see `src/http/handlers/xph_pages.rs`. Built CSS and JavaScript are embedded and served under `/xph/`.",
+  "agents": "### Laravel Rust\n\n- `build.rs` compiles the components in `resources/xph` on `cargo build`; xph errors fail the build. `laravel dev` runs `xph dev --cargo`, which checks them on changes and live reloads open pages once the restarted server renders the new build.\n- Handlers render them with typed props through `xph::Renderer` and return `Html::raw(...)`; see `src/http/handlers/xph_pages.rs`. Built CSS and JavaScript are embedded and served under `/xph/`.",
   "next": [
     {
       "unless": {
@@ -174,6 +175,21 @@
           {
             "replace": "(\"dev:server\":\\s*\"nodemon )((?:[^\"\\\\]|\\\\.)*?--ext )",
             "text": "$1--watch resources/xph $2xph,"
+          }
+        ]
+      }
+    },
+    {
+      "unless": { "files": ["package.json"], "matches": "npm run dev:xph" },
+      "say": [
+        "# live reload pages when components change: in package.json's dev script, add",
+        "#   \"npm run dev:xph\" to concurrently"
+      ],
+      "edit": {
+        "insert": [
+          {
+            "replace": "(\"dev\":\\s*\"concurrently [^\"\\\\]*?--names )([^ \"]+)( --prefix-colors )([^ \"]+)((?:[^\"\\\\]|\\\\.)*)\"",
+            "text": "$1$2,xph$3$4,yellow$5 \\\"npm run dev:xph\\\"\""
           }
         ]
       }

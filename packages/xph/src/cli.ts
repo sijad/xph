@@ -21,12 +21,12 @@ import { init, type FileEdit, type InitResult } from './init.js';
 import { templateNames } from './templates.js';
 import { formatComponents, inspectComponents } from './inspect.js';
 import { formatDiagnostic, jsonReport } from './report.js';
-import { reportCargo } from './rust/cargo.js';
+import { devFile, readDev, reportCargo, writeDev } from './rust/cargo.js';
 import { diagnosticLocation } from './source.js';
 import type { Config, Diagnostic } from './types.js';
 const USAGE = `Usage:
   xph build [config.ts] [--format=json] [--skip-php-check] [--out-dir=<dir>] [--cargo]
-  xph dev [config.ts] [--skip-php-check]
+  xph dev [config.ts] [--skip-php-check] [--cargo]
   xph check [config.ts] [file.xph…] [--format=json]
   xph components [config.ts] [--format=json]
   xph init [directory] [--template=<name>] [--yes]   templates: ${templateNames.join(', ')}
@@ -60,7 +60,7 @@ async function main() {
 	}
 	const allowed: Record<string, string[]> = {
 		build: ['skip-php-check', 'compact-php', 'no-compact-php', 'out-dir', 'cargo', 'format'],
-		dev: ['skip-php-check', 'compact-php', 'no-compact-php'],
+		dev: ['skip-php-check', 'compact-php', 'no-compact-php', 'cargo'],
 		check: ['format'],
 		components: ['format'],
 		init: ['template', 'yes'],
@@ -134,7 +134,7 @@ async function main() {
 	try {
 		const loaded = await loadConfig(path);
 		const config = outDirArg === undefined ? loaded : { ...loaded, outDir: resolve(outDirArg) };
-		if (command === 'dev') return await develop(config, path, { skipPhpCheck, compactPHP });
+		if (command === 'dev') return await develop(config, path, { skipPhpCheck, compactPHP }, cargo);
 		if (command === 'components') {
 			const { components, diagnostics } = await inspectComponents(config);
 			if (json) process.stdout.write(jsonReport(diagnostics, { components }));
@@ -165,8 +165,11 @@ async function main() {
 			if (failed) process.exitCode = 1;
 			return;
 		}
-		const result = await build(config, { skipPhpCheck, compactPHP });
-		if (cargo) return reportCargo(config, path, result, xphFiles());
+		// Debug builds load the live reload script of a running `xph dev --cargo`.
+		const dev = cargo ? await readDev(path) : undefined;
+		const client = process.env.PROFILE === 'release' ? undefined : dev?.client;
+		const result = await build(config, { skipPhpCheck, compactPHP, client });
+		if (cargo) return reportCargo(config, path, result, xphFiles(), dev && devFile(path));
 		const failed = result.diagnostics.some((d) => d.severity === 'error');
 		if (json)
 			process.stdout.write(
@@ -190,7 +193,13 @@ async function main() {
 		// Configuration and project errors, such as a missing config, in the same shape.
 		process.stdout.write(
 			jsonReport([
-				{ message: (e as Error).message, severity: 'error', source: 'xph', start: 0, end: 0 },
+				{
+					message: (e as Error).message,
+					severity: 'error',
+					source: 'xph',
+					start: 0,
+					end: 0,
+				},
 			]),
 		);
 		process.exitCode = 1;
@@ -211,7 +220,10 @@ async function confirmEdits(edits: FileEdit[]): Promise<boolean> {
 	}
 	console.log(lines.join('\n') + '\n');
 	const { createInterface } = await import('node:readline/promises');
-	const prompt = createInterface({ input: process.stdin, output: process.stdout });
+	const prompt = createInterface({
+		input: process.stdin,
+		output: process.stdout,
+	});
 	try {
 		const answer = (await prompt.question('Continue? (Y/n) ')).trim().toLowerCase();
 		return answer === '' || answer === 'y' || answer === 'yes';
@@ -232,6 +244,17 @@ function describeInit(directory: string, result: InitResult) {
 	return `${lines.join('\n')}\n\nNext:\n${next.map((line) => '  ' + line).join('\n')}`;
 }
 
+/** `port` when it is set and free, so a restarted dev server keeps the URL that open pages load. */
+async function freePort(port?: number): Promise<number | undefined> {
+	if (!port) return undefined;
+	const { createServer } = await import('node:net');
+	return new Promise((done) => {
+		const probe = createServer();
+		probe.once('error', () => done(undefined));
+		probe.listen(port, '127.0.0.1', () => probe.close(() => done(port)));
+	});
+}
+
 /** The running xph package's code directory and its package.json, for Cargo to watch. */
 function xphFiles(): string[] {
 	const code = dirname(realpathSync(fileURLToPath(import.meta.url)));
@@ -239,8 +262,11 @@ function xphFiles(): string[] {
 	return existsSync(manifest) ? [code, manifest] : [code];
 }
 
-/** Rebuild on changes to srcDir or the config, and live reload open pages. */
-async function develop(config: Config, path: string, options: BuildOptions) {
+/**
+ * Rebuild on changes to srcDir or the config, and live reload open pages. With `cargo`, the crate's
+ * build script compiles the components: only check them, and publish the live reload script to it.
+ */
+async function develop(config: Config, path: string, options: BuildOptions, cargo: boolean) {
 	const { createLogger, dev, inside } = await import('./dev.js');
 	const logger = createLogger('xph');
 	const root = resolve(config.root ?? '.');
@@ -248,8 +274,10 @@ async function develop(config: Config, path: string, options: BuildOptions) {
 	const outDir = resolve(root, outDirOf(config));
 	let rebuild = createBuilder(config);
 	let previous: BuildResult | undefined;
+	const port = cargo ? await freePort((await readDev(path))?.port) : undefined;
 	const server = await dev({
 		root,
+		port,
 		paths: [srcDir, path],
 		logger,
 		// outDir, or the directory it is staged in, may be inside srcDir.
@@ -267,7 +295,12 @@ async function develop(config: Config, path: string, options: BuildOptions) {
 				logger.info('config changed, rebuilding');
 			}
 			const started = performance.now();
-			const result = await rebuild({ ...options, sourceOnly, changed, client });
+			const result = await rebuild({
+				...options,
+				sourceOnly,
+				changed,
+				...(cargo ? { write: false } : { client }),
+			});
 			watch(result.inputs);
 			const sources = new Map<string, string | undefined>();
 			const errors: string[] = [];
@@ -280,20 +313,30 @@ async function develop(config: Config, path: string, options: BuildOptions) {
 			if (errors.length) throw new Error(errors.join('\n'));
 			if (!changed.length)
 				logger.info(
-					`compiled ${result.compiled} of ${result.components.size} components ${logger.dim(`in ${Math.round(performance.now() - started)}ms`)} → ${logger.dim(outDir)}`,
+					`${cargo ? 'checked' : 'compiled'} ${result.compiled} of ${result.components.size} components ${logger.dim(`in ${Math.round(performance.now() - started)}ms`)}${cargo ? ' — cargo builds them' : ` → ${logger.dim(outDir)}`}`,
 				);
+			// Only now: the build script must not load the client of a build that failed.
+			if (cargo) await writeDev(path, { port: Number(new URL(client).port), client });
 			const before = previous;
 			previous = result;
 			// Editing a <style> block changes only the component's stylesheet, not its PHP.
-			return before &&
+			const update: 'styles' | 'reload' =
+				before &&
 				changed.length > 0 &&
 				changed.every((file) => /\.(?:xph|css)$/.test(file)) &&
 				stylesOnly(before, result)
-				? 'styles'
-				: 'reload';
+					? 'styles'
+					: 'reload';
+			return { update, build: result.build };
 		},
 	});
-	const stop = () => void server.close().then(() => process.exit());
+	const stop = () =>
+		void server
+			.close()
+			.then(() =>
+				cargo ? writeDev(path, { port: Number(new URL(server.client).port) }) : undefined,
+			)
+			.finally(() => process.exit());
 	process.once('SIGINT', stop);
 	process.once('SIGTERM', stop);
 }
