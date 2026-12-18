@@ -5,7 +5,7 @@ import type { ServerBlock } from '../source.js';
 import type { IR } from '../types.js';
 import type { RustExpressions } from './expressions.js';
 import type { RustLowering } from './lower.js';
-import { SERDE_DERIVE, serdeFieldAttributes, structData } from './data.js';
+import { SERDE_DERIVE, serdeFieldAttributes, structData, structToData } from './data.js';
 import {
 	componentStruct,
 	contractType,
@@ -395,5 +395,14 @@ export function structDecl(
 		code += `\t/// Keys of the index signature.\n${withSerde ? '\t#[serde(flatten)]\n' : ''}\tpub ${extra.rust}: ${extra.type},\n`;
 	code += '}\n\n';
 	if (data) code += `impl ::xph::Value for ${name} {}\n\n` + structData(name, fields, extra);
+	// A Server converts to data too, as PHP and Go convert it, for `{...server}` and the like;
+	// its methods are no data.
+	else
+		code += structToData(
+			name,
+			fields.filter((f) => f.rt.k !== 'fn'),
+			extra,
+			name.includes("<'a>") ? "<'a>" : '',
+		);
 	return code;
 }

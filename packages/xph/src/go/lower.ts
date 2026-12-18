@@ -121,8 +121,11 @@ export class GoLowering extends Lowering {
 	protected override logicalTest(n: ts.BinaryExpression) {
 		const left = this.gx.typed(n.left);
 		const value = '__xph_logical_' + n.getStart();
+		// A constant left operand folds the branch, so the local would go unread, which
+		// Go rejects.
+		const constant = this.gx.staticValue(n.left);
 		return {
-			setup: [`${value} := ${left.code}`],
+			setup: constant ? [] : [`${value} := ${left.code}`],
 			test: left.rt.k === 'bool' ? value : `xph.Truthy(${value})`,
 			value,
 		};

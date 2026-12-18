@@ -21,8 +21,16 @@ export function packageName(outDir: string): string {
 		.toLowerCase()
 		.replace(/[^a-z0-9_]/g, '');
 	if (!name || name === '_') return 'views';
-	return /^[0-9]/.test(name) ? 'v' + name : name;
+	if (/^[0-9]/.test(name)) return 'v' + name;
+	// A keyword is no package name, and package main cannot be imported.
+	return GO_KEYWORDS.has(name) || name === 'main' ? name + 'views' : name;
 }
+
+const GO_KEYWORDS = new Set(
+	'break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var'.split(
+		' ',
+	),
+);
 
 /**
  * Write the Go package: one `<component>.xph.go` per component, `types.xph.go`,

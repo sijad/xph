@@ -22,7 +22,20 @@ export function structData(
 	fields: DataField[],
 	extra: { rust: string } | undefined,
 ): string {
-	let to = `impl ::xph::ToData for ${name} {\n\tfn to_data(&self) -> ::xph::Data {\n\t\tlet mut map = ::xph::IndexMap::new();\n`;
+	return structToData(name, fields, extra) + structFromData(name, fields, extra);
+}
+
+/**
+ * The `ToData` impl of a struct. `generics` declares the impl's lifetimes, such as `<'a>` for
+ * a Server struct that holds methods; callers leave such fields out, since they are no data.
+ */
+export function structToData(
+	name: string,
+	fields: DataField[],
+	extra: { rust: string } | undefined,
+	generics = '',
+): string {
+	let to = `impl${generics} ::xph::ToData for ${name} {\n\tfn to_data(&self) -> ::xph::Data {\n\t\t#[allow(unused_mut)]\n\t\tlet mut map = ::xph::IndexMap::new();\n`;
 	for (const f of fields)
 		to += f.optional
 			? `\t\tif let Some(value) = &self.${f.rust} {\n\t\t\tmap.insert(${rustString(f.json)}.to_owned(), ::xph::ToData::to_data(value));\n\t\t}\n`
@@ -30,7 +43,14 @@ export function structData(
 	if (extra)
 		to += `\t\tfor (key, value) in &self.${extra.rust} {\n\t\t\tmap.insert(key.clone(), ::xph::ToData::to_data(value));\n\t\t}\n`;
 	to += `\t\t::xph::Data::Map(map)\n\t}\n}\n\n`;
+	return to;
+}
 
+function structFromData(
+	name: string,
+	fields: DataField[],
+	extra: { rust: string } | undefined,
+): string {
 	// Locals are numbered, so field names such as `map` can't shadow them.
 	let from = `impl ::xph::FromData for ${name} {\n\tfn from_data(data: ::xph::Data) -> ::xph::Result<Self> {\n\t\t#[allow(unused_mut)]\n\t\tlet mut __xph_map = ::xph::de::object(data, ${rustString('struct ' + name)})?;\n`;
 	const values: string[] = [];
@@ -40,7 +60,7 @@ export function structData(
 	}
 	if (extra) values.push(`${extra.rust}: ::xph::de::rest(__xph_map)?`);
 	from += `\t\tOk(Self { ${values.join(', ')} })\n\t}\n}\n\n`;
-	return to + from;
+	return from;
 }
 
 /** Impls for a string-literal enum: its values as strings. */

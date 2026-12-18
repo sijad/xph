@@ -119,10 +119,16 @@ const rules: Rule[] = [
 		match: /^Only declared Server methods can be called\./,
 		hint: () => TEMPLATE_CALLS,
 	},
+	// One code per target, so `rust-unsupported-type` keeps its meaning.
 	{
-		code: 'unsupported-type',
+		code: 'rust-unsupported-type',
 		match:
-			/^(?:Unsupported type for the (?:Rust|Go) target|(?:Recursive types|Tuples|Unions of functions) are unsupported by the (?:Rust|Go) target)/,
+			/^(?:Unsupported type for the Rust target|(?:Recursive types|Tuples|Unions of functions) are unsupported by the Rust target)/,
+	},
+	{
+		code: 'go-unsupported-type',
+		match:
+			/^(?:Unsupported type for the Go target|(?:Recursive types|Tuples|Unions of functions) are unsupported by the Go target)/,
 	},
 	// Template expressions.
 	{

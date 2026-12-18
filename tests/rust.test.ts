@@ -42,6 +42,17 @@ mod views;
 
 use serde_json::{Value, json};
 
+/// Numbers as floats: serde writes an f64 field as \`1.0\` where Data writes \`1\`, the same number.
+#[allow(dead_code)]
+fn numbers(value: Value) -> Value {
+    match value {
+        Value::Number(n) => json!(n.as_f64()),
+        Value::Array(items) => Value::Array(items.into_iter().map(numbers).collect()),
+        Value::Object(map) => Value::Object(map.into_iter().map(|(k, v)| (k, numbers(v))).collect()),
+        other => other,
+    }
+}
+
 fn render(id: &str, props: Value) -> Value {
     let result = match id {
 ${ids
@@ -51,7 +62,7 @@ ${ids
 			? `serde_json::from_value::<${path}::Props>(props).map_err(|e| e.to_string())`
 			: `serde_json::from_value::<xph::Data>(props).map_err(|e| e.to_string()).and_then(|data| <${path}::Props as xph::FromData>::from_data(data).map_err(|e| e.to_string()))`;
 		const same = serde
-			? `if serde_json::to_value(&props).unwrap() != serde_json::to_value(xph::ToData::to_data(&props)).unwrap() { return json!({ "mismatch": serde_json::to_value(&props).unwrap() }); }\n                `
+			? `if numbers(serde_json::to_value(&props).unwrap()) != numbers(serde_json::to_value(xph::ToData::to_data(&props)).unwrap()) { return json!({ "mismatch": serde_json::to_value(&props).unwrap() }); }\n                `
 			: '';
 		return `        ${JSON.stringify(id)} => match ${props} {
             Ok(props) => {
@@ -387,4 +398,39 @@ describe('Rust target compilation', () => {
 			await rm(root, { recursive: true, force: true });
 		}
 	});
+});
+
+describe.skipIf(!hasCargo)('Rust server values', () => {
+	it('converts the whole server value to data', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'xph-rust-server-'));
+		try {
+			await mkdir(join(root, 'src'));
+			await writeFile(
+				join(root, 'src', 'Card.xph'),
+				'---\nexport interface Props { pageTitle: string; "data-x": string; note?: string }\n---\n<b {...props}>{props.pageTitle}</b>',
+			);
+			await writeFile(
+				join(root, 'src', 'Game.xph'),
+				'---\nimport Card from "./Card.xph";\nexport interface Server { pageTitle: string; "data-x": string; note?: string; count: number }\n---\n<script is:server>\nServer { page_title: "T".into(), data_x: "y".into(), note: None, count: 1000000.0 }\n</script>\n<a {...server}>x</a><Card {...server} />',
+			);
+			const built = await build({ target: 'rust', root, srcDir: 'src', outDir: 'app/src/views' });
+			expect(built.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+			const app = join(root, 'app');
+			await writeFile(
+				join(app, 'Cargo.toml'),
+				`[package]\nname = "xph-server-data"\nversion = "0.0.0"\nedition = "2024"\n\n[dependencies]\nxph = { path = ${JSON.stringify(runtime)} }\n`,
+			);
+			await writeFile(
+				join(app, 'src', 'main.rs'),
+				'mod views;\n\nfn main() {\n    use xph::Component;\n    print!("{}", views::game::Game::render(&views::game::Props {}).unwrap());\n}\n',
+			);
+			const ran = cargo(app, ['run', '--quiet']);
+			expect(ran.stderr).toBe('');
+			expect(ran.stdout).toBe(
+				'<a pageTitle="T" data-x="y" count="1000000">x</a><b pageTitle="T" data-x="y">T</b>',
+			);
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	}, 600_000);
 });

@@ -3,9 +3,11 @@ package xph
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNumberText(t *testing.T) {
@@ -185,6 +187,39 @@ func TestData(t *testing.T) {
 		if err := json.Unmarshal([]byte(input), (*recordJSON)(&r)); err == nil || err.Error() != want {
 			t.Errorf("%s: got %v, want %s", input, err, want)
 		}
+	}
+}
+
+func TestJSONObjects(t *testing.T) {
+	// A repeated key keeps its first position and its last value.
+	data, err := ParseJSON([]byte(`{"a":1,"b":2,"a":3}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := data.(Map[Data]); len(m) != 2 || m[0].Key != "a" || m[0].Value != 3.0 || m[1].Key != "b" {
+		t.Error(m)
+	}
+	// Numbers encode as JavaScript prints them, which integer decoders accept.
+	encoded, _ := EncodeJSON(Map[float64]{{"n", 1000000}, {"m", 1234567}, {"f", 0.5}, {"e", 1e21}})
+	if string(encoded) != `{"n":1000000,"m":1234567,"f":0.5,"e":1e+21}` {
+		t.Error(string(encoded))
+	}
+	// Parsing stays linear in the number of keys.
+	var big strings.Builder
+	big.WriteByte('{')
+	for i := range 200000 {
+		if i > 0 {
+			big.WriteByte(',')
+		}
+		fmt.Fprintf(&big, `"k%d":0`, i)
+	}
+	big.WriteByte('}')
+	start := time.Now()
+	if _, err := ParseJSON([]byte(big.String())); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("parsing 200000 keys took %v", elapsed)
 	}
 }
 

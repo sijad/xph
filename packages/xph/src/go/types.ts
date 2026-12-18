@@ -76,9 +76,24 @@ export function moduleName(id: string): string {
 		.replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
 		.replace(/[^A-Za-z0-9_]+/g, '_')
 		.toLowerCase();
+	if (!name) return 'component';
 	// types.xph.go and manifest.xph.go are the linker's.
-	return ['types', 'manifest'].includes(name) ? name + '_' : name || 'component';
+	if (['types', 'manifest'].includes(name)) return name + '_';
+	// go build ignores files starting with `_` or `.`, and builds a file whose name ends in
+	// `_<GOOS>` or `_<GOARCH>` only on that platform.
+	if (name.startsWith('_')) return 'x' + name;
+	// A trailing `_test` is skipped before the check.
+	const parts = name.split('_');
+	if (parts.at(-1) === 'test') parts.pop();
+	return parts.length > 1 && GO_PLATFORMS.has(parts.at(-1)!) ? name + '_' : name;
 }
+
+/** GOOS and GOARCH values that go build reads in file names. */
+const GO_PLATFORMS = new Set(
+	'aix android darwin dragonfly freebsd hurd illumos ios js linux nacl netbsd openbsd plan9 solaris unix wasip1 windows zos 386 amd64 amd64p32 arm armbe arm64 arm64be loong64 mips mipsle mips64 mips64le mips64p32 mips64p32le ppc ppc64 ppc64le riscv riscv64 s390 s390x sparc sparc64 wasm'.split(
+		' ',
+	),
+);
 
 /** The preferred Go name of a component: its file name, such as `Button` for `ui/Button`. */
 export const componentName = (id: string) => exported(id.split('/').at(-1)!);

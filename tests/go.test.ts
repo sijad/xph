@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { build, compile, linkGo } from '../packages/xph/src/index.js';
@@ -340,4 +340,80 @@ describe('Go target compilation', () => {
 			await rm(root, { recursive: true, force: true });
 		}
 	});
+});
+
+describe.skipIf(!hasGo)('Go target names and folding', () => {
+	it('builds components whose names Go would drop, clash or not compile', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'xph-go-names-'));
+		try {
+			const sources: Record<string, string> = {
+				// Constant left operands fold the branch without leaving an unused local.
+				'Folded.xph':
+					'---\nconst SHOW = true;\n---\n{true && <p>a</p>}{SHOW && <b>b</b>}{false || <i>c</i>}',
+				// The whole server value converts with its JSON names.
+				'Game.xph':
+					'---\nexport interface Server { pageTitle: string; "data-x": string; note?: string }\n---\n<script is:server>\nreturn Server{PageTitle: "T", DataX: "y"}\n</script>\n<a {...server}>x</a>',
+				'GameServer.xph': '<p>gs</p>',
+				'CardProps.xph': '<p>cp</p>',
+				'Card.xph': '<p>c</p>',
+				'icons/Windows.xph': '<p>w</p>',
+				'_partials/Nav.xph': '<p>n</p>',
+			};
+			for (const [file, source] of Object.entries(sources)) {
+				await mkdir(join(root, 'src', file, '..'), { recursive: true });
+				await writeFile(join(root, 'src', file), source);
+			}
+			const result = await build({ target: 'go', root, srcDir: 'src', outDir: 'app/go' });
+			expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+			const out = join(root, 'app', 'go');
+			const files = (await readdir(out)).filter((f) => f.endsWith('.go'));
+			expect(files).toContain('icons_windows_.xph.go');
+			expect(files).toContain('x_partials_nav.xph.go');
+			const folded = await readFile(join(out, 'folded.xph.go'), 'utf8');
+			expect(folded).toMatch(/^package goviews$/m);
+			expect(folded).not.toContain('__xph_logical_');
+			const app = join(root, 'app');
+			await goModule(app);
+			await writeFile(
+				join(app, 'main.go'),
+				`package main
+
+import (
+	"fmt"
+
+	views "app/go"
+
+	xph "github.com/sijad/xph/packages/xph-go"
+)
+
+func main() {
+	show := func(html xph.HTML, err error) {
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println(html)
+	}
+	show(views.Folded.Render(views.FoldedProps{}))
+	show(views.Game.Render(views.GameProps{}))
+	show(views.GameServer2.Render(views.GameServer2Props{}))
+	show(views.CardProps2.Render(views.CardProps2Props{}))
+	show(views.Windows.Render(views.WindowsProps{}))
+	show(views.Nav.Render(views.NavProps{}))
+}
+`,
+			);
+			const ran = go(app, ['run', '.']);
+			expect(ran.stderr).toBe('');
+			expect(ran.stdout.trim().split('\n')).toEqual([
+				'<p>a</p><b>b</b><i>c</i>',
+				'<a pageTitle="T" data-x="y">x</a>',
+				'<p>gs</p>',
+				'<p>cp</p>',
+				'<p>w</p>',
+				'<p>n</p>',
+			]);
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	}, 120_000);
 });

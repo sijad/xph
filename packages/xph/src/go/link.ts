@@ -46,9 +46,15 @@ function nameComponents(ids: string[]): Map<string, string> {
 		let base = componentName(id);
 		if (counts.get(base)! > 1) base = exported(id.replace(/\//g, ' '));
 		if (RESERVED.has(base)) base += 'Component';
+		// A component also declares `<Name>Props` and `<Name>Server`.
+		const free = (name: string) =>
+			!used.has(name) && !used.has(name + 'Props') && !used.has(name + 'Server');
 		let name = base;
-		for (let i = 2; used.has(name); i++) name = base + i;
-		used.add(name);
+		for (let i = 2; !free(name); i++) name = base + i;
+		used
+			.add(name)
+			.add(name + 'Props')
+			.add(name + 'Server');
 		names.set(id, name);
 	}
 	return names;

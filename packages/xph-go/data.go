@@ -103,9 +103,16 @@ func toData(v reflect.Value) Data {
 	case reflect.Slice, reflect.Array:
 		if v.Type().Implements(orderedType) {
 			m := make(Map[Data], 0, v.Len())
+			positions := make(map[string]int, v.Len())
 			for i := range v.Len() {
 				pair := v.Index(i)
-				m.Set(pair.Field(0).String(), toData(pair.Field(1)))
+				key, value := pair.Field(0).String(), toData(pair.Field(1))
+				if at, ok := positions[key]; ok {
+					m[at].Value = value
+					continue
+				}
+				positions[key] = len(m)
+				m = append(m, Pair[Data]{key, value})
 			}
 			return m
 		}
@@ -470,7 +477,8 @@ func writeJSON(w *bytes.Buffer, data Data) error {
 		if math.IsNaN(v) || math.IsInf(v, 0) {
 			w.WriteString("null")
 		} else {
-			w.WriteString(strconv.FormatFloat(v, 'g', -1, 64))
+			// As JavaScript prints it: 1000000, not 1e+06.
+			w.WriteString(NumberText(v))
 		}
 	case string:
 		writeString(w, v)
@@ -547,8 +555,11 @@ func parseValue(decoder *json.Decoder) (Data, error) {
 			return list, err
 		case '{':
 			m := Map[Data]{}
+			// Positions of the keys, so a repeated key replaces its value in place without
+			// a scan: parsing stays linear in the number of keys.
+			positions := map[string]int{}
 			for decoder.More() {
-				key, err := decoder.Token()
+				token, err := decoder.Token()
 				if err != nil {
 					return nil, err
 				}
@@ -556,7 +567,13 @@ func parseValue(decoder *json.Decoder) (Data, error) {
 				if err != nil {
 					return nil, err
 				}
-				m.Set(key.(string), value)
+				key := token.(string)
+				if i, ok := positions[key]; ok {
+					m[i].Value = value
+					continue
+				}
+				positions[key] = len(m)
+				m = append(m, Pair[Data]{key, value})
 			}
 			_, err := decoder.Token()
 			return m, err

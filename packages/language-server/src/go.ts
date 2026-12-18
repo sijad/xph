@@ -3,10 +3,10 @@ import { relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
 	extractServerScript,
-	GO_RUNTIME,
 	GO_SERVER_BLOCK_END,
 	GO_SERVER_BLOCK_START,
 	goModuleName,
+	isGoRuntimeImport,
 	outDirOf,
 	splitGoImports,
 	targetOf,
@@ -145,8 +145,7 @@ export function goOverlay(
 		const listed = specs.length;
 		for (const spec of split.imports) {
 			// The runtime is already imported as xph.
-			const runtime = JSON.stringify(GO_RUNTIME);
-			if (spec === runtime || spec === `xph ${runtime}`) continue;
+			if (isGoRuntimeImport(spec)) continue;
 			if (!specs.includes(spec)) specs.push(spec);
 		}
 		if (specs.length > listed)

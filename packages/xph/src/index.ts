@@ -52,6 +52,7 @@ export {
 	RUNTIME as GO_RUNTIME,
 	SERVER_BLOCK_END as GO_SERVER_BLOCK_END,
 	SERVER_BLOCK_START as GO_SERVER_BLOCK_START,
+	isRuntimeImport as isGoRuntimeImport,
 	splitImports as splitGoImports,
 } from './go/emit.js';
 export type { ServerBlockLanguage, TargetBackend, Manifest } from './target.js';

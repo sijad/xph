@@ -14,7 +14,7 @@
   "output": "`views/` (`*.xph.go` and `assets/`)",
   "skip": {
     "go.mod": ["go.mod"],
-    "main.go": ["main.go"],
+    "main.go": ["main.go", "go.mod"],
     ".air.toml": [".air.toml"]
   },
   "scripts": {
