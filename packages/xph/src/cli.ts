@@ -21,7 +21,7 @@ import { init, type FileEdit, type InitResult } from './init.js';
 import { templateNames } from './templates.js';
 import { formatComponents, inspectComponents } from './inspect.js';
 import { formatDiagnostic, jsonReport } from './report.js';
-import { devFile, readDev, reportCargo, writeDev } from './rust/cargo.js';
+import { devFile, liveDev, readDev, reportCargo, writeDev, writeDevSync } from './rust/cargo.js';
 import { diagnosticLocation } from './source.js';
 import type { Config, Diagnostic } from './types.js';
 const USAGE = `Usage:
@@ -166,10 +166,10 @@ async function main() {
 			return;
 		}
 		// Debug builds load the live reload script of a running `xph dev --cargo`.
-		const dev = cargo ? await readDev(path) : undefined;
+		const dev = cargo ? await liveDev(path) : undefined;
 		const client = process.env.PROFILE === 'release' ? undefined : dev?.client;
 		const result = await build(config, { skipPhpCheck, compactPHP, client });
-		if (cargo) return reportCargo(config, path, result, xphFiles(), dev && devFile(path));
+		if (cargo) return reportCargo(config, path, result, xphFiles(), devFile(path));
 		const failed = result.diagnostics.some((d) => d.severity === 'error');
 		if (json)
 			process.stdout.write(
@@ -330,15 +330,16 @@ async function develop(config: Config, path: string, options: BuildOptions, carg
 			return { update, build: result.build };
 		},
 	});
-	const stop = () =>
-		void server
-			.close()
-			.then(() =>
-				cargo ? writeDev(path, { port: Number(new URL(server.client).port) }) : undefined,
-			)
-			.finally(() => process.exit());
+	// However dev ends, debug builds must stop loading its live reload script. A process that is
+	// killed outright cannot do this; the build script then finds the server gone itself.
+	if (cargo) {
+		const port = Number(new URL(server.client).port);
+		process.once('exit', () => writeDevSync(path, { port }));
+	}
+	const stop = () => void server.close().finally(() => process.exit());
 	process.once('SIGINT', stop);
 	process.once('SIGTERM', stop);
+	process.once('SIGHUP', stop);
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href)
 	main().catch((e) => {

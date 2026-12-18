@@ -5,6 +5,8 @@ import { expect, it } from 'vitest';
 import { build, createBuilder } from '../packages/xph/src/build.js';
 import { check } from '../packages/xph/src/check.js';
 import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer, type AddressInfo } from 'node:net';
 import { promisify } from 'node:util';
 import { build as bundle } from 'rolldown';
 
@@ -132,21 +134,37 @@ it('parses CLI skip flags with default and explicit configs and rejects unsuppor
 			expect(cargo.stdout).toContain(`cargo::rerun-if-changed=${dirname(localCli)}\n`);
 			expect(cargo.stdout).toMatch(/^cargo::warning=.*PHP/m);
 			expect(await readdir(join(root, 'elsewhere/components'))).toEqual(['Page.php']);
-			expect(cargo.stdout).not.toContain('dev.json');
-			// A running `xph dev --cargo` publishes its live reload script to debug builds.
+			// The dev file is watched before `xph dev --cargo` first writes it, so its start reruns the script.
 			const devFile = join(root, 'node_modules/.cache/xph/dev.json');
-			await mkdir(dirname(devFile), { recursive: true });
-			await writeFile(devFile, JSON.stringify({ port: 1, client: 'http://127.0.0.1:1/client.js' }));
+			expect(cargo.stdout).toContain(`cargo::rerun-if-changed=${devFile}\n`);
+			expect(JSON.parse(await readFile(devFile, 'utf8'))).toEqual({});
+			// A running `xph dev --cargo` publishes its live reload script to debug builds.
+			const live = createServer().listen(0, '127.0.0.1');
+			await once(live, 'listening');
+			const port = (live.address() as AddressInfo).port;
+			const client = `http://127.0.0.1:${port}/client.js`;
 			const args = ['build', config, '--skip-php-check', '--cargo', '--out-dir=elsewhere'];
-			const debug = (await invoke(args, { PROFILE: 'debug' })) as { stdout: string };
-			expect(debug.stdout).toContain(`cargo::rerun-if-changed=${devFile}\n`);
-			expect(await readFile(join(root, 'elsewhere/manifest.php'), 'utf8')).toMatch(
-				/http:\/\/127\.0\.0\.1:1\/client\.js\?build=[0-9a-f]{12}/,
-			);
-			await invoke(args, { PROFILE: 'release' });
+			try {
+				await writeFile(devFile, JSON.stringify({ port, client }));
+				const debug = (await invoke(args, { PROFILE: 'debug' })) as { stdout: string };
+				expect(debug.stdout).toContain(`cargo::rerun-if-changed=${devFile}\n`);
+				expect(await readFile(join(root, 'elsewhere/manifest.php'), 'utf8')).toMatch(
+					new RegExp(`http://127\\.0\\.0\\.1:${port}/client\\.js\\?build=[0-9a-f]{12}`),
+				);
+				await invoke(args, { PROFILE: 'release' });
+				expect(await readFile(join(root, 'elsewhere/manifest.php'), 'utf8')).not.toContain(
+					'client.js',
+				);
+			} finally {
+				live.close();
+				await once(live, 'close');
+			}
+			// A dev server that died without cleaning up: its client is dropped, from the file too.
+			await invoke(args, { PROFILE: 'debug' });
 			expect(await readFile(join(root, 'elsewhere/manifest.php'), 'utf8')).not.toContain(
 				'client.js',
 			);
+			expect(JSON.parse(await readFile(devFile, 'utf8'))).toEqual({ port });
 			expect((await invoke(['check', config, '--cargo'])).stderr).toContain('Usage:');
 			expect((await invoke(['build', config, '--out-dir='])).stderr).toContain('Usage:');
 		} finally {
