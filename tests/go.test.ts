@@ -224,7 +224,7 @@ describe('Go target compilation', () => {
 		expect(code).toContain('type CardProps struct {');
 		expect(code).toContain('\tSize *float64 `json:"size,omitempty"`');
 		expect(code).toContain('out.Raw("<h1 class=\\"t\\">")');
-		expect(code).toContain('out.Text(props.Title)');
+		expect(code).toContain('out.TextString(props.Title)');
 		expect(code).toContain(
 			'var Card = xph.Component[CardProps]{ID: "Card", RenderInto: renderCard}',
 		);

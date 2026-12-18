@@ -115,7 +115,7 @@ export function emitGo(
 	id: string,
 ): string {
 	const { options, error } = ctx;
-	const { staticValues, types } = expressions;
+	const { staticValues, stringValues, types } = expressions;
 	const self = componentToken(id);
 	const markupHelpers: MarkupHelper[] = lowering.markupHelpers;
 	const isRenderless = (component: string) =>
@@ -317,7 +317,7 @@ export function emitGo(
 					line(`out.Attribute(${goString(a.name!)}, ${element}, ${code(a.code)})`);
 				else
 					line(
-						`out.Attr(${goString(a.name!)}, ${attributeKinds.get(a)}, ${element}, ${code(a.code)})`,
+						`out.${stringValues.has(a.code!) ? 'AttrString' : 'Attr'}(${goString(a.name!)}, ${attributeKinds.get(a)}, ${element}, ${code(a.code)})`,
 					);
 			}
 		raw('>');
@@ -342,7 +342,7 @@ export function emitGo(
 					break;
 				case 'expression':
 					if (staticValues.has(n.code)) raw(escapeHTML(staticValues.get(n.code)!.value));
-					else line(`out.Text(${code(n.code)})`);
+					else line(`out.${stringValues.has(n.code) ? 'TextString' : 'Text'}(${code(n.code)})`);
 					break;
 				case 'branch':
 					if (staticValues.has(n.test)) {

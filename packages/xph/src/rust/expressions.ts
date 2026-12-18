@@ -199,7 +199,7 @@ export class RustExpressions extends Expressions {
 			if (target.k === 'option') return `Some(${this.coerce(e, target.of)})`;
 			if (target.k === 'scalar') return `::xph::Scalar::from(${text})`;
 			if (target.k === 'json') return `::xph::Data::from(${text})`;
-			if (target.k === 'enum') {
+			if (target.k === 'enum' && !text.startsWith('(if ')) {
 				const variant = t.variant(target, JSON.parse(text));
 				if (variant) return variant;
 			}
@@ -663,6 +663,18 @@ export class RustExpressions extends Expressions {
 		}
 		if (ts.isConditionalExpression(n)) {
 			const rt = this.typeAt(n);
+			const literal = (e: ts.Expression): boolean =>
+				ts.isParenthesizedExpression(e)
+					? literal(e.expression)
+					: ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e);
+			// Choosing between literals needs no allocation; uses convert it like a literal.
+			if (rt.k === 'string' && literal(n.whenTrue) && literal(n.whenFalse))
+				return {
+					code: `(if ${this.condition(n.condition)} { ${this.typed(n.whenTrue).code} } else { ${this.typed(n.whenFalse).code} })`,
+					rt,
+					place: false,
+					str: true,
+				};
 			return {
 				code: `(if ${this.condition(n.condition)} { ${this.emitAs(n.whenTrue, rt)} } else { ${this.emitAs(n.whenFalse, rt)} })`,
 				rt,
