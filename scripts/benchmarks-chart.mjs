@@ -83,7 +83,7 @@ export function renderBenchmarks(results) {
 	const versions = {
 		php: `PHP ${environment.php} · Blade ${environment.blade} · Twig ${environment.twig} · React ${environment.react}`,
 		rust: `Rust ${environment.rustc} · MiniJinja ${environment.minijinja} · inertia-laravel-rust ${environment.inertiaRust}`,
-		go: `Go ${environment.go}`,
+		go: `Go ${environment.go} · Laravel Go ${environment.laravelGo}`,
 	};
 	const notes = Object.entries(versions)
 		.map(
