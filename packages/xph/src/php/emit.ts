@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 import { phpDoc, phpLiteral } from '../contracts.js';
-import { attributeKind, escapeHTML, staticAttribute } from '../static-html.js';
+import { AttributeKind, attributeKind, escapeHTML, staticAttribute } from '../static-html.js';
 import type { MarkupHelper } from '../lower.js';
 import { attributeProps } from './lower.js';
 import { lineAt, position, type ServerBlock } from '../source.js';
@@ -75,7 +75,11 @@ export function emitPHP(
 	block: ServerBlock | undefined,
 ): string {
 	const { source, options, debug, result, error } = ctx;
-	const { staticValues } = expressions;
+	const { staticValues, stringValues } = expressions;
+	const textAttributeKinds = new Set<number>([AttributeKind.Text, AttributeKind.AriaData]);
+	// Unchecked props can still hold other values, so string-typed output keeps the helper as a fallback.
+	const escapeString = (code: string, wrap: (escaped: string) => string, fallback: string) =>
+		`(\\is_string($__xph_value = ${code}) ? ${wrap("\\htmlspecialchars($__xph_value, \\ENT_QUOTES | \\ENT_SUBSTITUTE, 'UTF-8')")} : ${fallback})`;
 	let php = '<?php\ndeclare(strict_types=1);\n';
 	// Compact tuples are expanded into named fields only when reporting a failure.
 	const locations: Location[] = [];
@@ -331,7 +335,13 @@ export function emitPHP(
 					append(
 						tag || !attributeKinds.has(a)
 							? `echo \\Xph\\attribute(${phpLiteral(a.name!)}, ${a.code}, ${element});\n`
-							: `echo \\Xph\\attributeValue(${phpLiteral(a.name!)}, ${a.code}, ${attributeKinds.get(a)}, ${element});\n`,
+							: stringValues.has(a.code!) && textAttributeKinds.has(attributeKinds.get(a)!)
+								? `echo ${escapeString(
+										a.code!,
+										(escaped) => `' ${a.name}="' . ${escaped} . '"'`,
+										`\\Xph\\attributeValue(${phpLiteral(a.name!)}, $__xph_value, ${attributeKinds.get(a)}, ${element})`,
+									)};\n`
+								: `echo \\Xph\\attributeValue(${phpLiteral(a.name!)}, ${a.code}, ${attributeKinds.get(a)}, ${element});\n`,
 						a.start !== undefined && a.end !== undefined ? { start: a.start, end: a.end } : n,
 					);
 			}
@@ -353,6 +363,11 @@ export function emitPHP(
 					break;
 				case 'expression':
 					if (staticValues.has(n.code)) markup(escapeHTML(staticValues.get(n.code)!.value), n);
+					else if (stringValues.has(n.code))
+						append(
+							`echo ${escapeString(n.code, (escaped) => escaped, '\\Xph\\escape($__xph_value)')};\n`,
+							n,
+						);
 					else append(`echo \\Xph\\escape(${n.code});\n`, n);
 					break;
 				case 'branch':

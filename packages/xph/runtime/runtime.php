@@ -5,7 +5,8 @@ declare(strict_types=1);
 namespace Xph;
 
 /** Identity-based sentinel for JavaScript undefined, distinct from every user value. */
-final class Undefined {
+/** JavaScript's undefined. It has no keys, so generated `$value['key'] ?? \Xph\get(...)` falls back to get(). */
+final class Undefined implements \ArrayAccess {
   private static ?self $instance = null;
   private function __construct() {
   }
@@ -13,6 +14,18 @@ final class Undefined {
   }
   public static function value(): self {
     return self::$instance ??= new self();
+  }
+  public function offsetExists(mixed $offset): bool {
+    return false;
+  }
+  public function offsetGet(mixed $offset): mixed {
+    throw new \InvalidArgumentException('Property access on a nullish value');
+  }
+  public function offsetSet(mixed $offset, mixed $value): void {
+    throw new \LogicException('undefined is read-only');
+  }
+  public function offsetUnset(mixed $offset): void {
+    throw new \LogicException('undefined is read-only');
   }
 }
 
@@ -242,6 +255,11 @@ function styleString(array $styles): string {
 
 /** @internal Serialize a compiler-validated name; $kind is one of the ATTRIBUTE_* modes. */
 function attributeValue(string $name, mixed $value, int $kind, string $tag = '', bool $spread = false): string {
+  // Common URLs need no scheme check: paths, fragments, queries, and http(s) links.
+  if (
+    $kind === ATTRIBUTE_URL && is_string($value) && $value !== '' &&
+    (str_contains('/#?.', $value[0]) || strncasecmp($value, 'https://', 8) === 0 || strncasecmp($value, 'http://', 7) === 0)
+  ) return ' ' . $name . '="' . htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
   if ($kind === ATTRIBUTE_STYLE && is_array($value)) $value = styleString($value);
   if (($kind === ATTRIBUTE_TEXT || $kind === ATTRIBUTE_ARIA_DATA) && is_string($value)) {
     return ' ' . $name . '="' . htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
@@ -266,7 +284,8 @@ function attributeValue(string $name, mixed $value, int $kind, string $tag = '',
 }
 
 function get(mixed $base, string|int|float $key, bool $optional = false): mixed {
-  if (is_array($base) && is_string($key)) return array_key_exists($key, $base) ? $base[$key] : Undefined::value();
+  // isset() is cheaper than array_key_exists(); only missing or null values take the slow path.
+  if (is_array($base) && is_string($key)) return $base[$key] ?? (array_key_exists($key, $base) ? null : Undefined::value());
   if ($base === null || $base === Undefined::value()) {
     if ($optional) return Undefined::value();
     throw new \InvalidArgumentException('Property access on a nullish value');

@@ -36,7 +36,7 @@ it.each([false, true])('emits HTML and explicit echo blocks with debug=%s', asyn
 	);
 	expect(result.diagnostics).toEqual([]);
 	expect(result.php).toContain('?><section class="card"><h1><?php ');
-	expect(result.php).toContain('echo \\Xph\\escape(');
+	expect(result.php).toContain('echo (\\is_string($__xph_value = ');
 	expect(result.php).not.toContain('<?=');
 	expect(result.php).not.toContain('$out');
 	expect(result.php.includes('$__xph_location')).toBe(debug);
@@ -44,6 +44,34 @@ it.each([false, true])('emits HTML and explicit echo blocks with debug=%s', asyn
 	expect(result.php.includes('$__xph_base')).toBe(debug);
 	expect(result.mappings.length).toBeGreaterThan(0);
 	if (debug) expect(result.php).toMatchSnapshot();
+});
+
+it('renders unchecked values through inlined reads and escaping like the runtime helpers', async () => {
+	const source =
+		'---\ninterface Props { item: { title: string; href: string } }\n---\n<a title={props.item.title} href={props.item.href}>{props.item.title}</a>';
+	const result = await compile(source, { filename: 'Template.xph' });
+	expect(result.php).toContain("($props['item'] ?? \\Xph\\get($props, 'item', false))");
+	expect(result.php).toContain('\\htmlspecialchars($__xph_value');
+	const output = await execute(
+		source,
+		`$cases = ['<&"', '', null, 1.5, true, false, \\Xph\\Undefined::value(), 'missing'];
+$out = [];
+foreach ($cases as $title) {
+  $item = $title === 'missing' ? ['href' => '/a?b&c'] : ['title' => $title, 'href' => '/a?b&c'];
+  $expected = '<a' . \\Xph\\attributeValue('title', \\Xph\\get($item, 'title'), 0, 'a') . \\Xph\\attributeValue('href', '/a?b&c', 3, 'a', true) . '>' . \\Xph\\escape(\\Xph\\get($item, 'title')) . '</a>';
+  $out[] = [$render(['item' => $item]), $expected];
+}
+foreach (['missing' => [], 'null' => ['item' => null], 'undefined' => ['item' => \\Xph\\Undefined::value()]] as $name => $props) {
+  try { $render($props); $out[] = [$name, 'rendered']; } catch (\\RuntimeException $e) { $out[] = [$name, get_class($e->getPrevious()) . ': ' . $e->getPrevious()->getMessage()]; }
+}
+echo json_encode($out);`,
+	);
+	for (const [actual, expected] of output.slice(0, 8)) expect(actual).toBe(expected);
+	expect(output.slice(8)).toEqual([
+		['missing', 'InvalidArgumentException: Property access on a nullish value'],
+		['null', 'InvalidArgumentException: Property access on a nullish value'],
+		['undefined', 'InvalidArgumentException: Property access on a nullish value'],
+	]);
 });
 
 it('folds actual constant values, property reads, arithmetic and branches', async () => {
