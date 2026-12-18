@@ -2,11 +2,8 @@ import { expect, it } from 'vitest';
 import { compile } from '../packages/xph/src/index.js';
 
 /** xph diagnostics of a component compiled for one target. */
-async function messages(source: string, target: 'php' | 'rust') {
-	const result = await compile(source, {
-		filename: 'Case.xph',
-		...(target === 'rust' && { target }),
-	});
+async function messages(source: string, target: 'php' | 'rust' | 'go') {
+	const result = await compile(source, { filename: 'Case.xph', target });
 	return result.diagnostics.filter((d) => d.source === 'xph').map((d) => d.message);
 }
 
@@ -19,7 +16,7 @@ const props = `interface Props {
   name: string;
 }`;
 
-// Each template expression rule applies to both targets, with the same message.
+// Each template expression rule applies to every target, with the same message.
 it.each([
 	[
 		'dynamic key on a struct',
@@ -44,8 +41,13 @@ it.each([
 	['shorthand property', '{props.items.map((name) => <i {...{ name }} />)}', undefined],
 ])('%s: %s', async (_label, template, expected) => {
 	const source = `---\n${props}\n---\n${template}`;
-	const [php, rust] = await Promise.all([messages(source, 'php'), messages(source, 'rust')]);
+	const [php, rust, go] = await Promise.all([
+		messages(source, 'php'),
+		messages(source, 'rust'),
+		messages(source, 'go'),
+	]);
 	expect(php).toEqual(rust);
+	expect(php).toEqual(go);
 	if (expected) expect(php).toContain(expected);
 	else expect(php).toEqual([]);
 });
@@ -71,11 +73,16 @@ it.each([
 	],
 	['a matching value', "function pick(): 'a' | 'b' { return 'a'; }", '{pick()}', undefined],
 ])(
-	'checks build-time values against their type on both targets: %s',
+	'checks build-time values against their type on every target: %s',
 	async (_label, frontmatter, template, expected) => {
 		const source = `---\n${frontmatter}\n---\n${template}`;
-		const [php, rust] = await Promise.all([messages(source, 'php'), messages(source, 'rust')]);
+		const [php, rust, go] = await Promise.all([
+			messages(source, 'php'),
+			messages(source, 'rust'),
+			messages(source, 'go'),
+		]);
 		expect(php).toEqual(rust);
+		expect(php).toEqual(go);
 		if (expected) expect(php).toContain(expected);
 		else expect(php).toEqual([]);
 	},

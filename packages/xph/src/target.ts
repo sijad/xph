@@ -43,6 +43,15 @@ export interface WriteInput {
  */
 export interface TargetBackend<E extends Expressions = Expressions, L extends Lowering = Lowering> {
 	readonly name: Target;
+	/** How AGENTS.md describes the target to coding agents. */
+	readonly guide: {
+		/** The language components compile to, such as `Rust`. */
+		language: string;
+		/** What a `<script is:server>` block holds. */
+		serverBlock: string;
+		/** The `xph docs` topic that covers the target, if it has one. */
+		docs?: string;
+	};
 	/** How `<script is:server>` blocks are scanned. */
 	readonly serverBlock: ServerBlockLanguage;
 	/** The output directory when the config sets none. */

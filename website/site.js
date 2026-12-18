@@ -41,7 +41,7 @@ if (tickerTrack) {
 	document.fonts.ready.then(fillTicker);
 }
 
-// PHP/Rust switch: show one server language across the page and remember it.
+// PHP/Rust/Go switch: show one server language across the page and remember it.
 const targetButtons = document.querySelectorAll('[data-target-choice]');
 const showTarget = (target) => {
 	document.documentElement.dataset.target = target;
@@ -49,7 +49,11 @@ const showTarget = (target) => {
 		button.setAttribute('aria-pressed', String(button.dataset.targetChoice === target));
 	}
 };
-showTarget(document.documentElement.dataset.target === 'rust' ? 'rust' : 'php');
+const targets = ['php', 'rust', 'go'];
+const initialTarget = targets.includes(document.documentElement.dataset.target)
+	? document.documentElement.dataset.target
+	: 'php';
+showTarget(initialTarget);
 for (const button of targetButtons) {
 	button.addEventListener('click', () => {
 		// Keep the clicked switch in place when content above it changes height.
@@ -62,22 +66,22 @@ for (const button of targetButtons) {
 	});
 }
 
-// Starter picker: show one way to set up xph. Rust starters also switch the page to Rust.
+// Starter picker: show one way to set up xph. Rust and Go starters also switch the page's language.
 const templateButtons = document.querySelectorAll('[data-template-choice]');
-const rustTemplates = ['rust', 'laravel-rust'];
+const templateTargets = { rust: 'rust', 'laravel-rust': 'rust', go: 'go', 'laravel-go': 'go' };
 const showTemplate = (template) => {
 	for (const button of templateButtons)
 		button.setAttribute('aria-pressed', String(button.dataset.templateChoice === template));
 	for (const panel of document.querySelectorAll('[data-template-panel]'))
 		panel.hidden = panel.dataset.templatePanel !== template;
 };
-showTemplate(document.documentElement.dataset.target === 'rust' ? 'rust' : 'php');
+showTemplate(initialTarget);
 for (const button of templateButtons) {
 	button.addEventListener('click', () => {
 		const template = button.dataset.templateChoice;
 		showTemplate(template);
 		if (template === 'manual') return;
-		const target = rustTemplates.includes(template) ? 'rust' : 'php';
+		const target = templateTargets[template] ?? 'php';
 		showTarget(target);
 		try {
 			localStorage.setItem('xph-target', target);

@@ -30,7 +30,7 @@ const USAGE = `Usage:
   xph check [config.ts] [file.xph…] [--format=json]
   xph components [config.ts] [--format=json]
   xph init [directory] [--template=<name>] [--yes]   templates: ${templateNames.join(', ')}
-  xph docs [reference|start|rust|all]
+  xph docs [reference|start|rust|go|all]
   xph lsp [config.ts]`;
 
 function usage(): never {

@@ -1,10 +1,11 @@
+import { go } from './go/target.js';
 import { php } from './php/target.js';
 import { rust } from './rust/target.js';
 import type { TargetBackend } from './target.js';
 import type { Target } from './types.js';
 
 /** Every output language. Adding one means implementing TargetBackend and listing it here. */
-const targets: Record<Target, TargetBackend> = { php, rust };
+const targets: Record<Target, TargetBackend> = { php, rust, go };
 
 /** The backend of a configured target; PHP when none is set. */
 export function targetOf(name: Target | undefined = 'php'): TargetBackend {

@@ -9,6 +9,11 @@ import { phpServerBlock } from './server-block.js';
 /** Components as PHP closures, loaded through `dist/xph.php`. */
 export const php: TargetBackend<PhpExpressions, PhpLowering> = {
 	name: 'php',
+	guide: {
+		language: 'PHP',
+		serverBlock:
+			'a `<script is:server>` block: PHP (no `<?php` tag) that reads `$props` and returns an array matching `Server`',
+	},
 	serverBlock: phpServerBlock,
 	defaultOutDir: 'dist',
 	createExpressions: (...args) => new PhpExpressions(...args),

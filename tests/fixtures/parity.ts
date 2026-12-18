@@ -1,0 +1,290 @@
+/** Components and cases rendered by every target, compared with PHP. */
+/** Components shared by the PHP and Rust builds; `{{SERVER}}` takes each target's server block. */
+export const shared: Record<string, string> = {
+	'Parity.xph': `---
+import Numbers from './Numbers.xph';
+export interface Props {
+  value?: string | null;
+  extra: { b: string; a: string };
+  zero: number;
+  big: number;
+}
+---
+<p>{props.value === null ? 'null' : 'set'} {props.value === undefined ? 'undef' : 'def'} {props.value ?? 'fallback'}</p>
+<div {...props.extra} data-nan={props.zero / props.zero} data-inf={-1 / props.zero} data-big={props.big}>spread</div>
+<div style={{ width: props.big, height: props.zero, opacity: props.zero / props.zero, order: -1 / props.zero }}>style</div>
+<span set:html={props.big} />
+<p>{1 ** (props.zero / props.zero)} {1 ** (1 / props.zero)} {(-1) ** (-1 / props.zero)} {2 ** props.zero} {(props.zero / props.zero) ** props.zero}</p>
+<Numbers n={props.zero / props.zero}>{(a: number, b: number) => <b>{a} {b}</b>}</Numbers>
+`,
+	'Numbers.xph': `---
+export interface Props { n: number }
+---
+<i set:html={xph.slots.render('default', [props.n, 1 / 0])} />
+`,
+	'Attrs.xph': `---
+export interface Props {
+  href: string;
+  disabled: boolean;
+  label?: string;
+  size: number;
+  tag: string;
+  extra: { title: string; 'data-x'?: string };
+  active: boolean;
+}
+---
+<a href={props.href} aria-label={props.label} data-size={props.size} title={props.label ?? 'none'}>link</a>
+<button disabled={props.disabled} hidden={!props.active} aria-pressed={props.active}>b</button>
+<div style={{ fontSize: props.size, color: 'red' }} class:list={['base', { active: props.active, off: !props.active }]}>styled</div>
+<div {...props.extra} id="spread">spread</div>
+<props.tag class="dyn" data-n={props.size}>dynamic</props.tag>
+<img src="data:image/png;base64,AAAA" alt="" />
+<style>div { color: blue; }</style>
+`,
+	'Exprs.xph': `---
+export interface Props {
+  a: number;
+  b: number;
+  name: string;
+  nick?: string;
+  items: string[];
+  scores: Record<string, number>;
+  variant: 'primary' | 'secondary';
+  user?: { name: string; tags?: string[] };
+  flag: boolean;
+}
+const greeting = 'Hi';
+const links = [{ href: '/a', label: 'A' }, { href: '/b', label: 'B' }];
+// Names that differ only in case get separate Rust statics.
+const nav = { label: 'lower' };
+const NAV = ['upper'];
+function shout(text: string) { return text.toUpperCase() + '!'; }
+---
+<p>{props.a + props.b} {props.a - props.b} {props.a * props.b} {props.a / props.b} {props.a ** 2} {-props.a} {0.1 + 0.2} {1e21} {props.a < props.b}</p>
+<p>{greeting + ', ' + props.name}! {props.nick ?? 'anon'} {props.nick || 'empty'} {props.flag && 'yes'} {props.flag || 'no'}</p>
+<p>{props.items.length} {props.items[0]} {props.items[5] ?? 'none'} {props.scores['math']} {props.scores.art ?? 0}</p>
+<p>{props.variant === 'primary' ? 'P' : 'S'} {props.variant} {props.variant !== 'secondary'} {props.a > props.b ? 'gt' : 'le'} {props.a === 3}</p>
+<p>{props.user?.name ?? 'nobody'} {props.user?.tags?.length ?? 0} {props.user && props.user.name}</p>
+<ul>{links.map((link, i) => <li><a href={link.href}>{i}: {link.label}</a></li>)}</ul>
+<ol>{props.items.map((item, i) => props.items.map((other) => <li>{item}-{other}-{i}</li>))}</ol>
+<p>{nav.label} {NAV[0]}</p>
+<p>{shout('hey')} {props.flag ? <b>bold</b> : <i>italic</i>}</p>
+<p>{props.user && props.user.tags && props.user.tags.map((t) => <span>{t}</span>)}</p>
+`,
+	'Panel.xph': `---
+export interface Props { title: string; kind?: 'info' | 'warn'; class?: string }
+---
+<section class={props.class} data-kind={props.kind}>
+<h1>{props.title}</h1>
+<header><slot name="header">Default header</slot></header>
+<slot />
+<footer><slot name="footer" /></footer>
+<div set:html={xph.slots.render('row', [props.title, 2])} />
+</section>
+`,
+	'Slotted.xph': `---
+import Panel from './Panel.xph';
+export interface Props { title: string }
+const extra = { kind: 'info' } as const;
+---
+<Panel title={props.title} kind="warn" class:list={['x', { y: true }]}>
+  <h2 slot="header">Custom {props.title}</h2>
+  <p>Body</p>
+  <Fragment slot="row">{(label: string, n: number) => <em>{label} x{n}</em>}</Fragment>
+</Panel>
+<Panel title="Second" {...extra}>only body</Panel>
+`,
+	'Server.xph': `---
+export interface Props { name: string; n: number }
+export interface Server { upper: string; double(x: number): number; label(name: string, n: number): string }
+---
+{{SERVER}}
+<p>{server.upper} {server.double(props.n)} {server.label(props.name, 2)}</p>
+`,
+	'Html.xph': `---
+import Panel from './Panel.xph';
+import Empty from './Empty.xph';
+export interface Props { html: string; text: string }
+---
+<!-- a comment -->
+<div set:html={props.html} />
+<div set:text={props.text} />
+<Fragment set:html={props.html} />
+<Panel title={<b>{props.text}</b>} />
+<Empty />
+`,
+	'Empty.xph': `---
+export interface Props {}
+---
+`,
+	'Icon.xph': `---
+import Logo from './logo.svg';
+export interface Props { n: number }
+---
+<Logo width={props.n} class="logo" aria-label="Logo" />
+<style>.logo { color: red; }</style>
+`,
+	'Unions.xph': `---
+import Block from './Block.xph';
+import Tagged from './Tagged.xph';
+interface Text { kind: 'text'; body: string }
+interface Image { kind: 'image'; src: string; alt?: string }
+export interface Props {
+  blocks: (Text | Image)[];
+  meta: { title: string; [key: string]: string };
+  value: string | string[];
+  pick: string;
+  shapes: ({ w: number } | { r: number })[];
+}
+---
+<div {...props.meta}>{props.meta.title} {props.meta.author ?? 'anon'} {props.meta[props.pick] ?? '-'}</div>
+<ul>{props.blocks.map((block) => block.kind === 'text' ? <li>{block.body}</li> : <li><img src={block.src} alt={block.alt ?? ''} /></li>)}</ul>
+<p class:list={props.value}>{props.blocks.length} {props.blocks[0]?.kind ?? 'none'}</p>
+{props.blocks.map((block) => <Block block={block} />)}
+<Block block={{ kind: 'text', body: 'inline' }} />
+<Tagged title={props.meta.title} data-extra="yes" aria-label={props.pick} />
+`,
+	'Tagged.xph': `---
+export interface Props { title: string; [key: string]: string }
+---
+<span {...props}>{props.title} {props['data-extra'] ?? 'none'}</span>
+`,
+	'Block.xph': `---
+interface Text { kind: 'text'; body: string }
+interface Image { kind: 'image'; src: string; alt?: string }
+export interface Props { block: Text | Image }
+---
+<section data-kind={props.block.kind}>{props.block.kind === 'image' ? props.block.src : props.block.body}</section>
+`,
+	'Countdown.xph': `---
+export interface Props { count: number }
+---
+<li>{props.count}</li>
+{props.count > 1 && <xph.self count={props.count - 1} />}
+`,
+};
+export const servers = {
+	php: `<script is:server>
+return ['upper' => strtoupper($props['name']), 'double' => fn(float $x): float => $x * 2, 'label' => fn(string $name, float $n): string => $name . '#' . $n];
+</script>`,
+	rust: `<script is:server>
+  // "</script>" in a Rust string does not end the block.
+  let _closing = "</script>";
+  Server {
+    upper: props.name.to_uppercase(),
+    double: Box::new(|x: f64| x * 2.0),
+    label: Box::new(|name: String, n: f64| format!("{name}#{n}")),
+  }
+</script>`,
+	go: `<script is:server>
+import "strings"
+
+// "</script>" in a Go string does not end the block, nor does \`</script>\` or a rune.
+_, _ = "</script>", '"'
+return Server{
+	Upper:  strings.ToUpper(props.Name),
+	Double: func(x float64) float64 { return x * 2 },
+	Label:  func(name string, n float64) string { return name + "#" + xph.NumberText(n) },
+}
+</script>`,
+};
+export const svg = `<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="100" viewBox="0 0 24 24"><path d="M0 0h24v24z" /></svg>`;
+
+export const cases: [string, Record<string, unknown>][] = [
+	[
+		'Attrs',
+		{
+			href: '/x?a=1&b=2',
+			disabled: true,
+			label: 'Lab"el',
+			size: 12.5,
+			tag: 'section',
+			extra: { title: 'T', 'data-x': 'y' },
+			active: false,
+		},
+	],
+	[
+		'Attrs',
+		{ href: '/', disabled: false, size: 0, tag: 'span', extra: { title: 'U' }, active: true },
+	],
+	[
+		'Attrs',
+		{
+			href: 'javascript:alert(1)',
+			disabled: false,
+			size: 1,
+			tag: 'p',
+			extra: { title: '' },
+			active: true,
+		},
+	],
+	[
+		'Attrs',
+		{ href: '/', disabled: false, size: 1, tag: 'script', extra: { title: '' }, active: true },
+	],
+	[
+		'Exprs',
+		{
+			a: 3,
+			b: 4,
+			name: 'Ann',
+			items: ['x', 'y'],
+			scores: { math: 90 },
+			variant: 'primary',
+			user: { name: 'U', tags: ['t1', 't2'] },
+			flag: true,
+		},
+	],
+	[
+		'Exprs',
+		{
+			a: 0.5,
+			b: 0,
+			name: '',
+			nick: 'N',
+			items: [],
+			scores: {},
+			variant: 'secondary',
+			flag: false,
+		},
+	],
+	[
+		'Exprs',
+		{
+			a: -2,
+			b: 1e-7,
+			name: 'B',
+			nick: '',
+			items: ['only'],
+			scores: { art: 1.5 },
+			variant: 'primary',
+			user: { name: 'V' },
+			flag: false,
+		},
+	],
+	['Slotted', { title: 'S<1>' }],
+	['Server', { name: 'bob', n: 21 }],
+	['Html', { html: '<i>raw</i>', text: '<i>txt</i>' }],
+	['Icon', { n: 24 }],
+	['Countdown', { count: 3 }],
+	[
+		'Unions',
+		{
+			blocks: [
+				{ kind: 'text', body: 'Hello <b>' },
+				{ kind: 'image', src: '/a.png', alt: 'A' },
+				{ kind: 'image', src: '/b.png' },
+			],
+			meta: { title: 'Title', author: 'Ann', 'data-x': '1' },
+			value: ['a', 'b'],
+			pick: 'title',
+			shapes: [{ w: 1 }, { r: 2 }],
+		},
+	],
+	['Unions', { blocks: [], meta: { title: 'T' }, value: 'single', pick: 'missing', shapes: [] }],
+
+	['Empty', {}],
+	['Parity', { extra: { a: 'A', b: 'B' }, zero: 0, big: 1e21 }],
+	['Parity', { value: null, extra: { a: 'A', b: 'B' }, zero: 0, big: 1.5 }],
+	['Parity', { value: 'v', extra: { a: '', b: 'B' }, zero: 0, big: -0 }],
+];

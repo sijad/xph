@@ -10,6 +10,7 @@ export const llmsFullSources = [
 	'packages/xph/README.md',
 	'docs/reference.md',
 	'docs/rust.md',
+	'docs/go.md',
 	'packages/xph-wordpress/README.md',
 	'packages/prettier-plugin-xph/README.md',
 ];
@@ -23,7 +24,7 @@ export async function llmsFull({ referenceFile = resolve(root, 'docs/reference.m
 	);
 	return `# xph documentation
 
-> xph is a fast, typesafe template engine built for both humans and LLMs. It compiles typed Astro-like components to PHP or Rust, scoped CSS, and bundled JavaScript. It is not Astro: frontmatter runs at build time, props are read as \`props.name\`, request-time data comes from a \`<script is:server>\` block in PHP or Rust, templates support a fixed set of expressions, and there is no client-side hydration. In a project, \`npx xph docs\` prints these docs for the installed version, and \`npx xph check --format=json\` reports diagnostics with fix hints.
+> xph is a fast, typesafe template engine built for both humans and LLMs. It compiles typed Astro-like components to PHP, Rust or Go, scoped CSS, and bundled JavaScript. It is not Astro: frontmatter runs at build time, props are read as \`props.name\`, request-time data comes from a \`<script is:server>\` block in PHP, Rust or Go, templates support a fixed set of expressions, and there is no client-side hydration. In a project, \`npx xph docs\` prints these docs for the installed version, and \`npx xph check --format=json\` reports diagnostics with fix hints.
 
 ${parts.join('\n\n---\n\n')}
 `;

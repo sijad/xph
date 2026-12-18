@@ -7,6 +7,7 @@
 	"ignorePatterns": [
 		"**/node_modules/**",
 		"**/dist/**",
+		"examples/go-basic/views/**",
 		"**/__snapshots__/**",
 		"pnpm-lock.yaml",
 		"**/AGENTS.md",

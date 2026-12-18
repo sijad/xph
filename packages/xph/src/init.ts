@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadTemplate, type TemplateEdit, type TemplateStep } from './templates.js';
+import { targetOf } from './targets.js';
 import type { Target } from './types.js';
 
 /**
@@ -154,20 +155,17 @@ export interface AgentsGuideOptions {
 /** The AGENTS.md section that teaches coding agents how xph differs from what they expect. */
 export function agentsGuide(options: AgentsGuideOptions): string {
 	const cli = options.cli ?? 'xph';
-	const rust = options.target === 'rust';
-	const server = rust
-		? 'a `<script is:server>` block: the body of a Rust function that receives `props: &Props` and returns `Server { … }` (snake_case fields)'
-		: 'a `<script is:server>` block: PHP (no `<?php` tag) that reads `$props` and returns an array matching `Server`';
+	const { language, serverBlock: server, docs } = targetOf(options.target).guide;
 	return `## xph components
 
-This project writes UI as \`.xph\` components in \`${options.srcDir}/\`, compiled by xph to ${rust ? 'Rust' : 'PHP'}, scoped CSS, and bundled browser JavaScript. Generated code in ${options.output} is build output: never edit it.
+This project writes UI as \`.xph\` components in \`${options.srcDir}/\`, compiled by xph to ${language}, scoped CSS, and bundled browser JavaScript. Generated code in ${options.output} is build output: never edit it.
 
 ### Workflow
 
 - After editing components, run \`npx ${cli} check\`. Add \`--format=json\` for diagnostics with codes and fix hints, or pass files, such as \`npx ${cli} check ${options.srcDir}/Card.xph\`, to see only theirs.
 - \`npx xph components\` lists every component's props, server data, and slots.
 - Format with \`npm run format\` (Prettier with prettier-plugin-xph, which leaves server blocks as written).
-- \`npx xph docs\` prints the syntax reference for the installed version${rust ? '; `npx xph docs rust` covers the Rust target' : ''}. Read it before using syntax you have not seen in this project.
+- \`npx xph docs\` prints the syntax reference for the installed version${docs ? `; \`npx xph docs ${docs}\` covers the ${language} target` : ''}. Read it before using syntax you have not seen in this project.
 
 ### xph looks like Astro but is not Astro
 

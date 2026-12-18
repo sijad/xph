@@ -1,0 +1,72 @@
+{
+  "description": "Adds xph to a Laravel Go app (laravel new --go): a handler that renders a component and serves its assets.",
+  "files": [
+    ".prettierrc",
+    "handlers/xphpages/xphpages.go",
+    "resources/xph/Welcome.xph",
+    "xph.config.ts"
+  ],
+  "target": "go",
+  "srcDir": "resources/xph",
+  "output": "`views/` (`*.xph.go` and `assets/`)",
+  "scripts": {
+    "dev:xph": "xph dev",
+    "xph:build": "xph build",
+    "xph:check": "xph check",
+    "xph:components": "xph components",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "prettier": "^3.9.10",
+    "prettier-plugin-xph": "^0.1.1"
+  },
+  "agents": "### Laravel Go\n\n- `npm run xph:build` (or `go generate ./...`) compiles the components in `resources/xph` into the `views` package; `laravel dev` runs `xph dev`, which regenerates it on changes, and air restarts the server.\n- Handlers render them with typed props through `xph.NewRenderer` and return `web.HTML(...)`; see `handlers/xphpages/xphpages.go`. Built CSS and JavaScript are embedded and served under `/xph/`.",
+  "next": [
+    {
+      "unless": { "files": ["routes/web.go"], "matches": "\"app/handlers/xphpages\"" },
+      "say": ["# import the handlers in routes/web.go:", "#   \"app/handlers/xphpages\""],
+      "edit": {
+        "insert": [
+          { "after": "^\\s*\"app/handlers/", "text": "\"app/handlers/xphpages\"" },
+          { "replace": "(\\nimport \\()", "text": "$1\n\t\"app/handlers/xphpages\"\n" }
+        ]
+      }
+    },
+    {
+      "unless": { "files": ["routes/web.go"], "matches": "xphpages\\.Welcome" },
+      "say": [
+        "# add routes to Web in routes/web.go:",
+        "#   route.Get(\"/xph\", xphpages.Welcome)",
+        "#   route.Handle(\"GET /xph/{path...}\", xphpages.Assets)"
+      ],
+      "edit": {
+        "insert": [
+          {
+            "after": "^func Web\\(route \\*routing\\.Router[^)]*\\)\\s*\\{\\s*$",
+            "text": "\troute.Get(\"/xph\", xphpages.Welcome)\n\troute.Handle(\"GET /xph/{path...}\", xphpages.Assets)\n"
+          }
+        ]
+      }
+    },
+    {
+      "unless": { "files": ["package.json"], "matches": "npm run dev:xph" },
+      "say": [
+        "# regenerate the views package on changes: in package.json's dev script, add",
+        "#   \"npm run dev:xph\" to concurrently"
+      ],
+      "edit": {
+        "insert": [
+          {
+            "replace": "(\"dev\":\\s*\"concurrently [^\"\\\\]*?--names )([^ \"]+)( --prefix-colors )([^ \"]+)((?:[^\"\\\\]|\\\\.)*)\"",
+            "text": "$1$2,xph$3$4,yellow$5 \\\"npm run dev:xph\\\"\""
+          }
+        ]
+      }
+    },
+    "npm install",
+    "go get github.com/sijad/xph/packages/xph-go",
+    "npm run xph:build",
+    "laravel dev   # then open /xph"
+  ]
+}

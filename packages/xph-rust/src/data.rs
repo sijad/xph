@@ -366,6 +366,13 @@ mod serde_impls {
             match self {
                 Data::Null => serializer.serialize_unit(),
                 Data::Bool(value) => serializer.serialize_bool(*value),
+                // Whole numbers as JavaScript prints them, `1000000`, not `1000000.0`, so
+                // integer decoders read them.
+                Data::Num(value)
+                    if value.fract() == 0.0 && value.abs() < 9_007_199_254_740_992.0 =>
+                {
+                    serializer.serialize_i64(*value as i64)
+                }
                 Data::Num(value) => serializer.serialize_f64(*value),
                 Data::Str(value) => serializer.serialize_str(value),
                 Data::List(items) => {
@@ -458,6 +465,21 @@ mod tests {
         assert_eq!(back.keys().collect::<Vec<_>>(), ["b", "a"]);
         assert!(back["b"].is_nan());
         assert_eq!(back["a"], f64::NEG_INFINITY);
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn serializes_whole_numbers_as_javascript_does() {
+        let data = Data::List(
+            [1_000_000.0, -0.0, 0.5, 1e300, f64::NAN]
+                .into_iter()
+                .map(Data::Num)
+                .collect(),
+        );
+        assert_eq!(
+            serde_json::to_string(&data).unwrap(),
+            "[1000000,0,0.5,1e+300,null]"
+        );
     }
 
     #[test]

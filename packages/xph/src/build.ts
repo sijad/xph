@@ -175,6 +175,7 @@ async function buildProject(
 		filename: file,
 		target: config.target,
 		rust: config.rust,
+		go: config.go,
 		deferScripts: true,
 		components: bindings,
 		scopeId: id(file),

@@ -7,14 +7,14 @@
 		<title>xph — fast, typesafe templates for humans and LLMs</title>
 		<meta
 			name="description"
-			content="A fast, typesafe template engine for PHP and Rust, built for both humans and LLMs. Write JSX-style components with checked props, scoped CSS and bundled scripts, and compile them to native PHP or Rust."
+			content="A fast, typesafe template engine for PHP, Rust and Go, built for both humans and LLMs. Write JSX-style components with checked props, scoped CSS and bundled scripts, and compile them to native PHP, Rust or Go."
 		/>
 		<link rel="canonical" href="https://xph.js.org/" />
 		<link rel="describedby" href="https://xph.js.org/llms.txt" type="text/plain" />
 		<meta property="og:title" content="xph — fast, typesafe templates for humans and LLMs" />
 		<meta
 			property="og:description"
-			content="A fast, typesafe template engine built for both humans and LLMs. TypeScript-checked props, native PHP or Rust rendering, and docs and diagnostics that coding agents can read."
+			content="A fast, typesafe template engine built for both humans and LLMs. TypeScript-checked props, native PHP, Rust or Go rendering, and docs and diagnostics that coding agents can read."
 		/>
 		<meta property="og:url" content="https://xph.js.org/" />
 		<meta property="og:type" content="website" />
@@ -30,11 +30,12 @@
 		<link rel="icon" href="./favicon.svg" type="image/svg+xml" />
 		<link rel="stylesheet" href="./style.css" />
 		<script>
-			// Pick the server language before first paint: ?target=rust, then the last choice.
+			// Pick the server language before first paint: ?target=rust or ?target=go, then the last choice.
 			try {
 				const target =
 					new URLSearchParams(location.search).get('target') ?? localStorage.getItem('xph-target');
-				if (target === 'rust' || target === 'php') document.documentElement.dataset.target = target;
+				if (['php', 'rust', 'go'].includes(target))
+					document.documentElement.dataset.target = target;
 			} catch {}
 		</script>
 		<script src="./site.js" defer></script>
@@ -60,8 +61,8 @@
 								><span class="sr-only">See the benchmarks</span><span aria-hidden="true">↗</span></a
 							></sup
 						>
-						type-safe templates, compiled to native PHP or Rust. Docs and diagnostics
-						your coding agent reads as well as you do.
+						type-safe templates, compiled to native PHP, Rust or Go. Docs and diagnostics your
+						coding agent reads as well as you do.
 						<span class="nowrap">Auto-escaped by default.</span>
 					</p>
 					<div class="actions">
@@ -76,7 +77,8 @@
 						<span><i></i><i></i><i></i></span><span>Welcome.xph</span>
 						<div class="target-switch" role="group" aria-label="Server language">
 							<button type="button" data-target-choice="php" aria-pressed="true">PHP</button
-							><button type="button" data-target-choice="rust" aria-pressed="false">Rust</button>
+							><button type="button" data-target-choice="rust" aria-pressed="false">Rust</button
+							><button type="button" data-target-choice="go" aria-pressed="false">Go</button>
 						</div>
 					</div>
 					<pre data-only="php"><code data-language="xph" data-theme="dark">---
@@ -125,6 +127,29 @@ export interface Server {
 		color: olive;
 	}
 &lt;/style&gt;</code></pre>
+					<pre data-only="go"><code data-language="xph-go" data-theme="dark">---
+export interface Props {
+	name: string;
+}
+
+export interface Server {
+	greeting: string;
+}
+---
+
+&lt;script is:server&gt;
+	return Server {
+		Greeting: "Hello, " + props.Name,
+	}
+&lt;/script&gt;
+
+&lt;h1&gt;{server.greeting}&lt;/h1&gt;
+
+&lt;style&gt;
+	h1 {
+		color: olive;
+	}
+&lt;/style&gt;</code></pre>
 				</div>
 			</section>
 			<aside class="feature-ticker" aria-label="xph features">
@@ -141,7 +166,7 @@ export interface Server {
 						<span>Fast rendering</span>
 						<span>LLM-ready docs</span>
 						<span>JSON diagnostics</span>
-						<span>PHP + Rust targets</span>
+						<span>PHP, Rust + Go targets</span>
 					</div>
 					<div class="feature-ticker-group" aria-hidden="true">
 						<span>Single-file component</span>
@@ -152,7 +177,7 @@ export interface Server {
 						<span>Fast rendering</span>
 						<span>LLM-ready docs</span>
 						<span>JSON diagnostics</span>
-						<span>PHP + Rust targets</span>
+						<span>PHP, Rust + Go targets</span>
 					</div>
 				</div>
 			</aside>
@@ -169,10 +194,13 @@ export interface Server {
 						<div class="target-switch template-switch" role="group" aria-label="Starter">
 							<button type="button" data-template-choice="php" aria-pressed="true">PHP</button
 							><button type="button" data-template-choice="rust" aria-pressed="false">Rust</button
+							><button type="button" data-template-choice="go" aria-pressed="false">Go</button
 							><button type="button" data-template-choice="laravel" aria-pressed="false">
 								Laravel</button
 							><button type="button" data-template-choice="laravel-rust" aria-pressed="false">
 								Laravel Rust</button
+							><button type="button" data-template-choice="laravel-go" aria-pressed="false">
+								Laravel Go</button
 							><button type="button" data-template-choice="wordpress-theme" aria-pressed="false">
 								WP theme</button
 							><button type="button" data-template-choice="wordpress-blocks" aria-pressed="false">
@@ -232,6 +260,31 @@ cargo run   # http://localhost:8080</code></pre>
 							</div>
 						</article>
 					</div>
+					<div class="steps" data-template-panel="go" hidden>
+						<article class="step">
+							<div>
+								<h3>A Go program</h3>
+								<p>
+									Creates a module whose components compile into a typed <code>views</code> package,
+									and a <code>main.go</code> that serves them with <code>net/http</code>.
+								</p>
+								<p>
+									Needs Node.js and Go. <code>npm run dev</code> regenerates the package as you edit
+									and restarts the server; <code>go generate ./...</code> also builds it.
+								</p>
+							</div>
+							<div class="code-block">
+								<div class="code-title">
+									Terminal <button data-copy aria-label="Copy Go program commands">Copy</button>
+								</div>
+								<pre><code data-language="shellscript">npx xph init my-site --template=go
+cd my-site
+npm install
+npx xph build &amp;&amp; go mod tidy
+npm run dev   # http://localhost:8080</code></pre>
+							</div>
+						</article>
+					</div>
 					<div class="steps" data-template-panel="laravel" hidden>
 						<article class="step">
 							<div>
@@ -284,6 +337,34 @@ composer run dev   # then open /xph</code></pre>
 cd example-app
 npx xph init --template=laravel-rust
 npm install
+laravel dev   # then open /xph</code></pre>
+							</div>
+						</article>
+					</div>
+					<div class="steps" data-template-panel="laravel-go" hidden>
+						<article class="step">
+							<div>
+								<h3>Laravel Go</h3>
+								<p>
+									Adds a handler to a Laravel Go app that renders a component with typed props and
+									serves its CSS and JavaScript.
+								</p>
+								<p>
+									<code>init</code> adds the handler's routes to <code>routes/web.go</code> and an
+									<code>xph dev</code> process to <code>npm run dev</code>. It shows the diff and
+									asks before changing them.
+								</p>
+							</div>
+							<div class="code-block">
+								<div class="code-title">
+									Terminal <button data-copy aria-label="Copy Laravel Go commands">Copy</button>
+								</div>
+								<pre><code data-language="shellscript">laravel new example-app --go
+cd example-app
+npx xph init --template=laravel-go
+npm install
+go get github.com/sijad/xph/packages/xph-go
+npm run xph:build
 laravel dev   # then open /xph</code></pre>
 							</div>
 						</article>
@@ -345,11 +426,13 @@ npx xph-wordpress dev</code></pre>
 							<p>
 								Set up xph by hand. Use Node.js for development, then render your components with
 								<span data-only="php">PHP. xph also uses PHP to check your server code.</span
-								><span data-only="rust">Rust. Cargo builds them into your crate.</span>
+								><span data-only="rust">Rust. Cargo builds them into your crate.</span
+								><span data-only="go">Go. They compile into a package of your module.</span>
 							</p>
 							<div class="target-switch" role="group" aria-label="Server language">
 								<button type="button" data-target-choice="php" aria-pressed="true">PHP</button
-								><button type="button" data-target-choice="rust" aria-pressed="false">Rust</button>
+								><button type="button" data-target-choice="rust" aria-pressed="false">Rust</button
+								><button type="button" data-target-choice="go" aria-pressed="false">Go</button>
 							</div>
 						</div>
 						<div class="steps" data-only="php">
@@ -626,6 +709,157 @@ fn main() -&gt; xph::Result&lt;()&gt; {
 								</div>
 							</article>
 						</div>
+						<div class="steps" data-only="go">
+							<article class="step">
+								<div>
+									<span class="step-number">01</span>
+									<h3>Install xph</h3>
+									<p>
+										Create a Go module, add the <code>xph-go</code> runtime, and install the xph
+										compiler from npm as a development dependency.
+									</p>
+									<p>The runtime uses only the standard library.</p>
+								</div>
+								<div class="code-block">
+									<div class="code-title">
+										Terminal
+										<button data-copy aria-label="Copy Go installation commands">Copy</button>
+									</div>
+									<pre><code data-language="shellscript">mkdir my-xph-app &amp;&amp; cd my-xph-app
+go mod init example.com/app
+go get github.com/sijad/xph/packages/xph-go
+npm init -y
+npm install -D xph
+mkdir components</code></pre>
+								</div>
+							</article>
+							<article class="step">
+								<div>
+									<span class="step-number">02</span>
+									<h3>Write your first component</h3>
+									<p>Create <code>components/Welcome.xph</code> in your module.</p>
+									<p>
+										Declare the props your component accepts and the data Go returns. The server
+										block is the body of a function that receives <code>props</code> and returns a
+										<code>Server</code> struct, with exported field names. xph escapes dynamic text
+										and scopes your styles.
+									</p>
+								</div>
+								<div class="code-block">
+									<div class="code-title">
+										components/Welcome.xph
+										<button data-copy aria-label="Copy first Go component">Copy</button>
+									</div>
+									<pre><code data-language="xph-go">---
+export interface Props {
+	name: string;
+}
+
+export interface Server {
+	greeting: string;
+}
+---
+
+&lt;script is:server&gt;
+	return Server {
+		Greeting: "Hello, " + props.Name,
+	}
+&lt;/script&gt;
+
+&lt;h1&gt;{server.greeting}&lt;/h1&gt;
+
+&lt;style&gt;
+	h1 {
+		color: olive;
+	}
+&lt;/style&gt;</code></pre>
+								</div>
+							</article>
+							<article class="step">
+								<div>
+									<span class="step-number">03</span>
+									<h3>Define your build</h3>
+									<p>
+										Create <code>xph.config.ts</code> with <code>target: 'go'</code>. Components
+										compile into the <code>views</code> package.
+									</p>
+									<p>
+										Run <code>npx xph build</code>, or <code>go generate ./...</code> with the
+										directive in <code>main.go</code>. Commit the generated package so
+										<code>go build</code> works without Node.js.
+									</p>
+								</div>
+								<div class="code-block">
+									<div class="code-title">
+										xph.config.ts
+										<button data-copy aria-label="Copy Go xph configuration">Copy</button>
+									</div>
+									<pre><code data-language="typescript">export default {
+	target: 'go',
+	srcDir: 'components',
+	assetBase: '/assets/',
+};</code></pre>
+								</div>
+							</article>
+							<article class="step">
+								<div>
+									<span class="step-number">04</span>
+									<h3>Render from Go</h3>
+									<p>
+										Create <code>main.go</code> to render your component with typed props. A
+										mistyped prop is a compile error.
+									</p>
+									<p>
+										Run <code>go generate ./... &amp;&amp; go run .</code> to print “Hello, world”.
+										In a web server, render in your handler and serve
+										<code>views.Manifest.Handler()</code> under <code>assetBase</code>; the built
+										CSS and JavaScript are embedded in your binary.
+									</p>
+									<p>
+										<a href="https://github.com/sijad/xph/blob/main/docs/go.md"
+											>Read the Go guide ↗</a
+										>
+									</p>
+								</div>
+								<div class="code-block">
+									<div class="code-title">
+										main.go
+										<button data-copy aria-label="Copy Go rendering example">Copy</button>
+									</div>
+									<pre><code data-language="go">//go:generate npx xph build
+
+package main
+
+import (
+	"fmt"
+	"log"
+
+	"example.com/app/views"
+	xph "github.com/sijad/xph/packages/xph-go"
+)
+
+func main() {
+	// Prepare all page components before emitting styles.
+	renderer := xph.NewRenderer(views.Manifest)
+	if err := renderer.Prepare("Welcome"); err != nil {
+		log.Fatal(err)
+	}
+
+	// Typed props: a mistyped prop is a compile error.
+	props := views.WelcomeProps{Name: "world"}
+	body, err := views.Welcome.RenderWith(renderer, props)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// Styles go in the head, bundled modules after the content.
+	fmt.Println(renderer.Styles())
+	fmt.Println(body)
+	fmt.Println(renderer.Scripts())
+}</code></pre>
+								</div>
+							</article>
+						</div>
 					</div>
 				</div>
 			</section>
@@ -650,7 +884,7 @@ fn main() -&gt; xph::Result&lt;()&gt; {
 						<h2>Bring your tools.</h2>
 						<p class="lede small">
 							Use xph components in your PHP application, WordPress theme, Laravel project, or Rust
-							web server, with editor support for your workflow.
+							or Go web server, with editor support for your workflow.
 						</p>
 					</div>
 					<div class="integration-list">
@@ -692,12 +926,24 @@ fn main() -&gt; xph::Result&lt;()&gt; {
 						<article>
 							<span>04</span>
 							<div>
+								<h3>Go web servers</h3>
+								<p>
+									Render typed components from <code>net/http</code>, Laravel Go, or any Go router.
+									The runtime uses only the standard library, built assets are embedded with
+									<code>go:embed</code>, and generated types decode props from JSON.
+								</p>
+								<a href="https://github.com/sijad/xph/blob/main/docs/go.md">Set up Go ↗</a>
+							</div>
+						</article>
+						<article>
+							<span>05</span>
+							<div>
 								<h3>VS Code</h3>
 								<p>
 									Syntax highlighting, diagnostics, completion, hover, and navigation for typed
 									props and HTML attributes. Add an optional PHP language server for IntelliSense,
-									code actions, and formatting inside PHP server blocks; Rust server blocks use your
-									rust-analyzer.
+									code actions, and formatting inside PHP server blocks; Rust and Go server blocks
+									use your rust-analyzer or gopls.
 								</p>
 								<a href="https://github.com/sijad/xph/tree/main/packages/vscode"
 									>Set up VS Code ↗</a
@@ -705,7 +951,7 @@ fn main() -&gt; xph::Result&lt;()&gt; {
 							</div>
 						</article>
 						<article>
-							<span>05</span>
+							<span>06</span>
 							<div>
 								<h3>Neovim</h3>
 								<p>

@@ -1,0 +1,13 @@
+# Rebuilds and restarts the server when Go files change, including the views package that
+# `xph dev` regenerates from the components.
+tmp_dir = "tmp"
+
+[build]
+cmd = "go build -o ./tmp/app ."
+entrypoint = ["./tmp/app"]
+include_ext = ["go"]
+exclude_dir = ["node_modules", "tmp"]
+delay = 300
+
+[misc]
+clean_on_exit = true

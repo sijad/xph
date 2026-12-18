@@ -1,0 +1,175 @@
+import { describe, expect, it } from 'vitest';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { delimiter, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { goOverlay } from '../packages/language-server/src/go.js';
+import { LanguageServer } from '../packages/language-server/src/index.js';
+import { build } from '../packages/xph/src/index.js';
+import { position } from '../packages/xph/src/source.js';
+
+const hasGo = spawnSync('go', ['version']).status === 0;
+const gopath = hasGo ? execFileSync('go', ['env', 'GOPATH'], { encoding: 'utf8' }).trim() : '';
+const PATH = [process.env.PATH, ...gopath.split(delimiter).map((dir) => join(dir, 'bin'))]
+	.filter(Boolean)
+	.join(delimiter);
+const hasGopls =
+	hasGo && spawnSync('gopls', ['version'], { env: { ...process.env, PATH } }).status === 0;
+
+const component = (server: string) => `---
+export interface Props {
+  title: string;
+}
+export interface Server {
+  length: number;
+}
+---
+<script is:server>
+  import "strings"
+
+  ${server}
+</script>
+<p>{server.length}</p>
+`;
+
+const first = 'return Server{Length: float64(strings.Count(props.Title, "a"))}';
+
+async function project() {
+	const root = await mkdtemp(join(tmpdir(), 'xph-go-lsp-'));
+	const config = {
+		target: 'go' as const,
+		root,
+		srcDir: 'components',
+		outDir: 'views',
+		go: { languageServer: { command: 'gopls' } },
+	};
+	await mkdir(join(root, 'components'), { recursive: true });
+	await writeFile(
+		join(root, 'go.mod'),
+		`module app\n\ngo 1.24\n\nrequire github.com/sijad/xph/packages/xph-go v0.0.0\n\nreplace github.com/sijad/xph/packages/xph-go => ${JSON.stringify(resolve('packages/xph-go'))}\n`,
+	);
+	await writeFile(
+		join(root, 'main.go'),
+		'package main\n\nimport _ "app/views"\n\nfunc main() {}\n',
+	);
+	const file = join(root, 'components', 'Title.xph');
+	await writeFile(file, component(first));
+	const built = await build(config);
+	expect(built.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+	return { root, config, file };
+}
+
+describe.skipIf(!hasGo)('Go overlays', () => {
+	it('splice the edited block into the generated file and list its imports', async () => {
+		const { root, file } = await project();
+		try {
+			const generated = await readFile(join(root, 'views', 'title.xph.go'), 'utf8');
+			const block =
+				'\n  import (\n\t"fmt"\n\t"strings"\n)\n\n  return Server{Length: float64(len(fmt.Sprint(strings.ToUpper(props.Title))))}\n';
+			const overlay = goOverlay(generated, block)!;
+			expect(overlay.code).toContain('//line ');
+			expect(overlay.code).toMatch(/^import \(\n\txph "[^"]+"\n\t"strings"\n\t"fmt"\n\)$/m);
+			// The code after the imports maps to the block verbatim.
+			const code = block.slice(overlay.offset);
+			expect(code.trimStart().startsWith('return Server')).toBe(true);
+			expect(overlay.code.slice(overlay.start + overlay.offset, overlay.start + block.length)).toBe(
+				code,
+			);
+			await writeFile(join(root, 'views', 'title.xph.go'), overlay.code);
+			const vetted = spawnSync('go', ['vet', './...'], {
+				cwd: root,
+				encoding: 'utf8',
+				env: { ...process.env, GOWORK: 'off', GOFLAGS: '-mod=mod', GOTOOLCHAIN: 'local' },
+			});
+			expect(vetted.stderr).toBe('');
+			void file;
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	}, 120_000);
+});
+
+describe.skipIf(!hasGopls)('Go language server', () => {
+	it('answers and diagnoses Go server blocks through gopls', async () => {
+		const previousPath = process.env.PATH;
+		process.env.PATH = PATH;
+		const { root, config, file } = await project();
+		const messages: any[] = [];
+		const server = new LanguageServer((message) => messages.push(message), config);
+		try {
+			// The edited block is analyzed, not the one on disk.
+			const text = component(`incomplete := Server{Missing: 1}\n  ${first}`);
+			const uri = pathToFileURL(file).href;
+			await server.handle({
+				id: 1,
+				method: 'initialize',
+				params: { rootUri: pathToFileURL(root).href },
+			});
+			await server.handle({
+				method: 'textDocument/didOpen',
+				params: { textDocument: { uri, text, version: 1 } },
+			});
+			const at = text.indexOf('Count(') + 2;
+			let hover: any;
+			await expect
+				.poll(
+					async () => {
+						hover = await server.query('textDocument/hover', {
+							textDocument: { uri },
+							position: position(text, at),
+						});
+						return JSON.stringify(hover?.contents ?? '');
+					},
+					{ timeout: 120_000, interval: 2000 },
+				)
+				.toContain('func strings.Count');
+			expect(hover.range.start).toEqual(position(text, text.indexOf('Count(')));
+			// `props.Title` is a field of the generated props struct, outside the block.
+			const definition: any = await server.query('textDocument/definition', {
+				textDocument: { uri },
+				position: position(text, text.indexOf('Title, "a"') + 1),
+			});
+			expect(JSON.stringify(definition)).toMatch(/views\/title\.xph\.go/);
+
+			await expect
+				.poll(
+					() =>
+						messages.some(
+							(message) =>
+								message.method === 'textDocument/publishDiagnostics' &&
+								message.params.uri === uri &&
+								message.params.diagnostics.some(
+									(d: any) =>
+										d.source === 'go' &&
+										d.range.start.line === position(text, text.indexOf('incomplete')).line,
+								),
+						),
+					{ timeout: 60_000 },
+				)
+				.toBe(true);
+		} finally {
+			await server.handle({ id: 2, method: 'shutdown', params: {} });
+			process.env.PATH = previousPath;
+			await rm(root, { recursive: true, force: true });
+		}
+	}, 200_000);
+});
+
+it('uses an editor-discovered gopls unless the project configures one', async () => {
+	const fallback = { command: '/editor/gopls', args: [] };
+	const initialize = async (config: ConstructorParameters<typeof LanguageServer>[1]) => {
+		const server = new LanguageServer(() => {}, config);
+		await server.handle({
+			id: 1,
+			method: 'initialize',
+			params: { initializationOptions: { goLanguageServerFallback: fallback } },
+		});
+		return server.config;
+	};
+	expect((await initialize({ target: 'go' })).go?.languageServer).toEqual(fallback);
+	const own = { command: 'gopls' };
+	expect((await initialize({ target: 'go', go: { languageServer: own } })).go).toEqual({
+		languageServer: own,
+	});
+});

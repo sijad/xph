@@ -1,6 +1,11 @@
 {
 	"$schema": "./node_modules/oxlint/configuration_schema.json",
-	"ignorePatterns": ["**/node_modules/**", "**/dist/**", "**/__snapshots__/**"],
+	"ignorePatterns": [
+		"**/node_modules/**",
+		"**/dist/**",
+		"examples/go-basic/views/**",
+		"**/__snapshots__/**"
+	],
 	"categories": { "correctness": "error" },
 	"env": { "node": true }
 }

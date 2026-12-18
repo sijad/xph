@@ -49,7 +49,11 @@ try {
 		cwd: project,
 		encoding: 'utf8',
 	});
-	if (!docs.includes('## Differences from Astro') || !docs.includes('# Rust target'))
+	if (
+		!docs.includes('## Differences from Astro') ||
+		!docs.includes('# Rust target') ||
+		!docs.includes('# Go target')
+	)
 		throw new Error('xph docs does not print the packaged documentation.');
 	run(['exec', 'xph', 'init', 'scaffold', `--template=${join(root, 'templates/php')}`], project);
 	run(['exec', 'xph', 'check', join(project, 'scaffold/xph.config.ts')], project);

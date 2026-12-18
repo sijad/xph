@@ -12,6 +12,12 @@ import { rustServerBlock } from './server-block.js';
  */
 export const rust: TargetBackend<RustExpressions, RustLowering> = {
 	name: 'rust',
+	guide: {
+		language: 'Rust',
+		serverBlock:
+			'a `<script is:server>` block: the body of a Rust function that receives `props: &Props` and returns `Server { … }` (snake_case fields)',
+		docs: 'rust',
+	},
 	serverBlock: rustServerBlock,
 	defaultOutDir: 'src/views',
 	createExpressions: (...args) => new RustExpressions(...args),

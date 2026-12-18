@@ -1,7 +1,7 @@
 {
 	"name": "xph",
 	"version": "0.1.10",
-	"description": "A fast, typesafe template engine for PHP and Rust, built for both humans and LLMs",
+	"description": "A fast, typesafe template engine for PHP, Rust and Go, built for both humans and LLMs",
 	"homepage": "https://xph.js.org/",
 	"license": "MIT",
 	"repository": {

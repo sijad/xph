@@ -151,7 +151,7 @@ describe('xph CLI for agents', () => {
 		const docs = execFileSync(process.execPath, [cli, 'docs'], { encoding: 'utf8' });
 		expect(docs).toContain('## Differences from Astro');
 		expect(readDocs('all')).toContain('# Rust target');
-		expect(() => readDocs('nope')).toThrow('Topics: reference, start, rust, all.');
+		expect(() => readDocs('nope')).toThrow('Topics: reference, start, rust, go, all.');
 	});
 });
 
@@ -295,6 +295,35 @@ describe('init', () => {
 		expect(built.diagnostics).toEqual([]);
 		expect(await readFile(join(root, 'AGENTS.md'), 'utf8')).toContain('`props: &Props`');
 		await expectFormatted(root);
+	});
+
+	it('creates Go components that compile', async () => {
+		const root = await project({});
+		const result = await init(root, { template: template('go') });
+		expect(result.created).toEqual(expect.arrayContaining(['go.mod', 'main.go', '.air.toml']));
+		expect(await readFile(join(root, 'go.mod'), 'utf8')).toMatch(/^module [\w.-]+\n/);
+		const built = await build(
+			{ root, srcDir: 'components', target: 'go', outDir: 'out' },
+			{ write: false },
+		);
+		expect(built.diagnostics).toEqual([]);
+		expect(await readFile(join(root, 'AGENTS.md'), 'utf8')).toContain('`props *Props`');
+		expect(await readFile(join(root, 'AGENTS.md'), 'utf8')).toContain('`npx xph docs go`');
+		expect(result.next).toEqual([
+			'npm install',
+			'npx xph build',
+			'go mod tidy',
+			'npm run dev   # http://localhost:8080',
+		]);
+		await expectFormatted(root);
+	});
+
+	it('keeps an existing Go module', async () => {
+		const root = await project({ 'go.mod': 'module app\n', 'main.go': 'package main\n' });
+		const result = await init(root, { template: template('go') });
+		expect(result.created).not.toContain('go.mod');
+		expect(result.created).not.toContain('main.go');
+		expect(result.next).toContain('#   //go:generate npx xph build');
 	});
 
 	it('keeps an existing Rust crate', async () => {
@@ -540,5 +569,55 @@ describe('init', () => {
 			'nodemon --watch resources/xph --watch src --watch .env --ext xph,rs,env --delay 300ms --exec "cargo run"',
 		);
 		expect(result.next).toEqual(['npm install', 'laravel dev   # then open /xph']);
+	});
+
+	it('wires xph into a Laravel Go app once confirmed', async () => {
+		const root = await project({
+			'go.mod': 'module app\n\ngo 1.27\n',
+			'package.json': JSON.stringify(
+				{
+					scripts: {
+						dev: 'concurrently --kill-others --names server,queue,vite --prefix-colors blue,green,magenta "npm run dev:server" "npm run dev:queue" "npm run dev:vite"',
+						'dev:server': 'go run github.com/air-verse/air@v1.67.4',
+					},
+				},
+				null,
+				4,
+			),
+			'routes/web.go':
+				'package routes\n\nimport (\n\t"net/http"\n\n\t"go.laravel.com/config"\n\t"go.laravel.com/routing"\n\t"go.laravel.com/web"\n\n\t"app/handlers/welcome"\n)\n\n' +
+				'func Web(route *routing.Router, cfg *config.Config) {\n\troute.Get("/", welcome.Show)\n\n' +
+				'\troute.Fallback(func(*web.Request) *web.Response {\n\t\treturn web.Abort(http.StatusNotFound)\n\t})\n}\n',
+		});
+		const result = await init(root, { template: template('laravel-go'), confirm: () => true });
+		expect(result.created).toContain('handlers/xphpages/xphpages.go');
+		const built = await build(
+			{ root, srcDir: 'resources/xph', target: 'go', outDir: 'out', assetBase: '/xph/' },
+			{ write: false },
+		);
+		expect(built.diagnostics).toEqual([]);
+		expect(await readFile(join(root, 'routes/web.go'), 'utf8')).toBe(
+			'package routes\n\nimport (\n\t"net/http"\n\n\t"go.laravel.com/config"\n\t"go.laravel.com/routing"\n\t"go.laravel.com/web"\n\n\t"app/handlers/welcome"\n\t"app/handlers/xphpages"\n)\n\n' +
+				'func Web(route *routing.Router, cfg *config.Config) {\n' +
+				'\troute.Get("/xph", xphpages.Welcome)\n' +
+				'\troute.Handle("GET /xph/{path...}", xphpages.Assets)\n\n' +
+				'\troute.Get("/", welcome.Show)\n\n' +
+				'\troute.Fallback(func(*web.Request) *web.Response {\n\t\treturn web.Abort(http.StatusNotFound)\n\t})\n}\n',
+		);
+		const scripts = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).scripts;
+		expect(scripts.dev).toBe(
+			'concurrently --kill-others --names server,queue,vite,xph --prefix-colors blue,green,magenta,yellow "npm run dev:server" "npm run dev:queue" "npm run dev:vite" "npm run dev:xph"',
+		);
+		expect(scripts['dev:xph']).toBe('xph dev');
+		expect(result.next).toEqual([
+			'npm install',
+			'go get github.com/sijad/xph/packages/xph-go',
+			'npm run xph:build',
+			'laravel dev   # then open /xph',
+		]);
+		// Nothing is left to change.
+		const again = await init(root, { template: template('laravel-go'), confirm: () => true });
+		expect(again.updated).not.toContain('routes/web.go');
+		expect(again.updated).not.toContain('package.json');
 	});
 });
