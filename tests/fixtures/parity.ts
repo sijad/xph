@@ -71,6 +71,25 @@ function shout(text: string) { return text.toUpperCase() + '!'; }
 <p>{shout('hey')} {props.flag ? <b>bold</b> : <i>italic</i>}</p>
 <p>{props.user && props.user.tags && props.user.tags.map((t) => <span>{t}</span>)}</p>
 `,
+	'Sugar.xph': `---
+import Panel from './Panel.xph';
+export interface Props {
+  slug: string;
+  n: number;
+  id: string | number;
+  title?: string;
+  items?: string[];
+  user?: { name: string; age?: number };
+}
+const base = '/p';
+const version = 2;
+---
+<a href={\`\${base}/\${props.slug}?v=\${version}&n=\${props.n}\`} class:list={[\`size-\${props.n}\`]} style={\`width:\${props.n}px\`}>{\`\${props.slug}\`}|{\`\${props.n}\`}|{\`\${props.id}\`}|{\`\${props.title ?? 'none'} "<\${props.n * 2}>"\`}|{\`v\${version}\`}</a>
+<p>{props.user?.age ?? 0}|{props.title || 'empty'}</p>
+<ul>{(props.items ?? []).map((item, i) => { return <li id={\`item-\${i}\`}>{item}</li>; })}</ul>
+{props.items && <ol>{props.items.map((item) => { return item; })}</ol>}
+<Panel title={\`Panel \${props.slug}\`}><Fragment slot="row">{(label: string, n: number) => { return <em>{\`\${label}#\${n}\`}</em>; }}</Fragment></Panel>
+`,
 	'Panel.xph': `---
 export interface Props { title: string; kind?: 'info' | 'warn'; class?: string }
 ---
@@ -263,6 +282,11 @@ export const cases: [string, Record<string, unknown>][] = [
 		},
 	],
 	['Slotted', { title: 'S<1>' }],
+	[
+		'Sugar',
+		{ slug: 'a&b', n: 1.5, id: 1e21, title: 'T', items: ['x', 'y'], user: { name: 'U', age: 3 } },
+	],
+	['Sugar', { slug: '', n: -0.0000001, id: 'i', user: { name: '' } }],
 	['Server', { name: 'bob', n: 21 }],
 	['Html', { html: '<i>raw</i>', text: '<i>txt</i>' }],
 	['Icon', { n: 24 }],

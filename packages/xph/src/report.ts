@@ -8,7 +8,20 @@ export function formatDiagnostic(
 	d: Diagnostic,
 	sources = new Map<string, string | undefined>(),
 ): string {
-	return `${diagnosticLocation(d, sources)}: ${d.source}: ${d.message}${d.code && d.code !== 'xph' ? ` [${d.code}]` : ''}${d.hint ? `\n  hint: ${d.hint}` : ''}`;
+	return `${d.filename ? diagnosticLocation(d, sources) + ': ' : ''}${d.source}: ${d.message}${d.code && d.code !== 'xph' ? ` [${d.code}]` : ''}${d.hint ? `\n  hint: ${d.hint}` : ''}`;
+}
+
+/** Diagnostics as text, printing a hint that several of them share only the first time. */
+export function formatDiagnostics(diagnostics: Diagnostic[]): string[] {
+	const sources = new Map<string, string | undefined>();
+	const hints = new Set<string>();
+	return diagnostics.map((d) => {
+		if (d.hint === undefined) return formatDiagnostic(d, sources);
+		const { hint, ...rest } = d;
+		const seen = hints.has(hint);
+		hints.add(hint);
+		return formatDiagnostic(seen ? rest : d, sources);
+	});
 }
 
 /** A diagnostic for machine output: one-based positions and a path relative to `cwd`. */

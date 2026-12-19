@@ -36,6 +36,31 @@ export interface WriteInput {
 	resolveAssets: (manifest: Manifest) => Record<string, { type: string; url: string }[]>;
 }
 
+export interface RunInput {
+	config: Config;
+	root: string;
+	/** The component to render. */
+	id: string;
+	props: Record<string, unknown>;
+	/** Slot content as HTML, by slot name. */
+	slots: Record<string, string>;
+	/** A temporary directory inside `TargetRunner.directory`, removed afterwards. */
+	directory: string;
+	/** The project as built for this run, inside `directory`. */
+	outDir: string;
+	/** Where the project's own builds go. */
+	projectOutDir: string;
+	/** Stops the running program. */
+	signal?: AbortSignal;
+}
+
+/** Runs one component with the language's own tools, so `xph render` can run server blocks. */
+export interface TargetRunner {
+	/** An existing directory that the temporary one has to be in. */
+	directory(projectOutDir: string): string;
+	run(input: RunInput): Promise<{ html: string } | { error: string }>;
+}
+
 /**
  * A language components compile to. Everything that differs between output languages lives
  * behind this interface, so the compiler, build and tools never branch on the target name.
@@ -51,6 +76,8 @@ export interface TargetBackend<E extends Expressions = Expressions, L extends Lo
 		serverBlock: string;
 		/** The `xph docs` topic that covers the target, if it has one. */
 		docs?: string;
+		/** Where generated code goes when the config sets no `outDir`, if not `defaultOutDir`. */
+		output?: string;
 	};
 	/** How `<script is:server>` blocks are scanned. */
 	readonly serverBlock: ServerBlockLanguage;
@@ -81,6 +108,8 @@ export interface TargetBackend<E extends Expressions = Expressions, L extends Lo
 		/** The warning a build reports when its options turn the check off; undefined to run it. */
 		skipped(options: BuildOptions): Diagnostic | undefined;
 	};
+
+	readonly runner: TargetRunner;
 
 	/** Write the compiled project to `outDir` and return its manifest. */
 	write(input: WriteInput): Promise<Manifest>;

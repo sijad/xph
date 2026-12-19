@@ -4,6 +4,7 @@ import { writeRust } from './build.js';
 import { emitRust } from './emit.js';
 import { RustExpressions } from './expressions.js';
 import { RustLowering } from './lower.js';
+import { rustRunner } from './runner.js';
 import { rustServerBlock } from './server-block.js';
 
 /**
@@ -17,6 +18,7 @@ export const rust: TargetBackend<RustExpressions, RustLowering> = {
 		serverBlock:
 			'a `<script is:server>` block: the body of a Rust function that receives `props: &Props` and returns `Server { … }` (snake_case fields)',
 		docs: 'rust',
+		output: "cargo's `OUT_DIR` (written by `build.rs`)",
 	},
 	serverBlock: rustServerBlock,
 	defaultOutDir: 'src/views',
@@ -28,5 +30,6 @@ export const rust: TargetBackend<RustExpressions, RustLowering> = {
 		ctx.result.rust = { code, types: [...expressions.types.defs.values()] };
 	},
 	output: (result) => result.rust?.code ?? '',
+	runner: rustRunner,
 	write: writeRust,
 };

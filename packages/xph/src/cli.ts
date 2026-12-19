@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Must stay the first import: it enables the compile cache before TypeScript loads.
 import './compile-cache.js';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -17,10 +17,11 @@ import { check } from './check.js';
 import { findConfig, loadConfig } from './config.js';
 import { readDocs } from './docs.js';
 import { unifiedDiff } from './diff.js';
-import { init, type FileEdit, type InitResult } from './init.js';
+import { init, updateAgents, type FileEdit, type InitResult } from './init.js';
 import { templateNames } from './templates.js';
 import { formatComponents, inspectComponents } from './inspect.js';
-import { formatDiagnostic, jsonReport } from './report.js';
+import { renderComponent } from './render.js';
+import { formatDiagnostics, jsonReport } from './report.js';
 import { devFile, liveDev, readDev, reportCargo, writeDev, writeDevSync } from './rust/cargo.js';
 import { diagnosticLocation } from './source.js';
 import type { Config, Diagnostic } from './types.js';
@@ -29,8 +30,10 @@ const USAGE = `Usage:
   xph dev [config.ts] [--skip-php-check] [--cargo]
   xph check [config.ts] [file.xph…] [--format=json]
   xph components [config.ts] [--format=json]
+  xph render <component> [config.ts] [--props=<json|@file>] [--server=<json|@file>] [--slots=<json|@file>] [--format=json]
   xph init [directory] [--template=<name>] [--yes]   templates: ${templateNames.join(', ')}
-  xph docs [reference|start|rust|go|all]
+  xph agents [config.ts]   create or update the xph section of AGENTS.md
+  xph docs [reference|start|rust|go|all|<search>]
   xph lsp [config.ts]`;
 
 function usage(): never {
@@ -38,12 +41,26 @@ function usage(): never {
 }
 
 function report(diagnostics: Diagnostic[]) {
-	const sources = new Map<string, string | undefined>();
-	for (const d of diagnostics) console.error(formatDiagnostic(d, sources));
+	for (const text of formatDiagnostics(diagnostics)) console.error(text);
 	return diagnostics.some((d) => d.severity === 'error');
 }
 
-const commands = ['build', 'dev', 'check', 'components', 'init', 'docs', 'lsp'];
+const commands = ['build', 'dev', 'check', 'components', 'render', 'init', 'agents', 'docs', 'lsp'];
+
+/** A JSON object given as `--name={…}`, or as `--name=@file` to avoid shell quoting. */
+function jsonFlag(name: string, value: string | true | undefined): Record<string, unknown> {
+	if (value === undefined) return {};
+	if (value === true) usage();
+	let data: unknown;
+	try {
+		data = JSON.parse(value.startsWith('@') ? readFileSync(value.slice(1), 'utf8') : value);
+	} catch (e) {
+		throw new Error(`--${name}: ${(e as Error).message}`);
+	}
+	if (typeof data !== 'object' || data === null || Array.isArray(data))
+		throw new Error(`--${name} must be a JSON object, such as --${name}='{"title":"Hi"}'.`);
+	return data as Record<string, unknown>;
+}
 
 async function main() {
 	const command = process.argv[2] ?? 'build';
@@ -63,6 +80,8 @@ async function main() {
 		dev: ['skip-php-check', 'compact-php', 'no-compact-php', 'cargo'],
 		check: ['format'],
 		components: ['format'],
+		render: ['props', 'server', 'slots', 'format'],
+		agents: [],
 		init: ['template', 'yes'],
 		docs: [],
 		lsp: [],
@@ -74,8 +93,7 @@ async function main() {
 	const paths = args.filter((arg) => !arg.startsWith('--'));
 
 	if (command === 'docs') {
-		if (paths.length > 1) usage();
-		process.stdout.write(readDocs(paths[0]));
+		process.stdout.write(readDocs(paths.length ? paths.join(' ') : undefined));
 		return;
 	}
 	if (command === 'init') {
@@ -117,6 +135,7 @@ async function main() {
 
 	// check takes component files to report on; other commands take only a config.
 	const files = command === 'check' ? paths.filter((path) => path.endsWith('.xph')) : [];
+	const component = command === 'render' ? (paths.shift() ?? usage()) : '';
 	const configs = paths.filter((path) => !files.includes(path));
 	if (configs.length > 1) usage();
 	const outDirArg = flags.get('out-dir');
@@ -135,6 +154,43 @@ async function main() {
 		const loaded = await loadConfig(path);
 		const config = outDirArg === undefined ? loaded : { ...loaded, outDir: resolve(outDirArg) };
 		if (command === 'dev') return await develop(config, path, { skipPhpCheck, compactPHP }, cargo);
+		if (command === 'agents') {
+			const directory = dirname(path);
+			const result = await updateAgents(directory, config);
+			for (const file of result.created) console.log(`created  ${file}`);
+			for (const file of result.updated) console.log(`updated  ${file}`);
+			for (const file of result.skipped) console.log(`current  ${file}`);
+			return;
+		}
+		if (command === 'render') {
+			// Stop through the render, so that it removes its temporary files.
+			const interrupt = new AbortController();
+			process.once('SIGINT', () => {
+				process.exitCode = 130;
+				interrupt.abort();
+			});
+			const slots = jsonFlag('slots', flags.get('slots'));
+			for (const [name, html] of Object.entries(slots))
+				if (typeof html !== 'string') throw new Error(`--slots: ${name} must be an HTML string.`);
+			const rendered = await renderComponent(config, component, {
+				props: jsonFlag('props', flags.get('props')),
+				server: flags.has('server') ? jsonFlag('server', flags.get('server')) : undefined,
+				slots: slots as Record<string, string>,
+				signal: interrupt.signal,
+			}).catch((error: unknown) => {
+				if (interrupt.signal.aborted) return undefined;
+				throw error;
+			});
+			if (!rendered) return;
+			const { html, diagnostics } = rendered;
+			if (json) process.stdout.write(jsonReport(diagnostics, html === undefined ? {} : { html }));
+			else {
+				report(diagnostics);
+				if (html !== undefined) process.stdout.write(html.endsWith('\n') ? html : html + '\n');
+			}
+			if (html === undefined) process.exitCode = 1;
+			return;
+		}
 		if (command === 'components') {
 			const { components, diagnostics } = await inspectComponents(config);
 			if (json) process.stdout.write(jsonReport(diagnostics, { components }));

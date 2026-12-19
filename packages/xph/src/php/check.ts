@@ -1,25 +1,19 @@
-import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve, isAbsolute } from 'node:path';
 import { offsetAt } from '../source.js';
+import { exec, type Output } from '../process.js';
 import type { CompileResult, Config, Diagnostic } from '../types.js';
-export function run(
-	executable: string,
-	args: string[],
-	signal?: AbortSignal,
-): Promise<{ code: number; stdout: string; stderr: string }> {
-	return new Promise((resolve, reject) => {
-		const child = spawn(executable, args, { shell: false, signal });
-		let stdout = '',
-			stderr = '';
-		child.stdout.on('data', (d) => (stdout += d));
-		child.stderr.on('data', (d) => (stderr += d));
-		child.on('error', reject);
-		child.on('close', (code) => resolve({ code: code ?? 1, stdout, stderr }));
-	});
+export function run(executable: string, args: string[], signal?: AbortSignal): Promise<Output> {
+	return exec(executable, args, { signal });
+}
+
+/** The configured PHP; a relative path is resolved from the project root. */
+export function phpExecutable(config: Pick<Config, 'php' | 'root'>): string {
+	const exe = config.php ?? 'php';
+	return !isAbsolute(exe) && exe.includes('/') ? resolve(config.root ?? '.', exe) : exe;
 }
 export async function analyzePHP(
 	result: Pick<CompileResult, 'php' | 'mappings'>,
@@ -51,9 +45,7 @@ export async function analyzePHP(
 		await writeFile(file, result.php);
 		const exe = config.php ?? 'php';
 		try {
-			const executable =
-				!isAbsolute(exe) && exe.includes('/') ? resolve(config.root ?? '.', exe) : exe;
-			const output = await run(executable, ['-l', file], signal);
+			const output = await run(phpExecutable(config), ['-l', file], signal);
 			if (output.code) {
 				const text = output.stderr || output.stdout;
 				diagnostics.push(mapped(Number(/on line (\d+)/.exec(text)?.[1] ?? 1), text.trim(), 'php'));
@@ -186,9 +178,7 @@ async function checkBatch(
 	try {
 		const files = results.map((_, index) => join(dir, `${index}.php`));
 		await Promise.all(files.map((file, index) => writeFile(file, results[index].php)));
-		const exe = config.php ?? 'php';
-		const executable =
-			!isAbsolute(exe) && exe.includes('/') ? resolve(config.root ?? '.', exe) : exe;
+		const executable = phpExecutable(config);
 		try {
 			const output = await run(executable, ['-l', ...files]);
 			// Older PHP silently checks only the first file. Require confirmation for every file.

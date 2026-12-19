@@ -4,7 +4,8 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadTemplate, type TemplateEdit, type TemplateStep } from './templates.js';
 import { targetOf } from './targets.js';
-import type { Target } from './types.js';
+import { outDirOf } from './build.js';
+import type { Config, Target } from './types.js';
 
 /**
  * The version in the nearest package.json above `moduleUrl`, for the package.json of a new
@@ -44,6 +45,18 @@ export interface ScaffoldResult {
 
 const AGENTS_START = '<!-- xph:start -->';
 const AGENTS_END = '<!-- xph:end -->';
+
+/** The xph section of an AGENTS.md, with its markers. */
+function agentsBlock(text: string): { start: number; end: number; content: string } | undefined {
+	const start = text.indexOf(AGENTS_START);
+	const end = text.indexOf(AGENTS_END, start);
+	if (start < 0 || end < 0) return undefined;
+	return {
+		start,
+		end: end + AGENTS_END.length,
+		content: text.slice(start + AGENTS_START.length, end).trim(),
+	};
+}
 
 /** Write a project skeleton into `directory` without overwriting existing files. */
 export async function scaffold(
@@ -116,12 +129,10 @@ export async function scaffold(
 		const existing = await read('AGENTS.md');
 		if (existing === undefined) await write('AGENTS.md', block + '\n', 'created');
 		else {
-			const start = existing.indexOf(AGENTS_START);
-			const end = existing.indexOf(AGENTS_END, start);
-			const next =
-				start >= 0 && end >= 0
-					? existing.slice(0, start) + block + existing.slice(end + AGENTS_END.length)
-					: existing.trimEnd() + '\n\n' + block + '\n';
+			const current = agentsBlock(existing);
+			const next = current
+				? existing.slice(0, current.start) + block + existing.slice(current.end)
+				: existing.trimEnd() + '\n\n' + block + '\n';
 			if (next !== existing) await write('AGENTS.md', next, 'updated');
 			else result.skipped.push('AGENTS.md');
 		}
@@ -164,18 +175,47 @@ This project writes UI as \`.xph\` components in \`${options.srcDir}/\`, compile
 
 - After editing components, run \`npx ${cli} check\`. Add \`--format=json\` for diagnostics with codes and fix hints, or pass files, such as \`npx ${cli} check ${options.srcDir}/Card.xph\`, to see only theirs.
 - \`npx xph components\` lists every component's props, server data, and slots.
+- \`npx xph render Card --props='{"title":"Hi"}'\` prints a component's HTML without starting the application. Server blocks run with the project's toolchain, outside the application. If they need the application, such as its framework or database, pass what they would return instead: \`--server='{"Card":{"total":3}}'\`. \`--slots='{"default":"<p>Hi</p>"}'\` fills slots.
 - Format with \`npm run format\` (Prettier with prettier-plugin-xph, which leaves server blocks as written).
-- \`npx xph docs\` prints the syntax reference for the installed version${docs ? `; \`npx xph docs ${docs}\` covers the ${language} target` : ''}. Read it before using syntax you have not seen in this project.
+- \`npx xph docs\` prints the syntax reference for the installed version${docs ? `; \`npx xph docs ${docs}\` covers the ${language} target` : ''}. Read it before using syntax you have not seen in this project. \`npx xph docs named slots\` or \`npx xph docs set:html\` prints only the matching sections.
+- \`npx xph agents\` updates these rules after an xph upgrade. Write your own notes outside the xph markers.
 
 ### xph looks like Astro but is not Astro
 
 - Frontmatter (between \`---\` fences) runs once at build time, never per request. It holds imports, types, constants, and helpers. It cannot read props or the request.
 - There is no \`Astro\` global. Declare inputs with \`export interface Props { … }\` and read them as \`props.name\` in the template.
 - Request-time work goes in ${server}. Declare its shape with \`export interface Server { … }\` and read it as \`server.name\`.
-- Template expressions are a small language: property access, \`?.\`, \`??\`, arithmetic, comparisons, \`!\`/\`&&\`/\`||\`, ternaries, \`+\` for strings, and \`.map((item, index) => …)\` for lists. Other calls (\`.toUpperCase()\`, \`.filter()\`, \`.join()\`, template literals) are unsupported: compute those values in the server block, or declare a \`Server\` method.
+- Template expressions are a small language: property access, \`?.\`, \`??\`, arithmetic, comparisons, \`!\`/\`&&\`/\`||\`, ternaries, \`+\` and template literals for strings, and \`.map((item, index) => …)\` for lists. Other calls (\`.toUpperCase()\`, \`.filter()\`, \`.join()\`) are unsupported: compute those values in the server block, or declare a \`Server\` method.
+- Attributes use HTML names: \`class\` and \`for\`, not \`className\` and \`htmlFor\`.
 - Components render on the server only. There are no \`client:*\` directives and no React/Vue/Svelte components. Put browser behavior in a plain \`<script>\` (TypeScript, bundled) and pass it data through \`data-*\` attributes.
 - Only \`.xph\` files can be imported as components: \`import Card from './Card.xph';\`.
 ${options.extra ? '\n' + options.extra.trim() + '\n' : ''}`;
+}
+
+/**
+ * Create or refresh the xph section of `directory`'s AGENTS.md for the installed version. What
+ * `init` took from the template is kept: the CLI, the output description and extra sections.
+ */
+export async function updateAgents(directory: string, config: Config): Promise<ScaffoldResult> {
+	const file = join(directory, 'AGENTS.md');
+	const current = existsSync(file) ? agentsBlock(readFileSync(file, 'utf8'))?.content : undefined;
+	const { guide } = targetOf(config.target);
+	const options: AgentsGuideOptions = {
+		target: config.target ?? 'php',
+		cli: current && /`npx (\S+) check`/.exec(current)?.[1],
+		srcDir: config.srcDir ?? 'src',
+		output:
+			(current && /^This project .* Generated code in (.+) is build output:/m.exec(current)?.[1]) ||
+			(config.outDir === undefined && guide.output) ||
+			`\`${outDirOf(config).replace(/\/$/, '')}/\``,
+	};
+	const sections = (text: string) => text.split(/^(?=### )/m).slice(1);
+	const heading = (section: string) => section.split('\n', 1)[0];
+	const generated = new Set(sections(agentsGuide(options)).map(heading));
+	options.extra = sections(current ?? '')
+		.filter((section) => !generated.has(heading(section)))
+		.join('');
+	return scaffold(directory, { files: {}, agents: agentsGuide(options) });
 }
 
 export interface InitOptions {

@@ -14,6 +14,8 @@ const props = `interface Props {
   items: string[];
   i: number;
   name: string;
+  nick?: string;
+  list?: string[];
 }`;
 
 // Each template expression rule applies to every target, with the same message.
@@ -38,6 +40,47 @@ it.each([
 		"{xph.slots.render('row', [...props.items])}",
 		'Slot arguments cannot be spread.',
 	],
+	[
+		'optional value in a template literal',
+		'{`a ${props.nick}`}',
+		'Template literals can insert only strings and numbers.',
+	],
+	[
+		'boolean in a template literal',
+		'{`a ${props.i > 1}`}',
+		'Template literals can insert only strings and numbers.',
+	],
+	['non-null assertion', '{props.nick!}', 'Unsupported expression: NonNullExpression.'],
+	[
+		'statements in a map callback',
+		'{props.items.map((item) => { const a = item; return <i>{a}</i>; })}',
+		'map requires an arrow callback that only returns a value, with one or two identifier parameters.',
+	],
+	[
+		'unsupported call',
+		'{props.items.filter((item) => item).map((item) => <i>{item}</i>)}',
+		'Unsupported call: .filter().',
+	],
+	[
+		'unsupported global call',
+		'{Object.keys(props.user).length}',
+		'Unsupported call: Object.keys().',
+	],
+	['call that returns a list', '{props.items.slice(0, 1)}', 'Unsupported call: .slice().'],
+	['optional map', '{props.list?.map((item) => <i>{item}</i>)}', 'Unsupported call: .map().'],
+	['React attribute', '<p className="a">a</p>', "Use `class` instead of React's `className`."],
+	[
+		'React attribute in a list',
+		'{props.items.map((item) => <label htmlFor={item}>a</label>)}',
+		"Use `for` instead of React's `htmlFor`.",
+	],
+	[
+		'React SVG attribute',
+		'<svg strokeWidth="2" />',
+		"Use `stroke-width` instead of React's `strokeWidth`.",
+	],
+	['React attribute on a custom element', '<my-card className="a" />', undefined],
+	['attribute that differs only in case', '<p tabIndex="1">a</p>', undefined],
 	['shorthand property', '{props.items.map((name) => <i {...{ name }} />)}', undefined],
 ])('%s: %s', async (_label, template, expected) => {
 	const source = `---\n${props}\n---\n${template}`;

@@ -167,6 +167,20 @@ export class PhpExpressions extends Expressions {
 			}
 		}
 		if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) return phpLiteral(n.text);
+		if (ts.isTemplateExpression(n))
+			return (
+				'(' +
+				this.templateParts(n)
+					.map((part) =>
+						typeof part === 'string'
+							? phpLiteral(part)
+							: this.is(part, ts.TypeFlags.StringLike)
+								? this.emit(part)
+								: '\\Xph\\raw(' + this.emit(part) + ')',
+					)
+					.join(' . ') +
+				')'
+			);
 		if (ts.isNumericLiteral(n)) return '(float) ' + n.text;
 		if (n.kind === ts.SyntaxKind.TrueKeyword) return 'true';
 		if (n.kind === ts.SyntaxKind.FalseKeyword) return 'false';
@@ -365,6 +379,6 @@ export class PhpExpressions extends Expressions {
 				')'
 			);
 		}
-		return this.fail(n, `Unsupported expression: ${ts.SyntaxKind[n.kind]}.`);
+		return this.unsupported(n);
 	}
 }

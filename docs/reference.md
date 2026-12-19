@@ -146,7 +146,8 @@ export interface Server {
 ### Text & expressions
 
 Put values or expressions in braces to insert text, join strings, or calculate
-numbers with `+ - * / **`. Dynamic text is HTML-escaped. Strings and
+numbers with `+ - * / **`. Template literals join text with strings and
+numbers; give optional values a fallback with `??`. Dynamic text is HTML-escaped. Strings and
 numbers render as text; booleans, `null`, and
 `undefined` render nothing. Arrays and objects must be used in a
 list, spread, or other supported expression.
@@ -154,6 +155,7 @@ list, spread, or other supported expression.
 ```astro
 <h1>{props.title}</h1>
 <p>{'Hello, ' + props.name}</p>
+<a href={`/users/${props.id}?tab=${props.tab ?? 'posts'}`}>Profile</a>
 <p>Total: {props.price * props.quantity}</p>
 ```
 
@@ -200,13 +202,15 @@ or a ternary to choose a branch. Conditions use JavaScript truthiness:
 
 ### Lists
 
-Use `.map()` with an expression-bodied arrow callback. Its optional
-second parameter is the zero-based index. Prepare filtered or sorted
-request-time lists in PHP.
+Use `.map()` with an arrow callback that only returns a value, as an expression
+or a single `return`. Its optional second parameter is the zero-based index.
+Use `&&` in the callback to skip items, and prepare sorted lists in the server
+block. Write `(props.items ?? []).map(…)` for an optional array.
 
 ```astro
 <ul>
 	{props.items.map((item, index) => <li>{index + 1}. {item}</li>)}
+	{props.users.map((user) => user.active && <li>{user.name}</li>)}
 </ul>
 {props.items.length === 0 && <p>No items yet.</p>}
 ```
@@ -610,7 +614,7 @@ export interface Server {
 
 Templates support a fixed set of expressions, not arbitrary JavaScript.
 Method calls other than `.map()`, such as `.toUpperCase()`, `.filter()`, or
-`.join()`, and template literals are rejected. Compute such values in the
+`.join()`, are rejected. Compute such values in the
 server block, or declare a `Server` method and call it.
 
 ```astro

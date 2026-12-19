@@ -20,6 +20,83 @@ const SERVER =
 const TEMPLATE_CALLS =
 	'Template expressions can call only `.map()` on arrays, declared `Server` methods, frontmatter helpers with build-time arguments, and `xph.slots.render()`. Compute other values in `<script is:server>` and read them from `server`.';
 
+const IN_SERVER =
+	'Compute it in `<script is:server>`, declare it in `export interface Server { … }`, and read it as `server.name`. For a value inside a loop, declare a `Server` method.';
+
+/** What to write instead of a call that templates do not support, by function name. */
+const callHints = new Map(
+	(
+		[
+			[
+				['.filter'],
+				'Put the condition in `.map()`: `{props.items.map((item) => item.visible && <li>{item.name}</li>)}`. If you also need the number of matches or their positions, filter in `<script is:server>`.',
+			],
+			[
+				['.slice'],
+				'Limit a list by index: `{props.items.map((item, index) => index < 3 && <li>{item}</li>)}`. ' +
+					IN_SERVER,
+			],
+			[
+				['.join'],
+				"Write the separator in `.map()`: `{props.tags.map((tag, index) => <>{index > 0 && ', '}{tag}</>)}`. For an attribute, join the text in `<script is:server>` and read it as `server.name`.",
+			],
+			[
+				['.map'],
+				'`.map()` renders template content from an array that is always present. For an optional array, write `{(props.items ?? []).map((item) => <li>{item}</li>)}`. For a list passed as a prop, build it in `<script is:server>`.',
+			],
+			[['.forEach'], 'Render lists with `.map()`: `{props.items.map((item) => <li>{item}</li>)}`.'],
+			[
+				['.toString', 'String'],
+				'Numbers render as text without conversion. To get a string, use a template literal: `${props.count}`.',
+			],
+			[['Boolean'], 'Use `!!value`, or the value itself: conditions use JavaScript truthiness.'],
+			[
+				['.toUpperCase', '.toLowerCase'],
+				'To change only how text looks, use CSS `text-transform`. Otherwise: ' + IN_SERVER,
+			],
+			[
+				['Object.keys', 'Object.values', 'Object.entries'],
+				'Templates cannot loop over objects. Return an array, such as `{ key: string; value: string }[]`, from `<script is:server>` and use `.map()` on it.',
+			],
+			[
+				['JSON.stringify'],
+				'Pass data to browser scripts through separate `data-*` attributes, or encode the JSON in `<script is:server>` and read it as `server.name`.',
+			],
+			[
+				[
+					'.includes',
+					'.some',
+					'.every',
+					'.find',
+					'.findIndex',
+					'.indexOf',
+					'.sort',
+					'.toSorted',
+					'.reverse',
+					'.toReversed',
+					'.reduce',
+					'.flatMap',
+					'.concat',
+					'.trim',
+					'.split',
+					'.replace',
+					'.replaceAll',
+					'.startsWith',
+					'.endsWith',
+					'.substring',
+					'.padStart',
+					'.toFixed',
+					'.toLocaleString',
+					'.toLocaleDateString',
+					'.toISOString',
+					'.format',
+				],
+				IN_SERVER,
+			],
+		] as [string[], string][]
+	).flatMap(([names, hint]) => names.map((name): [string, string] => [name, hint])),
+);
+
 /** Hints for an `Astro.*` expression, keyed by the property it reads. */
 function astroHint(text: string): string {
 	const property = /^Astro\s*\.\s*(\w+)/.exec(text)?.[1];
@@ -133,14 +210,12 @@ const rules: Rule[] = [
 	// Template expressions.
 	{
 		code: 'unsupported-expression',
-		match: /^Unsupported expression: (\w+)\./,
+		match: /^Unsupported (?:expression: (\w+)|call: (.+)\(\))\./,
 		hint: (_text, _source, m) => {
+			if (m[2]) return callHints.get(m[2]) ?? TEMPLATE_CALLS;
 			switch (m[1]) {
-				case 'CallExpression':
-					return TEMPLATE_CALLS;
-				case 'TemplateExpression':
-				case 'NoSubstitutionTemplateLiteral':
-					return "Template literals are unsupported in templates; join strings with `+`, such as `{'Hello, ' + props.name}`.";
+				case 'NonNullExpression':
+					return "Remove the `!`. Give a value that may be missing a fallback, such as `{props.name ?? ''}`, or check it first: `{props.user && <p>{props.user.name}</p>}`.";
 				case 'ArrowFunction':
 				case 'FunctionExpression':
 					return 'Functions are allowed only as `.map()` callbacks and slot callbacks.';
@@ -152,6 +227,18 @@ const rules: Rule[] = [
 					return 'See `npx xph docs` for the supported template expressions.';
 			}
 		},
+	},
+	{
+		code: 'template-literal',
+		match: /^Template literals can insert only strings and numbers\./,
+		hint: () =>
+			"Give an optional value a fallback, such as `${props.name ?? ''}`, and turn a boolean into text with a ternary.",
+	},
+	{
+		code: 'map-callback',
+		match: /^map requires an arrow callback/,
+		hint: () =>
+			'Write `.map((item, index) => <li>{item.name}</li>)`, or a block with a single `return`. Parameters cannot be destructured: read `item.name`. Replace variables and `if` in the callback with `&&` and ternaries in the markup, or prepare the data in `<script is:server>`.',
 	},
 	{
 		code: 'non-scalar-output',
@@ -192,6 +279,16 @@ const rules: Rule[] = [
 				return `Every component renders on the server; there are no server islands. ${DIRECTIVES}`;
 			return DIRECTIVES;
 		},
+	},
+	{
+		code: 'react-attribute',
+		match: /^Use `([^`]+)` instead of React's/,
+		hint: (_text, _source, m) =>
+			m[1] === 'class'
+				? 'Templates use HTML attribute names. For conditional classes, use `class:list={["card", { active: props.active }]}`.'
+				: m[1] === 'set:html'
+					? '`set:html={props.html}` takes the HTML string itself and does not escape it.'
+					: 'Templates use HTML and SVG attribute names, not React property names.',
 	},
 	{ code: 'event-handler-attribute', match: /^Event-handler attributes are unsupported/ },
 	{

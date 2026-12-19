@@ -4,6 +4,7 @@ import { analyzePHP, analyzePHPBatch } from './check.js';
 import { emitPHP } from './emit.js';
 import { PhpExpressions } from './expressions.js';
 import { PhpLowering } from './lower.js';
+import { phpRunner } from './runner.js';
 import { phpServerBlock } from './server-block.js';
 
 /** Components as PHP closures, loaded through `dist/xph.php`. */
@@ -38,5 +39,6 @@ export const php: TargetBackend<PhpExpressions, PhpLowering> = {
 					}
 				: undefined,
 	},
+	runner: phpRunner,
 	write: writePHP,
 };

@@ -8,7 +8,7 @@ import { SharedExpressionPrograms } from './typescript-host.js';
 import { bundleInputs, cssPlugin, errorInputs } from './bundle.js';
 import { componentImports, type ComponentBinding } from './components.js';
 import { explainAll } from './explain.js';
-import type { Manifest } from './target.js';
+import type { Manifest, TargetBackend } from './target.js';
 import { targetOf } from './targets.js';
 import type { CompileResult, Config, Diagnostic, Target } from './types.js';
 export interface BuildOptions {
@@ -24,6 +24,8 @@ export interface BuildOptions {
 	 * build's fingerprint as `?build=`, so a page can tell which build rendered it.
 	 */
 	client?: string;
+	/** Internal: compile with this backend instead of the target's own; nothing is written. */
+	backend?: TargetBackend;
 }
 
 export interface BuildResult {
@@ -96,7 +98,7 @@ async function buildProject(
 	options: BuildOptions,
 	cache?: Map<string, CachedComponent>,
 ): Promise<BuildResult> {
-	const target = targetOf(config.target);
+	const target = options.backend ?? targetOf(config.target);
 	const root = resolve(config.root ?? '.'),
 		outDir = resolve(root, outDirOf(config));
 	if (outDir === root || root.startsWith(outDir + sep))
@@ -187,6 +189,7 @@ async function buildProject(
 	const compileOptions = (file: string, bindings: Record<string, ComponentBinding>) => ({
 		filename: file,
 		target: config.target,
+		backend: options.backend,
 		rust: config.rust,
 		go: config.go,
 		deferScripts: true,

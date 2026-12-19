@@ -9,14 +9,19 @@ import {
 	build,
 	diagnosticRecords,
 	explain,
+	formatDiagnostics,
 	init,
 	inspectComponents,
+	loadConfig,
 	readDocs,
+	renderComponent,
 	scaffold,
 	templateNames,
+	updateAgents,
 } from '../packages/xph/src/index.js';
 import { listTemplateFiles } from '../packages/xph/src/templates.js';
 import { typeScriptType } from '../packages/xph/src/contracts.js';
+import { cases, servers, shared, svg } from './fixtures/parity.js';
 import { build as buildWordPress } from '../packages/xph-wordpress/src/build.js';
 
 const roots: string[] = [];
@@ -65,6 +70,60 @@ describe('diagnostic codes and hints', () => {
 		expect(byCode['unsupported-expression'].hint).toContain('<script is:server>');
 		// The follow-on error at the unresolved component's tag is dropped.
 		expect(byCode['dynamic-tag']).toBeUndefined();
+	});
+
+	it('name unsupported calls and suggest a rewrite for each', async () => {
+		const diagnostics = await diagnose(
+			"---\nexport interface Props { tags: string[] }\n---\n{props.tags.filter((t) => t).map((t) => <b>{t}</b>)}\n<p>{props.tags.join(', ')}</p>",
+		);
+		expect(diagnostics.map((d) => [d.code, d.message])).toEqual([
+			['unsupported-expression', 'Unsupported call: .filter().'],
+			['unsupported-expression', 'Unsupported call: .join().'],
+		]);
+		expect(diagnostics[0].hint).toContain('item.visible && <li>');
+		expect(diagnostics[1].hint).toContain('index > 0 &&');
+	});
+
+	it('suggest code that compiles', async () => {
+		const calls = [
+			'props.items.filter((i) => i.visible).length',
+			'props.items.slice(0, 1).length',
+			'props.tags.join(",")',
+			'props.items?.map((i) => <b>{i.name}</b>)',
+			'props.tags.forEach((t) => t)',
+			'String(props.count)',
+		];
+		let examples = 0;
+		for (const call of calls) {
+			const optional = call.includes('?.') ? '?' : '';
+			const front = `---\ninterface Item { name: string; visible: boolean }\nexport interface Props { items${optional}: Item[]; tags: string[]; count: number }\n---\n`;
+			const found = (await diagnose(`${front}<p>{${call}}</p>`)).find((d) =>
+				d.message.startsWith('Unsupported call'),
+			);
+			expect(found, call).toBeDefined();
+			for (const [, code] of found!.hint!.matchAll(/`(\{\(?props.*?\})`/g)) {
+				examples++;
+				// Examples render an item directly where the list holds strings.
+				const source = front.replace('items?: Item[]', 'items?: string[]');
+				const strings = /\{item\}/.test(code) && !optional;
+				expect(
+					await diagnose((strings ? source.replace(': Item[]', ': string[]') : source) + code),
+					code,
+				).toEqual([]);
+			}
+		}
+		expect(examples).toBe(5);
+	});
+
+	it('print a hint that diagnostics share only once', () => {
+		const d = { message: 'M.', severity: 'error', source: 'xph', start: 0, end: 1 } as const;
+		expect(
+			formatDiagnostics([
+				{ ...d, hint: 'H' },
+				{ ...d, hint: 'H' },
+				{ ...d, hint: 'I' },
+			]),
+		).toEqual(['xph: M.\n  hint: H', 'xph: M.', 'xph: M.\n  hint: I']);
 	});
 
 	it('suggest adding an undeclared prop', async () => {
@@ -151,7 +210,238 @@ describe('xph CLI for agents', () => {
 		const docs = execFileSync(process.execPath, [cli, 'docs'], { encoding: 'utf8' });
 		expect(docs).toContain('## Differences from Astro');
 		expect(readDocs('all')).toContain('# Rust target');
-		expect(() => readDocs('nope')).toThrow('Topics: reference, start, rust, go, all.');
+		expect(() => readDocs('qqq')).toThrow('Topics: reference, start, rust, go, all.');
+	});
+
+	it('finds documentation sections', () => {
+		expect(readDocs('reference/lists')).toMatch(/^### Lists\n/);
+		const slots = readDocs('named slots');
+		expect(slots).toMatch(/^<!-- reference\/named-slots -->\n\n### Named slots\n/);
+		expect(slots).not.toContain('### Default slots');
+		expect(readDocs('set:html')).toContain('### Text & HTML directives');
+	});
+});
+
+describe('render', () => {
+	const card =
+		"---\nexport interface Props { title: string; size?: 'small' | 'large'; user?: { name: string } }\nexport interface Server { loud: string; label(name: string): string }\n---\n";
+	const files = {
+		'src/ui/Card.xph':
+			card +
+			'<script is:server>\nthrow new \\Exception("never runs");\n</script>\n<h1>{server.loud} {server.label(props.title)}</h1><slot /><slot name="footer" />',
+		'src/Page.xph':
+			"---\nimport Card from './ui/Card.xph';\nexport interface Server { count: number }\n---\n<script is:server>return ['count' => 1];</script>\n<Card title=\"t\"><b>{server.count}</b></Card>",
+		'src/Deep.xph':
+			'---\nexport interface Props { list: { name?: { first: string } }[] }\n---\n<ul>\n{props.list.map((item) => <li>{item.name && item.name.first}{props.list[9].name?.first}</li>)}\n</ul>',
+	};
+	const server = { 'ui/Card': { loud: 'A<B', label: 'L' }, Page: { count: 2 } };
+
+	it.each(['php', 'rust', 'go'] as const)(
+		'renders a %s project from server data without its toolchain or writing files',
+		async (target) => {
+			const root = await project(files);
+			const config = { target, root, srcDir: 'src' };
+			const before = await readdir(root, { recursive: true });
+			const path = process.env.PATH;
+			process.env.PATH = '';
+			try {
+				expect(
+					await renderComponent(config, 'ui/Card', {
+						props: { title: 'a', size: null },
+						slots: { default: '<p>body</p>', footer: '<i>foot</i>' },
+						server,
+					}),
+				).toEqual({ html: '<h1>A&lt;B L</h1><p>body</p><i>foot</i>', diagnostics: [] });
+				expect((await renderComponent(config, join(root, 'src/Page.xph'), { server })).html).toBe(
+					'<h1>A&lt;B L</h1><b>2</b>',
+				);
+			} finally {
+				process.env.PATH = path;
+			}
+			expect(await readdir(root, { recursive: true })).toEqual(before);
+		},
+	);
+
+	it('explains what is wrong with the request', async () => {
+		const config = { root: await project(files), srcDir: 'src' };
+		const error = async (...args: [string, Parameters<typeof renderComponent>[2]?]) => {
+			const { html, diagnostics } = await renderComponent(config, ...args);
+			expect(html).toBeUndefined();
+			return diagnostics.map((d) => d.message).join();
+		};
+		expect(await error('Nope')).toBe('Unknown component "Nope". Components: Deep, Page, ui/Card.');
+		expect(await error('ui/Card', { props: { titel: 'x', size: 'huge' }, server })).toBe(
+			"props.title is missing; it must be string.\nprops.size must be 'small' | 'large', not \"huge\".\nprops.titel is not declared in { title: string; size?: 'small' | 'large'; user?: { name: string } }.",
+		);
+		// Every component's missing data at once, with its type.
+		expect(await error('Page', { server: {} })).toBe(
+			'With --server, server blocks do not run. Also pass the data of: "Page": { count: number }, "ui/Card": { loud: string; label(name: string): string }.',
+		);
+		expect(await error('Page', { server: { ...server, Page: { count: 'x' }, Other: {} } })).toBe(
+			'server data of Page.count must be number, not "x".\nUnknown component "Other" in the server data. Components: Deep, Page, ui/Card.',
+		);
+	});
+
+	it('locates a failure in the component', async () => {
+		const root = await project(files);
+		const { diagnostics } = await renderComponent({ root, srcDir: 'src' }, 'Deep', {
+			props: { list: [{}] },
+		});
+		expect(diagnosticRecords(diagnostics, root)).toEqual([
+			expect.objectContaining({
+				file: 'src/Deep.xph',
+				line: 5,
+				message: 'Property access on a nullish value',
+			}),
+		]);
+	});
+
+	it('renders from the CLI', async () => {
+		const root = await project({
+			...files,
+			'xph.config.ts': 'export default {};',
+			'props.json': '{"title":"x"}',
+		});
+		const cli = resolve('packages/xph/dist/cli.js');
+		const run = (...args: string[]) =>
+			spawnSync(process.execPath, [cli, 'render', ...args], { cwd: root, encoding: 'utf8' });
+		expect(
+			run('src/ui/Card.xph', '--props=@props.json', `--server=${JSON.stringify(server)}`),
+		).toMatchObject({ status: 0, stdout: '<h1>A&lt;B L</h1>\n' });
+		const bad = run('ui/Card', '--props=[1]');
+		expect(bad.status).toBe(1);
+		expect(bad.stderr).toContain('--props must be a JSON object');
+		expect(JSON.parse(run('ui/Card', '--server={}', '--format=json').stdout)).toMatchObject({
+			ok: false,
+			errors: 1,
+		});
+	});
+
+	const native = (block: string) => ({
+		'src/Card.xph': `---
+export interface Props { title: string }
+export interface Server { loud: string }
+---
+<script is:server>
+${block}
+</script>
+<h1>{server.loud}</h1><slot />`,
+	});
+	/** Server blocks run when their data is not given, and nothing is left behind. */
+	async function expectNative(target: 'php' | 'rust' | 'go', files: Record<string, string>) {
+		const root = await project(files);
+		const config = { target, root, srcDir: 'src' };
+		const sources = async () =>
+			(await readdir(root, { recursive: true })).filter(
+				(file) => !/^(?:target|Cargo\.lock)/.test(file),
+			);
+		const before = await sources();
+		expect(
+			await renderComponent(config, 'Card', {
+				props: { title: 'a<' },
+				slots: { default: '<p>"b"</p>' },
+			}),
+		).toEqual({ html: '<h1>A&lt;</h1><p>"b"</p>', diagnostics: [] });
+		const { html, diagnostics } = await renderComponent(config, 'Card', {
+			props: { title: 'fail' },
+		});
+		expect(html).toBeUndefined();
+		expect(diagnostics[0].message).toContain('broken');
+		expect(diagnostics[0].hint).toContain('"Card": { loud: string }');
+		expect(await sources()).toEqual(before);
+	}
+
+	it('runs PHP server blocks', () =>
+		expectNative('php', {
+			...native(
+				"if ($props['title'] === 'fail') throw new \\Exception('broken');\nreturn ['loud' => \\App\\loud($props['title'])];",
+			),
+			'vendor/autoload.php':
+				'<?php namespace App; function loud(string $text): string { return strtoupper($text); }',
+		}));
+
+	it.skipIf(spawnSync('go', ['version']).status !== 0)(
+		'runs Go server blocks',
+		() =>
+			expectNative('go', {
+				...native(
+					'if props.Title == "fail" { xph.Fail("broken") }\nreturn Server{Loud: loud(props.Title)}',
+				),
+				'go.mod': `module app\n\ngo 1.24\n\nrequire github.com/sijad/xph/packages/xph-go v0.0.0\n\nreplace github.com/sijad/xph/packages/xph-go => ${JSON.stringify(resolve('packages/xph-go'))}\n`,
+				// A package file beside the generated ones.
+				'views/loud.go':
+					'package views\n\nimport "strings"\n\nfunc loud(text string) string { return strings.ToUpper(text) }\n',
+			}),
+		120_000,
+	);
+
+	it.skipIf(spawnSync('cargo', ['--version']).status !== 0)(
+		'runs Rust server blocks',
+		() =>
+			expectNative('rust', {
+				...native(
+					'if props.title == "fail" { panic!("broken") }\nServer { loud: props.title.to_uppercase() }',
+				),
+				'Cargo.toml': `[package]\nname = "xph-render-test"\nversion = "0.0.0"\nedition = "2024"\n\n[dependencies]\nxph = { path = ${JSON.stringify(resolve('packages/xph-rust'))} }\n`,
+				'src/main.rs': 'fn main() {}\n',
+			}),
+		300_000,
+	);
+
+	it('renders every parity case like PHP', async () => {
+		const root = await project({
+			...Object.fromEntries(
+				Object.entries(shared).map(([name, source]) => [
+					`src/${name}`,
+					source.replace('{{SERVER}}', servers.php),
+				]),
+			),
+			'src/logo.svg': svg,
+		});
+		const config = { root, srcDir: 'src', outDir: 'dist' };
+		await build(config);
+		const script = `require 'dist/xph.php'; $out = []; foreach (json_decode(stream_get_contents(STDIN), true) as [$id, $props]) { try { $out[] = \\Xph\\render($id, $props); } catch (\\Throwable $e) { $out[] = null; } } echo json_encode($out);`;
+		const php: (string | null)[] = JSON.parse(
+			execFileSync('php', ['-r', script], {
+				cwd: root,
+				input: JSON.stringify(cases),
+				encoding: 'utf8',
+			}),
+		);
+		for (const [i, [id, props]] of cases.entries()) {
+			const { html, diagnostics } = await renderComponent(config, id, {
+				props,
+				server: id === 'Server' ? { Server: { upper: 'BOB', double: 42, label: 'bob#2' } } : {},
+			});
+			expect(html ?? null, `${id} ${i}: ${diagnostics.map((d) => d.message).join()}`).toBe(php[i]);
+		}
+	}, 60_000);
+});
+
+describe('agents', () => {
+	it('creates the AGENTS.md section, then refreshes only that', async () => {
+		const root = await project({});
+		const config = { root, srcDir: 'ui', outDir: 'public/dist' };
+		expect((await updateAgents(root, config)).created).toEqual(['AGENTS.md', 'CLAUDE.md']);
+		const file = join(root, 'AGENTS.md');
+		const created = await readFile(file, 'utf8');
+		expect(created).toContain('components in `ui/`');
+		expect(created).toContain('Generated code in `public/dist/` is build output');
+		await writeFile(
+			file,
+			`# Mine\n\n${created.replace('### Workflow', '### Workflow\n\nstale')}\nAfter.\n`,
+		);
+		expect((await updateAgents(root, config)).updated).toEqual(['AGENTS.md']);
+		expect(await readFile(file, 'utf8')).toBe(`# Mine\n\n${created}\nAfter.\n`);
+	});
+
+	it.each(templateNames)('keeps what init took from the %s template', async (name) => {
+		const root = await project({});
+		await init(root, { template: resolve('templates', name) });
+		const before = await readFile(join(root, 'AGENTS.md'), 'utf8');
+		const result = await updateAgents(root, await loadConfig(join(root, 'xph.config.ts')));
+		expect(await readFile(join(root, 'AGENTS.md'), 'utf8')).toBe(before);
+		expect(result.skipped).toContain('AGENTS.md');
 	});
 });
 

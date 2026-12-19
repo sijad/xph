@@ -4,6 +4,7 @@ import { writeGo } from './build.js';
 import { emitGo } from './emit.js';
 import { GoExpressions } from './expressions.js';
 import { GoLowering } from './lower.js';
+import { goRunner } from './runner.js';
 import { goServerBlock } from './server-block.js';
 
 /**
@@ -28,5 +29,6 @@ export const go: TargetBackend<GoExpressions, GoLowering> = {
 		ctx.result.go = { code, types: [...expressions.types.defs.values()] };
 	},
 	output: (result) => result.go?.code ?? '',
+	runner: goRunner,
 	write: writeGo,
 };

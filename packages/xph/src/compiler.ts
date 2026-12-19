@@ -64,7 +64,7 @@ export async function prepare(
 ): Promise<Prepared> {
 	const filename = resolve(options.filename ?? 'component.xph');
 	const id = hash(options.scopeId ?? filename);
-	const target = targetOf(options.target);
+	const target = options.backend ?? targetOf(options.target);
 	const extracted = extractServerScript(source, target.serverBlock);
 	const diagnostics: Diagnostic[] = [...extracted.diagnostics];
 	const result: CompileResult = {

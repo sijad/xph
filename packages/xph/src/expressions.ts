@@ -15,6 +15,16 @@ export interface ExpressionInput {
 	text: string;
 	start: number;
 }
+
+/** What an arrow callback returns: its expression body, or the value of a lone `return`. */
+export function arrowResult(arrow: ts.ArrowFunction): ts.Expression | undefined {
+	if (!ts.isBlock(arrow.body)) return arrow.body;
+	const [statement, ...rest] = arrow.body.statements;
+	return statement && !rest.length && ts.isReturnStatement(statement)
+		? statement.expression
+		: undefined;
+}
+
 /**
  * Template expressions: type-checked together in one virtual TypeScript file, validated
  * against what every target supports, and emitted by a target's subclass.
@@ -41,6 +51,15 @@ export abstract class Expressions {
 		const known = (value: unknown) => ({ value });
 		if (ts.isParenthesizedExpression(n)) return this.staticValue(n.expression);
 		if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) return known(n.text);
+		if (ts.isTemplateExpression(n)) {
+			let text = n.head.text;
+			for (const span of n.templateSpans) {
+				const part = this.staticValue(span.expression);
+				if (typeof part?.value !== 'string' && typeof part?.value !== 'number') return;
+				text += String(part.value) + span.literal.text;
+			}
+			return known(text);
+		}
 		if (ts.isNumericLiteral(n)) return known(Number(n.text));
 		if (n.kind === ts.SyntaxKind.TrueKeyword) return known(true);
 		if (n.kind === ts.SyntaxKind.FalseKeyword) return known(false);
@@ -266,6 +285,23 @@ export abstract class Expressions {
 		this.diagnostics.push({ message, severity: 'error', source: 'xph', ...this.range(node) });
 		throw new ReportedError(message);
 	}
+	/** Report an expression no target compiles, naming the function when it is a call. */
+	unsupported(n: ts.Expression): never {
+		if (!ts.isCallExpression(n))
+			return this.fail(n, `Unsupported expression: ${ts.SyntaxKind[n.kind]}.`);
+		const callee = n.expression;
+		const name = ts.isIdentifier(callee)
+			? callee.text
+			: ts.isPropertyAccessExpression(callee)
+				? // `Object.keys()`, but `.filter()` whatever it is called on.
+					(ts.isIdentifier(callee.expression) && /^[A-Z]/.test(callee.expression.text)
+						? callee.expression.text
+						: '') +
+					'.' +
+					callee.name.text
+				: 'function';
+		return this.fail(n, `Unsupported call: ${name}().`);
+	}
 	is(node: ts.Node, flag: ts.TypeFlags): boolean {
 		const type = this.checker.getTypeAtLocation(node);
 		return type.isUnion() ? type.types.every((t) => !!(t.flags & flag)) : !!(type.flags & flag);
@@ -317,6 +353,20 @@ export abstract class Expressions {
 		)
 			return;
 		this.fail(n, 'Dynamic property access requires an array or dictionary.');
+	}
+
+	/**
+	 * A template literal's non-empty text and its inserted expressions, in order. Only strings and
+	 * numbers: JavaScript would insert `undefined` or `true`, which is never what a page wants.
+	 */
+	protected templateParts(n: ts.TemplateExpression): (string | ts.Expression)[] {
+		const parts: (string | ts.Expression)[] = [n.head.text];
+		for (const { expression, literal } of n.templateSpans) {
+			if (!this.is(expression, ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike))
+				this.fail(expression, 'Template literals can insert only strings and numbers.');
+			parts.push(expression, literal.text);
+		}
+		return parts.filter((part) => part !== '');
 	}
 
 	/** Array literals: no spreads or holes, and not tuples. */
@@ -448,8 +498,11 @@ export abstract class Expressions {
 					ts.TypeFlags.Null |
 					ts.TypeFlags.Undefined,
 			)
-		)
+		) {
+			// An unsupported call, such as `.filter()` or `?.map()`, is the problem to report first.
+			if (ts.isCallExpression(node)) this.emit(node);
 			this.fail(node, 'Only scalar values can be rendered as text or attributes.');
+		}
 		return this.emit(node);
 	}
 }

@@ -59,7 +59,11 @@ Every starter comes with an `AGENTS.md`. Agents can also use:
 
 - `npx xph check --format=json`: diagnostics with fix hints
 - `npx xph components`: each component's props, slots and server data
-- `npx xph docs`: the docs for the installed version
+- `npx xph render Card --props='{"title":"Hi"}'`: a component's HTML, without starting
+  the app; `--server` supplies server data instead of running server blocks
+- `npx xph docs`: the docs for the installed version; `npx xph docs named slots` prints only
+  the matching sections
+- `npx xph agents`: adds the `AGENTS.md` rules to an existing project, or updates them
 
 All the docs are also at <https://xph.js.org/llms-full.txt>.
 

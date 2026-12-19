@@ -8,7 +8,12 @@ import {
 	type TemplateElement,
 	type TemplateNode,
 } from './astro.js';
-import { ReportedError, type ExpressionInput, type Expressions } from './expressions.js';
+import {
+	arrowResult,
+	ReportedError,
+	type ExpressionInput,
+	type Expressions,
+} from './expressions.js';
 import { isFragment, type Frontmatter } from './frontmatter.js';
 import { expressionLength, type ServerBlock } from './source.js';
 import type { Assets } from './styles.js';
@@ -43,6 +48,39 @@ interface ElementInput<T> {
 }
 
 const SIMPLE_NAME = /^[a-zA-Z_:][\w:.-]*$/;
+/**
+ * React's names for attributes whose HTML or SVG name is spelled differently. HTML ignores them,
+ * so they would fail silently. Names that differ only in case, such as `tabIndex`, work.
+ */
+const REACT_ATTRIBUTES = new Map([
+	['className', 'class'],
+	['htmlFor', 'for'],
+	['httpEquiv', 'http-equiv'],
+	['acceptCharset', 'accept-charset'],
+	['defaultValue', 'value'],
+	['defaultChecked', 'checked'],
+	['dangerouslySetInnerHTML', 'set:html'],
+	...[
+		'clipPath',
+		'clipRule',
+		'dominantBaseline',
+		'fillOpacity',
+		'fillRule',
+		'fontFamily',
+		'fontSize',
+		'fontWeight',
+		'stopColor',
+		'stopOpacity',
+		'strokeDasharray',
+		'strokeDashoffset',
+		'strokeLinecap',
+		'strokeLinejoin',
+		'strokeMiterlimit',
+		'strokeOpacity',
+		'strokeWidth',
+		'textAnchor',
+	].map((name): [string, string] => [name, name.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())]),
+]);
 const WHITESPACE_SENSITIVE = ['pre', 'textarea', 'script', 'style', 'listing', 'xmp', 'plaintext'];
 
 /**
@@ -353,6 +391,12 @@ export abstract class Lowering {
 				report('Event-handler attributes are unsupported; use a browser script.', a.at);
 				continue;
 			}
+			// A component may name a prop `className`, and custom elements define their own attributes.
+			const native = component || n.name.includes('-') ? undefined : REACT_ATTRIBUTES.get(a.name);
+			if (native) {
+				report(`Use \`${native}\` instead of React's \`${a.name}\`.`, a.at);
+				continue;
+			}
 			if (a.kind === 'invalid') {
 				report('Unsupported attribute syntax.', a.at);
 				continue;
@@ -487,11 +531,12 @@ export abstract class Lowering {
 			checker.isArrayType(checker.getTypeAtLocation(n.expression.expression))
 		) {
 			const callback = n.arguments[0];
+			const body = callback && ts.isArrowFunction(callback) && arrowResult(callback);
 			if (
 				n.arguments.length !== 1 ||
 				!callback ||
 				!ts.isArrowFunction(callback) ||
-				ts.isBlock(callback.body) ||
+				!body ||
 				callback.parameters.length < 1 ||
 				callback.parameters.length > 2 ||
 				callback.parameters.some(
@@ -500,7 +545,7 @@ export abstract class Lowering {
 			)
 				return expressions.fail(
 					n,
-					'map requires an expression arrow callback with one or two identifier parameters.',
+					'map requires an arrow callback that only returns a value, with one or two identifier parameters.',
 				);
 			return [
 				{
@@ -510,7 +555,7 @@ export abstract class Lowering {
 					index: callback.parameters[1]
 						? expressions.parameterName(callback.parameters[1])
 						: undefined,
-					children: this.expressionIR(callback.body),
+					children: this.expressionIR(body),
 					...r,
 				},
 			];
@@ -522,8 +567,9 @@ export abstract class Lowering {
 		)
 			return [];
 		if (ts.isArrowFunction(n)) {
+			const body = arrowResult(n);
 			if (
-				ts.isBlock(n.body) ||
+				!body ||
 				n.typeParameters?.length ||
 				n.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
 				n.parameters.some(
@@ -537,13 +583,13 @@ export abstract class Lowering {
 			)
 				return expressions.fail(
 					n,
-					'Slot callbacks require an expression body and explicitly typed identifier parameters.',
+					'Slot callbacks must only return a value and have explicitly typed identifier parameters.',
 				);
 			return [
 				{
 					kind: 'slot-callback',
 					parameters: n.parameters.map((p) => expressions.parameterName(p)),
-					children: this.expressionIR(n.body),
+					children: this.expressionIR(body),
 					...r,
 				},
 			];

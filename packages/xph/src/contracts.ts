@@ -231,3 +231,47 @@ export function typeScriptType(type: Contract): string {
 		}
 	}
 }
+
+/** Why JSON data does not fit a contract: one message per mismatch, such as a missing prop. */
+export function contractErrors(value: unknown, type: Contract, path: string): string[] {
+	const mismatch = () => [`${path} must be ${typeScriptType(type)}, not ${JSON.stringify(value)}.`];
+	switch (type.kind) {
+		case 'string':
+		case 'number':
+		case 'boolean':
+			return typeof value === type.kind ? [] : mismatch();
+		case 'null':
+			return value === null ? [] : mismatch();
+		case 'literal':
+			return value === type.value ? [] : mismatch();
+		case 'function':
+			// Data for a Server method holds what it returns.
+			return contractErrors(value, type.returns, path);
+		case 'array':
+			return Array.isArray(value)
+				? value.flatMap((item, i) => contractErrors(item, type.element, `${path}[${i}]`))
+				: mismatch();
+		case 'union':
+			return type.types.some((member) => !contractErrors(value, member, path).length)
+				? []
+				: mismatch();
+		case 'object': {
+			if (typeof value !== 'object' || value === null || Array.isArray(value)) return mismatch();
+			const record = value as Record<string, unknown>;
+			const errors: string[] = [];
+			for (const [name, field] of Object.entries(type.fields)) {
+				const present = Object.hasOwn(record, name);
+				// null and undefined are one value in xph.
+				if (field.optional && (!present || record[name] === null)) continue;
+				if (present) errors.push(...contractErrors(record[name], field.type, `${path}.${name}`));
+				else errors.push(`${path}.${name} is missing; it must be ${typeScriptType(field.type)}.`);
+			}
+			for (const [name, item] of Object.entries(record)) {
+				if (Object.hasOwn(type.fields, name)) continue;
+				if (type.index) errors.push(...contractErrors(item, type.index.value, `${path}.${name}`));
+				else errors.push(`${path}.${name} is not declared in ${typeScriptType(type)}.`);
+			}
+			return errors;
+		}
+	}
+}

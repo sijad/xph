@@ -330,9 +330,7 @@ interface Server { name: string }
 function stringifyValue(value: unknown = '') { throw new Error('must not execute'); return String(value); }
 ---
 {${expression}}`);
-		expect(
-			result.diagnostics.some((d) => d.message.includes('Unsupported expression: CallExpression')),
-		).toBe(true);
+		expect(result.diagnostics.some((d) => d.message.includes('Unsupported call: '))).toBe(true);
 		expect(result.diagnostics.some((d) => d.message.includes('must not execute'))).toBe(false);
 	});
 	it.each([
@@ -371,7 +369,7 @@ interface Props { show: boolean }
 	});
 	it.each([
 		["{props.count + 'x'}", 'count:number', 'Addition requires'],
-		['{props.name.toUpperCase()}', 'name:string', 'Unsupported expression'],
+		['{props.name.toUpperCase()}', 'name:string', 'Unsupported call: .toUpperCase()'],
 		['{props.user.name}', 'user?: {name:string}', "possibly 'undefined'"],
 		['{props.missing}', '', 'does not exist'],
 		['<p onclick={props.name}/>', 'name:string', 'Event-handler'],
@@ -594,21 +592,21 @@ it('formats JavaScript number results and optional array lengths', async () =>
 		),
 	).toBe('Infinity,NaN,0,100000000000000000000,1e-7,0'));
 
-it.each(['server.count.toFixed(2)', 'server.items.at(0)'])(
-	'rejects unsupported Server methods: %s',
-	async (expression) => {
-		const result = await compile(
-			`---\nexport interface Server { count: number; items: number[] }\n---\n{${expression}}`,
-		);
-		expect(result.diagnostics.some((diagnostic) => diagnostic.severity === 'error')).toBe(true);
-		expect(result.diagnostics).toContainEqual(
-			expect.objectContaining({
-				message: 'Unsupported expression: CallExpression.',
-				severity: 'error',
-			}),
-		);
-	},
-);
+it.each([
+	['server.count.toFixed(2)', '.toFixed()'],
+	['server.items.at(0)', '.at()'],
+])('rejects unsupported Server methods: %s', async (expression, call) => {
+	const result = await compile(
+		`---\nexport interface Server { count: number; items: number[] }\n---\n{${expression}}`,
+	);
+	expect(result.diagnostics.some((diagnostic) => diagnostic.severity === 'error')).toBe(true);
+	expect(result.diagnostics).toContainEqual(
+		expect.objectContaining({
+			message: `Unsupported call: ${call}.`,
+			severity: 'error',
+		}),
+	);
+});
 
 it('calls typed PHP Server methods in text, attributes, conditions and loops', async () => {
 	expect(
@@ -1196,7 +1194,7 @@ it.each([
 	'<p>{xph.slots.render("default", "wrong")}</p>',
 	'{(value: string) => <b>{value}</b>}',
 	`---\nimport Child from './Child.xph';\n---\n<Child>{value => <b>{value}</b>}</Child>`,
-	`---\nimport Child from './Child.xph';\n---\n<Child>{(value: string) => { return <b>{value}</b>; }}</Child>`,
+	`---\nimport Child from './Child.xph';\n---\n<Child>{(value: string) => { const bold = value; return <b>{bold}</b>; }}</Child>`,
 	`---\nimport Child from './Child.xph';\n---\n<Child>{(value: string) => <b>{value}</b>}other</Child>`,
 ])('rejects invalid xph slot syntax: %s', async (source) => {
 	expect((await compile(source)).diagnostics.some((d) => d.severity === 'error')).toBe(true);

@@ -539,6 +539,18 @@ export class GoExpressions extends Expressions {
 			}
 		}
 		if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) return this.literal(n.text);
+		if (ts.isTemplateExpression(n)) {
+			const codes = this.templateParts(n).map((part) =>
+				typeof part === 'string' ? this.literal(part).code : this.typed(part).code,
+			);
+			return {
+				code:
+					codes.length === 1
+						? codes.map((code) => `xph.String(${code})`)[0]
+						: codes.reduce((text, code) => `xph.Concat(${text}, ${code})`),
+				rt: string,
+			};
+		}
 		if (ts.isNumericLiteral(n)) return this.literal(Number(n.text));
 		if (n.kind === ts.SyntaxKind.TrueKeyword) return this.literal(true);
 		if (n.kind === ts.SyntaxKind.FalseKeyword) return this.literal(false);
@@ -643,7 +655,7 @@ export class GoExpressions extends Expressions {
 			};
 		}
 		if (ts.isBinaryExpression(n)) return this.binary(n);
-		return this.fail(n, `Unsupported expression: ${ts.SyntaxKind[n.kind]}.`);
+		return this.unsupported(n);
 	}
 
 	private binary(n: ts.BinaryExpression): Emitted {

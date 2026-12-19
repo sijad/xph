@@ -18,16 +18,19 @@ export { targetOf } from './targets.js';
 export { explain, diagnosticCodes } from './explain.js';
 export {
 	formatDiagnostic,
+	formatDiagnostics,
 	diagnosticRecords,
 	jsonReport,
 	type DiagnosticRecord,
 } from './report.js';
 export { inspectComponents, formatComponents, type ComponentInfo } from './inspect.js';
 export { readDocs, docTopics } from './docs.js';
+export { renderComponent, type RenderOptions, type RenderResult } from './render.js';
 export {
 	init,
 	scaffold,
 	agentsGuide,
+	updateAgents,
 	xphVersion,
 	packageVersion,
 	type ScaffoldOptions,

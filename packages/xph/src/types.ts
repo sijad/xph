@@ -1,5 +1,6 @@
 import type { GoTypeDef } from './go/types.js';
 import type { TypeDef } from './rust/types.js';
+import type { TargetBackend } from './target.js';
 export interface Diagnostic {
 	message: string;
 	severity: 'error' | 'warning';
@@ -76,6 +77,8 @@ export interface GoOptions {
 export interface CompileOptions {
 	/** The output language. Defaults to php. */
 	target?: Target;
+	/** Internal: compile with this backend instead of the target's own. */
+	backend?: TargetBackend;
 	/** Rust target options. */
 	rust?: RustOptions;
 	/** Go target options. */
@@ -106,6 +109,8 @@ export interface CompileResult {
 	rust?: { code: string; types: TypeDef[] };
 	/** The Go component file and the shared types it uses, before linking. */
 	go?: { code: string; types: GoTypeDef[] };
+	/** The component as JavaScript; only for `xph render`. */
+	preview?: string;
 	diagnostics: Diagnostic[];
 	mappings: Mapping[];
 	virtual: { code: string; mappings: Mapping[] };
