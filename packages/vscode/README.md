@@ -8,6 +8,12 @@ The server language comes from `target` in the nearest `xph.config.ts`, which mu
 
 ## Setup
 
+Install [xph from the Marketplace](https://marketplace.visualstudio.com/items?itemName=xph.xph-vscode), or run:
+
+```sh
+code --install-extension xph.xph-vscode
+```
+
 The extension runs the xph installed in your project's `node_modules`, searching from the config file's folder up to the workspace folder, else `xph` on PATH. To use another CLI, set `xph.executable`:
 
 ```json

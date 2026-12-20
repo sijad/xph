@@ -71,7 +71,7 @@ All the docs are also at <https://xph.js.org/llms-full.txt>.
 
 ## Tooling
 
-- [VS Code](https://github.com/sijad/xph/tree/main/packages/vscode) and
+- [VS Code](https://marketplace.visualstudio.com/items?itemName=xph.xph-vscode) and
   [Neovim](https://github.com/sijad/xph/tree/main/packages/neovim) support; other editors can
   use `xph lsp`.
 - [`prettier-plugin-xph`](https://github.com/sijad/xph/tree/main/packages/prettier-plugin-xph)

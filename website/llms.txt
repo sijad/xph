@@ -53,7 +53,7 @@ prints matching doc sections, `npx xph agents` writes an AGENTS.md with these ru
 - [Laravel](https://github.com/sijad/xph-laravel): Laravel integration repository.
 - [Rust crate](https://github.com/sijad/xph/tree/main/packages/xph-rust): The `xph` runtime crate for the Rust target.
 - [Go module](https://github.com/sijad/xph/tree/main/packages/xph-go): The `xph` runtime package for the Go target.
-- [VS Code](https://raw.githubusercontent.com/sijad/xph/main/packages/vscode/README.md): Syntax highlighting, diagnostics, completion, and navigation.
+- [VS Code](https://raw.githubusercontent.com/sijad/xph/main/packages/vscode/README.md): Syntax highlighting, diagnostics, completion, navigation, and formatting. Install with `code --install-extension xph.xph-vscode`.
 - [Neovim](https://raw.githubusercontent.com/sijad/xph/main/packages/neovim/README.md): File detection, highlighting, and language-server setup.
 
 ## Source
