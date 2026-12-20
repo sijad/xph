@@ -41,7 +41,7 @@ if (tickerTrack) {
 	document.fonts.ready.then(fillTicker);
 }
 
-// PHP/Rust/Go switch: show one server language across the page and remember it.
+// PHP/Rust/Go/JS switch: show one server language across the page and remember it.
 const targetButtons = document.querySelectorAll('[data-target-choice]');
 const showTarget = (target) => {
 	document.documentElement.dataset.target = target;
@@ -49,7 +49,7 @@ const showTarget = (target) => {
 		button.setAttribute('aria-pressed', String(button.dataset.targetChoice === target));
 	}
 };
-const targets = ['php', 'rust', 'go'];
+const targets = ['php', 'rust', 'go', 'js'];
 const initialTarget = targets.includes(document.documentElement.dataset.target)
 	? document.documentElement.dataset.target
 	: 'php';
@@ -66,9 +66,15 @@ for (const button of targetButtons) {
 	});
 }
 
-// Starter picker: show one way to set up xph. Rust and Go starters also switch the page's language.
+// Starter picker: show one way to set up xph. Starters of other languages also switch the page's language.
 const templateButtons = document.querySelectorAll('[data-template-choice]');
-const templateTargets = { rust: 'rust', 'laravel-rust': 'rust', go: 'go', 'laravel-go': 'go' };
+const templateTargets = {
+	rust: 'rust',
+	'laravel-rust': 'rust',
+	go: 'go',
+	'laravel-go': 'go',
+	js: 'js',
+};
 const showTemplate = (template) => {
 	for (const button of templateButtons)
 		button.setAttribute('aria-pressed', String(button.dataset.templateChoice === template));

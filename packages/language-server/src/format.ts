@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
-import { extractServerScript, type ServerBlockLanguage } from 'xph';
+import { extractServerScript, targetOf, type Target } from 'xph';
 import { pathToFileURL } from 'node:url';
 import type { Options, Plugin } from 'prettier';
 
@@ -20,7 +20,7 @@ export async function formatComponent(
 	filename: string,
 	options: { tabSize: number; insertSpaces: boolean },
 	log: (message: string) => void = () => {},
-	serverBlock?: ServerBlockLanguage,
+	target?: Target,
 ) {
 	const prettierPath = resolveProjectPackage('prettier', filename);
 	const xphPlugin = xphPluginEntry(filename);
@@ -37,7 +37,7 @@ export async function formatComponent(
 	const prettier: Prettier = prettierModule.default ?? prettierModule;
 	if (Number(prettier.version.split('.')[0]) < 3)
 		throw new Error('xph formatting requires project Prettier 3 or newer.');
-	const { blocks, diagnostics } = extractServerScript(source, serverBlock);
+	const { blocks, diagnostics } = extractServerScript(source, targetOf(target).serverBlock);
 	if (diagnostics.length) throw new FormattingSyntaxError(diagnostics[0].message);
 	const [config, configFile] = await Promise.all([
 		prettier.resolveConfig(filename, { editorconfig: true }),
@@ -67,8 +67,8 @@ export async function formatComponent(
 		return format(source, {
 			parser: 'xph',
 			plugins: [...base.plugins!, pathToFileURL(xphPlugin).href],
-			// The editor knows the server block's language; the plugin would read the config.
-			...(serverBlock ? { xphTarget: serverBlock.languageId } : {}),
+			// The editor knows the project's target; the plugin would read the config.
+			...(target ? { xphTarget: target } : {}),
 		} as Options);
 
 	const astroModule = await import(pathToFileURL(astroPath!).href);

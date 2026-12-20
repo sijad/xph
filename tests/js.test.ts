@@ -1,0 +1,382 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { build, compile, createBuilder, type Config } from '../packages/xph/src/index.js';
+import { cases, servers, shared, svg } from './fixtures/parity.js';
+
+const roots: string[] = [];
+afterAll(() => Promise.all(roots.map((root) => rm(root, { recursive: true, force: true }))));
+
+async function project(files: Record<string, string>) {
+	const root = await mkdtemp(join(tmpdir(), 'xph-js-'));
+	roots.push(root);
+	for (const [file, content] of Object.entries({
+		'package.json': '{"type":"module"}',
+		...files,
+	})) {
+		await mkdir(dirname(join(root, file)), { recursive: true });
+		await writeFile(join(root, file), content);
+	}
+	return root;
+}
+const configOf = (root: string): Config => ({ target: 'js', root, srcDir: 'src' });
+const errors = (result: { diagnostics: { severity: string; message: string }[] }) =>
+	result.diagnostics.filter((d) => d.severity === 'error').map((d) => d.message);
+
+/** Build a project and import its modules. Vitest would otherwise transform them. */
+async function load(files: Record<string, string>, config: Partial<Config> = {}) {
+	const root = await project(files);
+	const result = await build({ ...configOf(root), ...config });
+	expect(errors(result)).toEqual([]);
+	const load = (path: string) =>
+		import(/* @vite-ignore */ pathToFileURL(join(root, 'views', path)).href);
+	return { root, result, load };
+}
+const server = (contract: string, block: string, template: string) =>
+	`---\nexport interface Props { name: string }\nexport interface Server ${contract}\n---\n<script is:server>\n${block}\n</script>\n${template}`;
+
+describe('JavaScript target parity with PHP', () => {
+	let php: { ok?: string; error?: string }[];
+	let js: { ok?: string; error?: string }[];
+	beforeAll(async () => {
+		const files = (target: 'php' | 'js') => ({
+			...Object.fromEntries(
+				Object.entries(shared).map(([name, source]) => [
+					`src/${name}`,
+					source.replace('{{SERVER}}', servers[target]),
+				]),
+			),
+			'src/logo.svg': svg,
+		});
+		const phpRoot = await project(files('php'));
+		expect(errors(await build({ root: phpRoot, srcDir: 'src' }))).toEqual([]);
+		const script = `require 'dist/xph.php'; $out = []; foreach (json_decode(stream_get_contents(STDIN), true) as [$id, $props]) { try { $out[] = ['ok' => \\Xph\\render($id, $props)]; } catch (\\Throwable $e) { $out[] = ['error' => $e->getMessage()]; } } echo json_encode($out);`;
+		const input = JSON.stringify(cases);
+		php = JSON.parse(
+			execFileSync('php', ['-r', script], { cwd: phpRoot, input, encoding: 'utf8' }),
+		);
+		const root = await project({
+			...files('js'),
+			'main.js': `let input = '';
+for await (const chunk of process.stdin) input += chunk;
+const out = [];
+for (const [id, props] of JSON.parse(input)) {
+	const { default: component } = await import('./views/components/' + id + '.js');
+	try { out.push({ ok: await component.render(props) }); } catch (e) { out.push({ error: e.message }); }
+}
+console.log(JSON.stringify(out));`,
+		});
+		expect(errors(await build(configOf(root)))).toEqual([]);
+		js = JSON.parse(
+			execFileSync(process.execPath, ['main.js'], { cwd: root, input, encoding: 'utf8' }),
+		);
+	}, 60_000);
+
+	it.each(cases.map((c, i) => [i, c[0]] as const))('renders case %i (%s) like PHP', (i) => {
+		expect(js[i]).toEqual(php[i]);
+	});
+});
+
+describe('JavaScript server blocks', () => {
+	it('awaits, imports modules relative to the component, and uses frontmatter types', async () => {
+		const { load: module } = await load({
+			'lib/users.ts':
+				'export interface User { name: string }\nexport const find = async (name: string): Promise<User> => ({ name });\nexport default 3;',
+			'src/ui/Card.xph': `---
+import type { User } from '../../lib/users.ts';
+export interface Props { name: string }
+interface Extra { note: string }
+export interface Server { user: User; extra: Extra; greet(name: string): string; sep: string }
+---
+<script is:server>
+	import three, { find, type User as Person } from '../../lib/users.ts'
+	import { sep } from 'node:path';
+	const user: Person = await find(props.name);
+	const other = await import('../../lib/users.ts');
+	const extra: Extra = { note: \`\${three}\${other.default}\` };
+	return { user, extra, sep, greet: (name) => \`Hi \${name}\` };
+</script>
+<p>{server.user.name} {server.extra.note} {server.greet(props.name)}</p>`,
+		});
+		const { default: Card } = await module('components/ui/Card.js');
+		expect(Card.id).toBe('ui/Card');
+		expect(await Card.render({ name: '<A>' })).toBe('<p>&lt;A&gt; 33 Hi &lt;A&gt;</p>');
+	});
+
+	it('accepts plain JavaScript', async () => {
+		const { load: module } = await load({
+			'src/A.xph': server(
+				'{ text: string }',
+				"function twice(text) { return text + text; }\nconst parts = [];\nparts.push(twice(props.name));\nreturn { text: parts.join(',') };",
+				'{server.text}',
+			),
+		});
+		expect(await (await module('components/A.js')).default.render({ name: 'x' })).toBe('xx');
+	});
+
+	const check = async (block: string, contract = '{ loud: string }', files = {}) => {
+		const source = server(contract, block, '<b />');
+		const root = await project({ 'src/A.xph': source, ...files });
+		const { diagnostics } = await build(configOf(root));
+		return diagnostics.map((d) => ({
+			code: d.code,
+			...(d.severity === 'warning' ? { severity: d.severity } : {}),
+			message: d.message,
+			at: source.slice(d.start, d.end),
+		}));
+	};
+	it('type-checks blocks at their place in the component', async () => {
+		expect(await check('return { loud: props.name.length };')).toEqual([
+			{ code: 'TS2322', message: "Type 'number' is not assignable to type 'string'.", at: 'loud' },
+		]);
+		expect(await check('return { loud: props.nme };')).toEqual([
+			expect.objectContaining({ code: 'TS2551', at: 'nme' }),
+		]);
+		expect(await check("import { x } from './missing.ts';\nreturn { loud: x };")).toEqual([
+			expect.objectContaining({ code: 'TS2307', at: "'./missing.ts'" }),
+		]);
+		expect(await check('if (props.name) return { loud: "" };')).toEqual([
+			{
+				code: 'TS2366',
+				message: 'The server block must return `Server` on every path.',
+				at: '<script is:server>',
+			},
+		]);
+		expect(await check('return { loud: "" ')).toEqual([
+			expect.objectContaining({ code: 'TS1005', message: "'}' expected." }),
+		]);
+		expect(await check("import { sep } from 'node:path';\nreturn { loud: sep };")).toEqual([
+			expect.objectContaining({ code: 'TS2591', severity: 'warning' }),
+		]);
+		// Frontmatter constants are build-time values, which the block cannot read.
+		expect(await check('return { loud: JSON.stringify(server) };')).toEqual([
+			expect.objectContaining({ code: 'TS2304', at: 'server' }),
+		]);
+	});
+	it("uses the project's tsconfig.json", async () => {
+		const block = 'const id = (text) => text;\nreturn { loud: id(props.name) };';
+		expect(await check(block)).toEqual([]);
+		expect(
+			await check(block, undefined, {
+				'tsconfig.json':
+					'{"compilerOptions":{"strict":true,"composite":true,"noUnusedLocals":true}}',
+			}),
+		).toEqual([expect.objectContaining({ code: 'TS7006', at: 'text' })]);
+	});
+	it('checks again when an imported module changes', async () => {
+		const root = await project({
+			'lib/a.ts': 'export const a = "a";',
+			'src/A.xph': server(
+				'{ a: string }',
+				"import { a } from '../lib/a.ts';\nreturn { a };",
+				'{server.a}',
+			),
+		});
+		const rebuild = createBuilder(configOf(root));
+		const first = await rebuild();
+		expect(errors(first)).toEqual([]);
+		expect(first.inputs).toContain(join(root, 'lib/a.ts'));
+		await writeFile(join(root, 'lib/a.ts'), 'export const a: number = 12345;');
+		expect(errors(await rebuild({ changed: [join(root, 'lib/a.ts')] }))).toEqual([
+			"Type 'number' is not assignable to type 'string'.",
+		]);
+	});
+
+	it('requires a block for a Server contract', async () => {
+		const result = await compile(
+			'---\nexport interface Server { x: string }\n---\n<p>{server.x}</p>',
+			{ target: 'js', filename: 'A.xph' },
+		);
+		expect(errors(result)).toContain(
+			'A Server contract requires a <script is:server> block that returns it.',
+		);
+		expect(result.php).toBe('');
+	});
+
+	it.each([
+		"const a = '</script>';",
+		'const a = `</script>${`${"</script>"}`}</script>`;',
+		'const a = `${{ b: { c: "`" } }.b.c}</script>`;',
+		'// </script>\n/* </script> */',
+		'const a = "x".split(/`/), b = 4 / 2; const c = "</script>";',
+		'const a = [/[/`]</, /"/].length / 2; // `\n',
+		'const f = () => /[\'"`]/; const s = f() / 1 + "</script>";',
+	])('finds the end of %j', async (code) => {
+		const result = await compile(`<script is:server>\n${code}\n</script>\n<p>after</p>`, {
+			target: 'js',
+			filename: 'A.xph',
+		});
+		expect(errors(result)).toEqual([]);
+		expect(result.js!.server!.block.code).toBe(`\n${code}\n`);
+		expect(result.js!.render).toContain('<p>after</p>');
+	});
+
+	it('maps stack traces to the component', async () => {
+		const root = await project({
+			'src/ui/Bad.xph': server(
+				'{ a: string }',
+				"import { sep } from 'node:path';\nif (sep) {\n  throw new Error('secret');\n}\nreturn { a: '' };",
+				'{server.a}',
+			),
+			'src/Page.xph': '---\nimport Bad from \'./ui/Bad.xph\';\n---\n<div><Bad name="x" /></div>',
+			'main.js': `import Page from './views/components/Page.js';
+import { RenderError } from './views/xph.js';
+await Page.render().catch((e) => console.log(JSON.stringify([e instanceof RenderError, e.message, e.details(), e.cause.stack])));`,
+		});
+		expect(errors(await build(configOf(root)))).toEqual([]);
+		const { stdout } = spawnSync(process.execPath, ['--enable-source-maps', 'main.js'], {
+			cwd: root,
+			encoding: 'utf8',
+		});
+		const [known, message, details, stack] = JSON.parse(stdout);
+		expect(known).toBe(true);
+		expect(message).toBe('Render failed for component Page.xph');
+		expect(details).toBe('secret (in ui/Bad.xph < Page.xph)');
+		expect(stack).toMatch(/src\/ui\/Bad\.xph:8:9/);
+	});
+});
+
+describe('JavaScript target output', () => {
+	it('renders slots, async children and markup props', async () => {
+		const { load: module } = await load({
+			'src/Wait.xph': server(
+				'{ text: string }',
+				'await new Promise((done) => setTimeout(done, 5));\nreturn { text: props.name };',
+				'<i>{server.text}</i>',
+			),
+			'src/Box.xph':
+				'---\nexport interface Props { head: string }\n---\n<div><header set:html={props.head} /><slot /><slot name="foot">none</slot><em set:html={xph.slots.render("row", [1, "b"])} /></div>',
+			'src/Page.xph': `---
+import Box from './Box.xph';
+import Wait from './Wait.xph';
+export interface Props { names: string[] }
+---
+<Box head={<Wait name="head" />}>
+{props.names.map((name, i) => <Wait name={\`\${name}\${i}\`} />)}
+<Fragment slot="row">{(n: number, text: string) => <b>{n}{text}</b>}</Fragment>
+</Box>`,
+		});
+		const { default: Page } = await module('components/Page.js');
+		expect((await Page.render({ names: ['a', 'b'] })).replace(/\s+/g, '')).toBe(
+			'<div><header><i>head</i></header><i>a0</i><i>b1</i>none<em><b>1b</b></em></div>',
+		);
+		const { default: Box } = await module('components/Box.js');
+		expect(
+			await Box.render(
+				{ head: 'h' },
+				{ default: '<p>d</p>', foot: async () => 'f', row: (n: number) => `r${n}` },
+			),
+		).toBe('<div><header>h</header><p>d</p>f<em>r1</em></div>');
+	});
+
+	it('reports places in templates in debug builds only', async () => {
+		const files = {
+			'src/A.xph':
+				'---\nexport interface Props { user?: { name: string }; tag: string }\n---\n<p>a</p>\n<props.tag>x</props.tag>',
+		};
+		for (const debug of [true, false]) {
+			const { load: module } = await load(files, { debug });
+			const error = await (
+				await module('components/A.js')
+			).default
+				.render({ tag: 'script' })
+				.catch((e: unknown) => e);
+			expect(error.message).toBe('Render failed for component A.xph');
+			expect(error.details()).toBe(
+				'Unsafe dynamic element name. (in A.xph)' + (debug ? '\nat A.xph:5:1' : ''),
+			);
+		}
+	});
+
+	it('collects assets for a response', async () => {
+		const { root, load: module } = await load({
+			'src/Child.xph': '<p>c</p><style>p { color: red }</style>',
+			'src/Page.xph':
+				"---\nimport Child from './Child.xph';\n---\n<Child /><style>b { color: blue }</style><script>console.log(1)</script>",
+		});
+		const { default: Page } = await module('components/Page.js');
+		const { default: Child } = await module('components/Child.js');
+		const { renderer } = await module('xph.js');
+		const response = renderer([Child]);
+		await response.render(Page);
+		expect(response.styles()).toMatch(
+			/^<link rel="stylesheet" href="\/assets\/\w+\.css"><link rel="stylesheet" href="\/assets\/\w+\.css">$/,
+		);
+		expect(response.styles()).toBe('');
+		expect(response.scripts()).toMatch(
+			/^<script type="module" src="\/assets\/[\w-]+\.js"><\/script>$/,
+		);
+		for (const { url } of response.assets())
+			expect(existsSync(join(root, 'views', url))).toBe(true);
+		const late = renderer([Child]);
+		late.styles();
+		expect(() => late.prepare(Page)).toThrow('Cannot prepare new CSS after styles()');
+	});
+
+	it('declares props that TypeScript checks', async () => {
+		const { root } = await load({
+			'src/A.xph':
+				"---\nexport interface Props { title: string; kind?: 'a' | 'it\\'s'; items?: { n: number }[] }\n---\n<p>{props.title}</p>",
+			'src/None.xph': '<p />',
+		});
+		await writeFile(
+			join(root, 'main.ts'),
+			`import A, { type Props } from './views/components/A.js';
+import None from './views/components/None.js';
+import { renderer } from './views/xph.js';
+const props: Props = { title: 'a', kind: "it's", items: [{ n: 1 }] };
+const html: string = await A.render(props, { default: '<p>' });
+await None.render();
+await renderer([A, None]).render(A, props);
+// @ts-expect-error a missing prop
+await A.render({});
+// @ts-expect-error required props
+await A.render();
+// @ts-expect-error a wrong type
+await renderer().render(A, { title: 1 });
+// @ts-expect-error an unknown prop
+await None.render({ x: 1 });
+export { html };
+`,
+		);
+		const tsc = spawnSync(
+			process.execPath,
+			[
+				resolve('packages/xph/node_modules/typescript/lib/tsc.js'),
+				...'--noEmit --strict --module nodenext --target es2022 main.ts'.split(' '),
+			],
+			{ cwd: root, encoding: 'utf8' },
+		);
+		expect(tsc.stdout).toBe('');
+	});
+
+	it('removes stale files and keeps others', async () => {
+		const root = await project({
+			'src/A.xph': '<p>a</p>',
+			'src/ui/B.xph': '<p>b</p><style>p { color: red }</style>',
+			'views/mine.js': '',
+		});
+		await build(configOf(root));
+		expect((await readdir(join(root, 'views'))).sort()).toEqual([
+			'assets',
+			'components',
+			'mine.js',
+			'xph.d.ts',
+			'xph.js',
+		]);
+		expect(await readFile(join(root, 'views/xph.js'), 'utf8')).not.toMatch(/^import /m);
+		await rm(join(root, 'src/ui'), { recursive: true });
+		await build(configOf(root));
+		expect((await readdir(join(root, 'views'))).sort()).toEqual([
+			'components',
+			'mine.js',
+			'xph.d.ts',
+			'xph.js',
+		]);
+		expect((await readdir(join(root, 'views/components'))).sort()).toEqual(['A.d.ts', 'A.js']);
+	});
+});

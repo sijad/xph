@@ -33,7 +33,7 @@ const USAGE = `Usage:
   xph render <component> [config.ts] [--props=<json|@file>] [--server=<json|@file>] [--slots=<json|@file>] [--format=json]
   xph init [directory] [--template=<name>] [--yes]   templates: ${templateNames.join(', ')}
   xph agents [config.ts]   create or update the xph section of AGENTS.md
-  xph docs [reference|start|rust|go|all|<search>]
+  xph docs [reference|start|rust|go|js|all|<search>]
   xph lsp [config.ts]`;
 
 function usage(): never {

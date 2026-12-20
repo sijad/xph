@@ -2,7 +2,7 @@ local M = {}
 local registered = false
 
 -- Parser for `<script is:server>` bodies, by the project's target.
-local server_parsers = { php = 'php_only', rust = 'rust', go = 'go' }
+local server_parsers = { php = 'php_only', rust = 'rust', go = 'go', js = 'typescript' }
 
 local function server_parser(bufnr)
   return server_parsers[vim.b[bufnr].xph_target or 'php'] or 'php_only'

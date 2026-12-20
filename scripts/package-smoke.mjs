@@ -52,7 +52,8 @@ try {
 	if (
 		!docs.includes('## Differences from Astro') ||
 		!docs.includes('# Rust target') ||
-		!docs.includes('# Go target')
+		!docs.includes('# Go target') ||
+		!docs.includes('# JavaScript target')
 	)
 		throw new Error('xph docs does not print the packaged documentation.');
 	run(['exec', 'xph', 'init', 'scaffold', `--template=${join(root, 'templates/php')}`], project);

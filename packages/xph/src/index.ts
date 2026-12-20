@@ -58,5 +58,6 @@ export {
 	isRuntimeImport as isGoRuntimeImport,
 	splitImports as splitGoImports,
 } from './go/emit.js';
+export { serverModuleOf, serverOptions, type ServerModule } from './js/check.js';
 export type { ServerBlockLanguage, TargetBackend, Manifest } from './target.js';
 export type * from './types.js';

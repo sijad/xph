@@ -1,3 +1,4 @@
+import type { JsComponent } from './js/emit.js';
 import type { GoTypeDef } from './go/types.js';
 import type { TypeDef } from './rust/types.js';
 import type { TargetBackend } from './target.js';
@@ -43,7 +44,7 @@ export interface Asset {
 }
 export type ScopedStyleStrategy = 'where' | 'class' | 'attribute';
 /** The language components compile to. */
-export type Target = 'php' | 'rust' | 'go';
+export type Target = 'php' | 'rust' | 'go' | 'js';
 /** An external language server that xph lsp runs and proxies for `<script is:server>` code. */
 export interface LanguageServerOptions {
 	command: string;
@@ -103,12 +104,14 @@ export interface CompileOptions {
 }
 export interface CompileResult {
 	renderless?: boolean;
-	/** The PHP component; empty for the Rust and Go targets. */
+	/** The PHP component; empty for the other targets. */
 	php: string;
 	/** The Rust component module and the shared types it uses, before linking. */
 	rust?: { code: string; types: TypeDef[] };
 	/** The Go component file and the shared types it uses, before linking. */
 	go?: { code: string; types: GoTypeDef[] };
+	/** The component as JavaScript, before linking. */
+	js?: JsComponent;
 	/** The component as JavaScript; only for `xph render`. */
 	preview?: string;
 	diagnostics: Diagnostic[];
@@ -160,7 +163,7 @@ export type IR =
 	  }
 	| { kind: 'slot'; name?: string; children: IR[]; start: number; end: number };
 export interface Config {
-	/** The output language: php (default), rust or go. */
+	/** The output language: php (default), rust, go or js. */
 	target?: Target;
 	/** Rust target options. */
 	rust?: RustOptions;

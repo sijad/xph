@@ -210,7 +210,7 @@ describe('xph CLI for agents', () => {
 		const docs = execFileSync(process.execPath, [cli, 'docs'], { encoding: 'utf8' });
 		expect(docs).toContain('## Differences from Astro');
 		expect(readDocs('all')).toContain('# Rust target');
-		expect(() => readDocs('qqq')).toThrow('Topics: reference, start, rust, go, all.');
+		expect(() => readDocs('qqq')).toThrow('Topics: reference, start, rust, go, js, all.');
 	});
 
 	it('finds documentation sections', () => {
@@ -236,7 +236,7 @@ describe('render', () => {
 	};
 	const server = { 'ui/Card': { loud: 'A<B', label: 'L' }, Page: { count: 2 } };
 
-	it.each(['php', 'rust', 'go'] as const)(
+	it.each(['php', 'rust', 'go', 'js'] as const)(
 		'renders a %s project from server data without its toolchain or writing files',
 		async (target) => {
 			const root = await project(files);
@@ -328,7 +328,7 @@ ${block}
 <h1>{server.loud}</h1><slot />`,
 	});
 	/** Server blocks run when their data is not given, and nothing is left behind. */
-	async function expectNative(target: 'php' | 'rust' | 'go', files: Record<string, string>) {
+	async function expectNative(target: 'php' | 'rust' | 'go' | 'js', files: Record<string, string>) {
 		const root = await project(files);
 		const config = { target, root, srcDir: 'src' };
 		const sources = async () =>
@@ -358,6 +358,15 @@ ${block}
 			),
 			'vendor/autoload.php':
 				'<?php namespace App; function loud(string $text): string { return strtoupper($text); }',
+		}));
+
+	it('runs JavaScript server blocks', () =>
+		expectNative('js', {
+			...native(
+				"import { loud } from '../lib/loud.ts';\nconsole.log('not in the HTML');\nif (props.title === 'fail') throw new Error('broken');\nreturn { loud: await loud(props.title) };",
+			),
+			'lib/loud.ts':
+				'export const loud = async (text: string): Promise<string> => text.toUpperCase();',
 		}));
 
 	it.skipIf(spawnSync('go', ['version']).status !== 0)(
@@ -605,6 +614,21 @@ describe('init', () => {
 			'go mod tidy',
 			'npm run dev   # http://localhost:8080',
 		]);
+		await expectFormatted(root);
+	});
+
+	it('creates JavaScript components that compile', async () => {
+		const root = await project({});
+		const result = await init(root, { template: template('js') });
+		expect(result.created).toEqual(expect.arrayContaining(['server.ts', 'tsconfig.json']));
+		expect(await readFile(join(root, 'AGENTS.md'), 'utf8')).toContain('`npx xph docs js`');
+		const config = { root, srcDir: 'components', target: 'js' as const };
+		const built = await build(config);
+		expect(built.diagnostics).toEqual([]);
+		expect(
+			(await renderComponent(config, 'Page', { props: { title: 'T', items: ['a'] } })).html,
+		).toContain('Visits: 1');
+		await rm(join(root, 'views'), { recursive: true });
 		await expectFormatted(root);
 	});
 

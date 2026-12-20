@@ -2,7 +2,9 @@
 
 Language support for `.xph` components: Astro-style syntax highlighting, diagnostics, TypeScript contract completion/hover, and component navigation.
 
-Frontmatter, markup, expressions, browser scripts, and styles use Astro highlighting. `<script is:server>` blocks use PHP highlighting without requiring `<?php` tags. The Astro extension is not required.
+Frontmatter, markup, expressions, browser scripts, and styles use Astro highlighting. `<script is:server>` blocks are highlighted as the project's server language: PHP (without requiring `<?php` tags), Rust, Go or TypeScript. The Astro extension is not required.
+
+The server language comes from `target` in the nearest `xph.config.ts`, which must be a literal such as `target: 'js'`. The extension switches components of other targets than PHP from the `xph` language to `xph-rust`, `xph-go` or `xph-js`, shown in the status bar. Settings for a language need the matching id, so to cover every target write `"[xph][xph-rust][xph-go][xph-js]"`.
 
 Build a local VSIX from the workspace root:
 
@@ -42,6 +44,8 @@ Restart the xph extension host after configuration changes or installing Intelep
 
 For Rust projects (`target: 'rust'`), Rust completion, hover, go-to-definition and diagnostics inside server blocks use rust-analyzer. If the rust-analyzer VS Code extension is installed, xph uses the same executable it does (its bundled server, or `rust-analyzer.server.path`) and your `rust-analyzer` settings. xph runs it as a second process for the generated Rust modules, so build the crate once first. Set `xph.rust.autoDetect` to `false` to disable this, or configure `rust.languageServer` in `xph.config.ts`, which takes precedence.
 
+For JavaScript projects (`target: 'js'`), completion, hover, go-to-definition, diagnostics and quick fixes in server blocks need no other extension: xph runs TypeScript itself, with your `tsconfig.json`. Server blocks keep their formatting.
+
 For Go projects (`target: 'go'`), the same features use gopls: the Go extension's `go.alternateTools.gopls` setting, else `gopls` in `GOBIN`, `GOPATH/bin` or on `PATH`, with your `gopls` settings. xph runs it as a second process for the generated Go files, so build the components once first. Set `xph.go.autoDetect` to `false` to disable this, or configure `go.languageServer` in `xph.config.ts`, which takes precedence.
 
 At startup, the extension automatically finds the nearest `xph.config.ts` above the active or open `.xph` file, stopping at the workspace folder. If no parent config exists, it uses the sole config found inside that workspace folder. No VS Code config-path setting is needed. For workspaces containing multiple projects, open a `.xph` file in the desired project before reloading the window.
@@ -60,7 +64,7 @@ pnpm add -D prettier prettier-plugin-xph
 
 ```json
 {
-	"[xph]": {
+	"[xph][xph-rust][xph-go][xph-js]": {
 		"editor.defaultFormatter": "xph.xph-vscode",
 		"editor.formatOnSave": true
 	}

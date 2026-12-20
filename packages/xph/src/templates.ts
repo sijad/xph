@@ -19,6 +19,7 @@ export const templateNames = [
 	'laravel-rust',
 	'go',
 	'laravel-go',
+	'js',
 ] as const;
 
 const REPOSITORY = 'sijad/xph';

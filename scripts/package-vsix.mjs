@@ -14,6 +14,9 @@ const files = {};
 for (const path of [
 	'package.json',
 	'dist/extension.js',
+	'dist/xph-rust.tmLanguage.json',
+	'dist/xph-go.tmLanguage.json',
+	'dist/xph-js.tmLanguage.json',
 	'language-configuration.json',
 	'syntaxes/xph.tmLanguage.json',
 	'syntaxes/astro-LICENSE.txt',

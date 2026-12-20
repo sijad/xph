@@ -48,9 +48,9 @@ export function renderReference(markdown) {
 		if (!article) throw new Error('Reference content needs a topic.');
 		if (line.startsWith('```')) {
 			if (article.code !== undefined) throw new Error('Only one example per reference topic.');
-			// GitHub reads the first word; `astro rust` or `astro go` marks the server block's language.
+			// GitHub reads the first word; `astro rust`, `astro go` or `astro js` marks the server block's language.
 			const [language, server] = line.slice(3).split(' ');
-			article.language = server === 'rust' || server === 'go' ? `xph-${server}` : language;
+			article.language = ['rust', 'go', 'js'].includes(server) ? `xph-${server}` : language;
 			const code = [];
 			while (lines.length && lines[0] !== '```') code.push(lines.shift());
 			if (lines.shift() !== '```') throw new Error('Unclosed reference example.');

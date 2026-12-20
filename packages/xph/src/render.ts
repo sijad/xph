@@ -2,7 +2,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import { build, outDirOf } from './build.js';
 import { contractErrors, typeScriptType } from './contracts.js';
-import { RenderError, run } from './preview/runtime.js';
+import { RenderError } from './js/runtime.js';
+import { MissingServerData, run } from './preview/runtime.js';
 import { previewBackend } from './preview/target.js';
 import { targetOf } from './targets.js';
 import type { CompileResult, Config, Diagnostic } from './types.js';
@@ -153,7 +154,7 @@ export async function renderComponent(
 	}
 
 	try {
-		const html = run(
+		const html = await run(
 			new Map(
 				[...components].map(([name, result]) => [
 					name,
@@ -162,10 +163,8 @@ export async function renderComponent(
 						server() {
 							if (Object.hasOwn(server, name)) return server[name] as Data;
 							if (!hasServer(result)) return {};
-							throw new RenderError(
+							throw new MissingServerData(
 								`With --server, server blocks do not run. Also pass the data of: ${wanted()}.`,
-								'',
-								[0, 0],
 							);
 						},
 					},
@@ -173,12 +172,16 @@ export async function renderComponent(
 			),
 			id,
 			props,
-			Object.fromEntries(Object.entries(slots).map(([name, html]) => [name, () => html])),
+			slots,
 		);
 		return { html, diagnostics };
 	} catch (e) {
 		if (!(e instanceof RenderError)) throw e;
-		const [start, end] = e.range;
-		return failed(e.message, e.component ? { filename: files.get(e.component), start, end } : {});
+		const { cause, location } = e;
+		const message = cause instanceof Error ? cause.message : String(cause);
+		if (!location || cause instanceof MissingServerData) return failed(message);
+		// The preview compiles positions as source offsets.
+		const [start, end] = [location.start, location.end] as unknown as [number, number];
+		return failed(message, { filename: files.get(location.component), start, end });
 	}
 }

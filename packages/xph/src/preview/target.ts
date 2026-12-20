@@ -1,7 +1,7 @@
 import type { TargetBackend } from '../target.js';
-import { emitJS } from './emit.js';
-import { JsExpressions } from './expressions.js';
-import { JsLowering } from './lower.js';
+import { emitRender } from '../js/emit.js';
+import { JsLowering } from '../js/lower.js';
+import { PreviewExpressions } from './expressions.js';
 
 /**
  * Compiles a project of any target to JavaScript, for `xph render`. Server blocks are still
@@ -9,16 +9,23 @@ import { JsLowering } from './lower.js';
  */
 export const previewBackend = (
 	target: TargetBackend,
-): TargetBackend<JsExpressions, JsLowering> => ({
+): TargetBackend<PreviewExpressions, JsLowering> => ({
 	name: target.name,
 	guide: target.guide,
 	serverBlock: target.serverBlock,
 	defaultOutDir: target.defaultOutDir,
 	runner: target.runner,
-	createExpressions: (...args) => new JsExpressions(...args),
+	createExpressions: (...args) => new PreviewExpressions(...args),
 	createLowering: (...args) => new JsLowering(...args),
-	emit(ctx, ir, lowering) {
-		ctx.result.preview = emitJS(ctx, ir, lowering.markupHelpers, ctx.options.scopeId!);
+	emit(ctx, ir, lowering, expressions) {
+		ctx.result.preview = emitRender(
+			ctx,
+			ir,
+			lowering.markupHelpers,
+			expressions,
+			ctx.options.scopeId!,
+			{ position: (offset) => offset },
+		);
 	},
 	output: (result) => result.preview ?? '',
 	write: () => Promise.reject(new Error('A preview is not written.')),

@@ -3,9 +3,9 @@
 A fast, typesafe template engine built for both humans and LLMs.
 
 Write Astro-like components with typed props, scoped CSS and bundled JavaScript, and compile
-them to native PHP, Rust or Go.
+them to native PHP, Rust, Go or JavaScript.
 
-[Website](https://xph.js.org/) · [Syntax reference](https://github.com/sijad/xph/blob/main/docs/reference.md) · [Rust guide](https://github.com/sijad/xph/blob/main/docs/rust.md) · [Go guide](https://github.com/sijad/xph/blob/main/docs/go.md) · [WordPress](https://www.npmjs.com/package/xph-wordpress) · [Laravel](https://github.com/sijad/xph-laravel)
+[Website](https://xph.js.org/) · [Syntax reference](https://github.com/sijad/xph/blob/main/docs/reference.md) · [Rust guide](https://github.com/sijad/xph/blob/main/docs/rust.md) · [Go guide](https://github.com/sijad/xph/blob/main/docs/go.md) · [JavaScript guide](https://github.com/sijad/xph/blob/main/docs/js.md) · [WordPress](https://www.npmjs.com/package/xph-wordpress) · [Laravel](https://github.com/sijad/xph-laravel)
 
 ## Get started
 
@@ -13,12 +13,12 @@ them to native PHP, Rust or Go.
 npx xph init my-site
 ```
 
-That creates a PHP site. Add `--template=<name>` for another starter: `rust`, `go`, `laravel`,
+That creates a PHP site. Add `--template=<name>` for another starter: `rust`, `go`, `js`, `laravel`,
 `laravel-rust`, `laravel-go`, `wordpress-theme` or `wordpress-blocks`. Run it inside an
 existing project to add xph to it; it asks before changing any of your files.
 
 The website's [Getting started](https://xph.js.org/#get-started) section shows the full
-commands for each starter, and a manual setup for PHP, Rust and Go.
+commands for each starter, and a manual setup for PHP, Rust, Go and JavaScript.
 
 ## A component
 
@@ -50,8 +50,9 @@ export interface Server {
 `Props` are the component's inputs. The `<script is:server>` block runs on each request, in
 your server's language, and returns the `Server` data. Templates, styles and browser scripts
 are the same on every target. See the [syntax reference](https://github.com/sijad/xph/blob/main/docs/reference.md),
-and the [Rust](https://github.com/sijad/xph/blob/main/docs/rust.md) and
-[Go](https://github.com/sijad/xph/blob/main/docs/go.md) guides for their server blocks.
+and the [Rust](https://github.com/sijad/xph/blob/main/docs/rust.md),
+[Go](https://github.com/sijad/xph/blob/main/docs/go.md) and
+[JavaScript](https://github.com/sijad/xph/blob/main/docs/js.md) guides for their server blocks.
 
 ## Coding agents
 

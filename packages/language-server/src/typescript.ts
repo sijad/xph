@@ -30,7 +30,11 @@ export class VirtualTypeScript {
 	private root?: string;
 	private service: ts.LanguageService;
 
-	constructor(document: (file: string) => { text: string; version: number } | undefined) {
+	constructor(
+		document: (file: string) => { text: string; version: number } | undefined,
+		/** The options to check the focused file with. */
+		options: (root: string | undefined) => ts.CompilerOptions = () => virtualOptions,
+	) {
 		const read = (file: string) =>
 			this.virtual.get(file)?.code ?? document(file)?.text ?? ts.sys.readFile(file);
 		const host: ts.LanguageServiceHost = {
@@ -52,11 +56,13 @@ export class VirtualTypeScript {
 				return text === undefined ? undefined : ts.ScriptSnapshot.fromString(text);
 			},
 			getCurrentDirectory: () => (this.root ? dirname(this.root) : process.cwd()),
-			getCompilationSettings: () => virtualOptions,
+			getCompilationSettings: () => options(this.root),
 			getDefaultLibFileName: (options) => ts.getDefaultLibFilePath(options),
 			fileExists: (file) => this.virtual.has(file) || !!document(file) || ts.sys.fileExists(file),
 			readFile: read,
 			directoryExists: ts.sys.directoryExists,
+			// Completes import paths.
+			readDirectory: ts.sys.readDirectory,
 			getDirectories: ts.sys.getDirectories,
 			realpath: ts.sys.realpath,
 		};
@@ -73,6 +79,13 @@ export class VirtualTypeScript {
 			this.virtual.set(file, { code, version: (previous?.version ?? 0) + 1 });
 		this.root = file;
 		return this.service;
+	}
+
+	/** Give a file that the focused one imports its content. */
+	provide(file: string, code: string) {
+		const root = this.root;
+		this.use(file, code);
+		this.root = root;
 	}
 
 	forget(file: string) {

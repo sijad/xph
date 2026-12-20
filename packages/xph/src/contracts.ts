@@ -212,7 +212,7 @@ export function typeScriptType(type: Contract): string {
 			return type.kind;
 		case 'literal':
 			return typeof type.value === 'string'
-				? `'${type.value.replaceAll("'", "\\'")}'`
+				? `'${JSON.stringify(type.value).slice(1, -1).replaceAll('\\"', '"').replaceAll("'", "\\'")}'`
 				: String(type.value);
 		case 'array':
 			return `${inner(type.element)}[]`;

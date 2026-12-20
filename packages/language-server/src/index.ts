@@ -472,7 +472,7 @@ export class LanguageServer {
 					// diagnostics see (such as a regenerated acf.generated.php) all affect open documents.
 					if (
 						params.changes.some((change: { uri: string }) =>
-							/\.(?:xph|php|[cm]?tsx?)$/.test(change.uri),
+							/\.(?:xph|php|[cm]?[jt]sx?)$/.test(change.uri),
 						)
 					)
 						for (const uri of this.documents.keys()) this.schedule(uri);
@@ -563,7 +563,7 @@ export class LanguageServer {
 							method: 'window/logMessage',
 							params: { type: 3, message },
 						}),
-					this.serverBlock,
+					targetOf(this.config.target).name,
 				);
 				if (doc.version !== version || this.documents.get(uri) !== doc || text === source)
 					return [];

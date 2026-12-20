@@ -259,7 +259,9 @@ async function buildProject(
 			// Only clean checks are cached, so they hold for any identical output,
 			// such as a component recompiled for its styles.
 			checked:
-				previous && target.output(result) === target.output(previous.result)
+				previous &&
+				!target.check?.readsProject &&
+				target.output(result) === target.output(previous.result)
 					? previous.checked
 					: undefined,
 		});
@@ -351,6 +353,7 @@ async function buildProject(
 		const checks = await target.check.all(
 			unchecked.map(([, component]) => component),
 			config,
+			inputs,
 		);
 		const checkedFiles = new Map(unchecked.map(([file], index) => [file, checks[index]]));
 		for (const [file] of entries) {

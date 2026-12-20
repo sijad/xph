@@ -1,7 +1,7 @@
 /**
  * Prettier plugin for `.xph` components: `{ "plugins": ["prettier-plugin-xph"] }` lets one Prettier run
- * format components alongside a project's other files. `<script is:server>` blocks are PHP or Rust,
- * so they are kept exactly as written.
+ * format components alongside a project's other files. `<script is:server>` blocks are
+ * in the project's server language, so they are kept exactly as written.
  *
  * The rest is formatted by prettier-plugin-astro for now. That is an implementation detail: its
  * options are set here from xph's config rather than exposed, so it can be replaced.
@@ -97,7 +97,14 @@ const printer: Printer = {
 };
 
 const plugin: Plugin = {
-	languages: [{ name: 'xph', parsers: ['xph'], extensions: ['.xph'], vscodeLanguageIds: ['xph'] }],
+	languages: [
+		{
+			name: 'xph',
+			parsers: ['xph'],
+			extensions: ['.xph'],
+			vscodeLanguageIds: ['xph', 'xph-rust', 'xph-go', 'xph-js'],
+		},
+	],
 	parsers: { xph: parser },
 	printers: { xph: printer },
 	options: {
@@ -110,6 +117,8 @@ const plugin: Plugin = {
 				{ value: 'auto', description: 'The target in the nearest xph.config.ts.' },
 				{ value: 'php', description: 'PHP server blocks.' },
 				{ value: 'rust', description: 'Rust server blocks.' },
+				{ value: 'go', description: 'Go server blocks.' },
+				{ value: 'js', description: 'JavaScript or TypeScript server blocks.' },
 			],
 		},
 	},

@@ -5,7 +5,6 @@ import * as prettier from 'prettier';
 import { afterEach, describe, expect, it } from 'vitest';
 import { formatComponent } from '../packages/language-server/src/format.js';
 import { compile } from '../packages/xph/src/index.js';
-import { rustServerBlock } from '../packages/xph/src/rust/server-block.js';
 
 const plugin = resolve('packages/prettier-plugin-xph/src/index.ts');
 const roots: string[] = [];
@@ -105,15 +104,9 @@ it("formats in the editor with the project's prettier-plugin-xph", async () => {
 	);
 	expect(log).toEqual([]);
 	expect(formatted).toBe(await format(source, file));
-	// The editor passes the server block's language, which the plugin would read from the config.
+	// The editor passes the project's target, which the plugin would read from the config.
 	const rust = '<script is:server>\n  Server { s: r#"</script>"#.into() }\n</script>\n<p>x</p>\n';
 	expect(
-		await formatComponent(
-			rust,
-			file,
-			{ tabSize: 2, insertSpaces: true },
-			() => {},
-			rustServerBlock,
-		),
+		await formatComponent(rust, file, { tabSize: 2, insertSpaces: true }, () => {}, 'rust'),
 	).toBe(rust);
 });

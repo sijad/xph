@@ -36,7 +36,7 @@ export class JsLowering extends Lowering {
 		const nodes = this.expressionIR(node);
 		const name = '__xph_markup_' + this.markupHelpers.length;
 		this.markupHelpers.push({ name, nodes, parameters });
-		const call = `${name}(${parameters.join(', ')})`;
+		const call = `(await ${name}(${parameters.join(', ')}))`;
 		this.markupCache.set(node, call);
 		return call;
 	}

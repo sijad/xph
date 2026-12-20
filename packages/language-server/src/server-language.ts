@@ -1,6 +1,7 @@
 import type { CompileResult, Config, Target } from 'xph';
 import { targetOf } from 'xph';
 import { GoClient } from './go.js';
+import { JsClient } from './js.js';
 import { PHPClient } from './php.js';
 import { RustClient } from './rust.js';
 
@@ -65,6 +66,10 @@ const languages: Record<Target, ServerLanguage> = {
 		client: (config, host) =>
 			config.go?.languageServer &&
 			new GoClient(config, config.go.languageServer, host.rootUri, host.diagnostics, host.log),
+	},
+	js: {
+		// In-process: xph already runs TypeScript.
+		client: () => new JsClient(),
 	},
 };
 

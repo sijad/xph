@@ -141,6 +141,35 @@ export interface Server {
 <p>{server.label('Items')} {server.itemCount}</p>
 ```
 
+### JavaScript server data
+
+With `target: 'js'`, the server script is the body of an async TypeScript
+function that receives `props` and returns `Server`. Imports are relative to
+the component, and `xph check` type-checks the block. The JavaScript guide in
+`docs/js.md` covers setup and rendering.
+
+```astro js
+---
+export interface Props {
+	userId: number;
+}
+
+export interface Server {
+	name: string;
+	label(text: string): string;
+}
+---
+
+<script is:server>
+	import { findUser } from '../lib/users.ts';
+
+	const user = await findUser(props.userId);
+	return { name: user.name, label: (text) => `${text}:` };
+</script>
+
+<p>{server.label('Name')} {server.name}</p>
+```
+
 ## Expressions & control flow
 
 ### Text & expressions
@@ -164,7 +193,7 @@ list, spread, or other supported expression.
 Use dot or bracket access, including array indexes. Optional access
 `?.` handles missing values; `??` supplies a fallback for
 null or undefined. `null` and `undefined` compare equal (`x === null` is
-true for a missing value), on both the PHP and Rust targets. Array `length`
+true for a missing value), on every target. Array `length`
 is supported; string indexing and string length are not. Bracket access
 with a computed key needs an array or a dictionary (`Record` or an index
 signature).
@@ -593,8 +622,8 @@ const site = 'xph';
 ### Request-time data
 
 Instead of `Astro.request`, `Astro.cookies`, or `await fetch()` in the
-frontmatter, do request-time work in a `<script is:server>` block in PHP or
-Rust and read its result through `server`.
+frontmatter, do request-time work in a `<script is:server>` block in PHP,
+Rust, Go or TypeScript and read its result through `server`.
 
 ```astro
 ---
@@ -651,7 +680,7 @@ code in a plain `<script>` and pass it data through `data-*` attributes.
 ### Pages and routing
 
 xph has no routing, `getStaticPaths`, `Astro.glob`, or content collections.
-Your PHP, Rust or Go application picks a component for each request and renders it
+Your application picks a component for each request and renders it
 with props.
 
 ```php

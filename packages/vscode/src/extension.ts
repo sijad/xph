@@ -1,8 +1,10 @@
 // VS Code supplies this module in the extension host.
 import * as vscode from 'vscode';
 import { spawn } from 'node:child_process';
-import { dirname, join } from 'node:path';
-import { findProjectConfig } from './project.js';
+import { readFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+import { configFiles, findProjectConfig } from './project.js';
+import { isComponent, languageIds, projectLanguage } from './languages.js';
 import { installedIntelephense } from './php.js';
 import { installedGopls } from './go.js';
 import { installedRustAnalyzer } from './rust.js';
@@ -53,9 +55,9 @@ export async function activate(context: vscode.ExtensionContext) {
 		diagnostics = vscode.languages.createDiagnosticCollection('xph');
 	const activeDocument = vscode.window.activeTextEditor?.document;
 	const active =
-		activeDocument?.languageId === 'xph'
+		activeDocument && isComponent(activeDocument)
 			? activeDocument
-			: vscode.workspace.textDocuments.find((document) => document.languageId === 'xph');
+			: vscode.workspace.textDocuments.find(isComponent);
 	const folder =
 		(active && vscode.workspace.getWorkspaceFolder(active.uri)) ??
 		vscode.workspace.workspaceFolders?.[0];
@@ -76,6 +78,25 @@ export async function activate(context: vscode.ExtensionContext) {
 				'Multiple xph projects found. Open a .xph file in the project you want and reload the window.',
 			);
 	}
+	/** Switch a component to the language of its project's target, for its server block's colors. */
+	const setLanguage = async (document: vscode.TextDocument) => {
+		if (!['file', 'git'].includes(document.uri.scheme)) return;
+		const path = document.uri.fsPath;
+		const config =
+			findProjectConfig(path, vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath) ??
+			configFile;
+		const text = config && (await readFile(config, 'utf8').catch(() => undefined));
+		if (text === undefined || text === '' || document.isClosed) return;
+		const language = projectLanguage(text);
+		if (document.languageId !== language)
+			await vscode.languages.setTextDocumentLanguage(document, language);
+	};
+	// Only `xph` is automatic: another id is this function's choice, or the user's.
+	const detectLanguage = (document: vscode.TextDocument) => {
+		if (document.languageId === 'xph')
+			setLanguage(document).catch((error) => output.appendLine(String(error)));
+	};
+	vscode.workspace.textDocuments.forEach(detectLanguage);
 	output.appendLine(
 		`Starting xph with config: ${configFile || join(folder?.uri.fsPath ?? '.', 'xph.config.ts')}`,
 	);
@@ -148,7 +169,7 @@ export async function activate(context: vscode.ExtensionContext) {
 		}
 	});
 	const open = (d: vscode.TextDocument) => {
-		if (d.languageId === 'xph')
+		if (isComponent(d))
 			send('textDocument/didOpen', {
 				textDocument: {
 					uri: d.uri.toString(),
@@ -223,11 +244,12 @@ export async function activate(context: vscode.ExtensionContext) {
 		diagnostics,
 		{ dispose: () => child.kill() },
 		vscode.workspace.onDidOpenTextDocument(async (d) => {
+			detectLanguage(d);
 			await ready;
 			open(d);
 		}),
 		vscode.workspace.onDidChangeTextDocument((e) => {
-			if (e.document.languageId === 'xph')
+			if (isComponent(e.document))
 				send('textDocument/didChange', {
 					textDocument: { uri: e.document.uri.toString(), version: e.document.version },
 					contentChanges: [{ text: e.document.getText() }],
@@ -237,7 +259,7 @@ export async function activate(context: vscode.ExtensionContext) {
 			send('textDocument/didClose', { textDocument: { uri: d.uri.toString() } }),
 		),
 		vscode.languages.registerCompletionItemProvider(
-			'xph',
+			languageIds,
 			{
 				async provideCompletionItems(d, p) {
 					await ready;
@@ -284,7 +306,7 @@ export async function activate(context: vscode.ExtensionContext) {
 			"'",
 			'=',
 		),
-		vscode.languages.registerDocumentFormattingEditProvider('xph', {
+		vscode.languages.registerDocumentFormattingEditProvider(languageIds, {
 			async provideDocumentFormattingEdits(document, options) {
 				await ready;
 				const version = document.version;
@@ -297,7 +319,7 @@ export async function activate(context: vscode.ExtensionContext) {
 			},
 		}),
 		vscode.languages.registerCodeActionsProvider(
-			'xph',
+			languageIds,
 			{
 				async provideCodeActions(document, range, context) {
 					await ready;
@@ -336,7 +358,7 @@ export async function activate(context: vscode.ExtensionContext) {
 				],
 			},
 		),
-		vscode.languages.registerHoverProvider('xph', {
+		vscode.languages.registerHoverProvider(languageIds, {
 			async provideHover(d, p) {
 				await ready;
 				const r = await request<{ contents: LspMarkup | LspMarkup[] }>(
@@ -355,7 +377,7 @@ export async function activate(context: vscode.ExtensionContext) {
 				return new vscode.Hover(contents);
 			},
 		}),
-		vscode.languages.registerDefinitionProvider('xph', {
+		vscode.languages.registerDefinitionProvider(languageIds, {
 			async provideDefinition(d, p) {
 				await ready;
 				const r = await request<LspLocation | LspLocation[]>(
@@ -376,9 +398,16 @@ export async function activate(context: vscode.ExtensionContext) {
 	);
 	// PHP files reach the PHP language server xph runs, such as a regenerated acf.generated.php;
 	// TypeScript files can declare types components import, such as ACF groups.
-	const watcher = vscode.workspace.createFileSystemWatcher('**/*.{xph,php,ts,mts,cts,tsx}');
-	const changed = (type: number) => (uri: vscode.Uri) =>
+	const watcher = vscode.workspace.createFileSystemWatcher(
+		'**/*.{xph,php,ts,mts,cts,tsx,js,mjs,cjs}',
+	);
+	const changed = (type: number) => (uri: vscode.Uri) => {
 		send('workspace/didChangeWatchedFiles', { changes: [{ uri: uri.toString(), type }] });
+		// The project's target may have changed.
+		if (configFiles.includes(basename(uri.fsPath)))
+			for (const document of vscode.workspace.textDocuments.filter(isComponent))
+				setLanguage(document).catch((error) => output.appendLine(String(error)));
+	};
 	watcher.onDidCreate(changed(1));
 	watcher.onDidChange(changed(2));
 	watcher.onDidDelete(changed(3));
