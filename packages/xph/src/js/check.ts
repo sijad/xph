@@ -2,7 +2,13 @@ import { readFileSync, statSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import ts from 'typescript';
 import { extractServerScript, type ServerBlock } from '../source.js';
-import { compilerHost, isLibrary, typescriptName } from '../typescript-host.js';
+import {
+	compilerHost,
+	expressionOptions,
+	hasGlobalEffects,
+	isLibrary,
+	typescriptName,
+} from '../typescript-host.js';
 import type { CompileResult, Contract, Diagnostic, Mapping } from '../types.js';
 import { jsServerBlock, splitImports } from './server-block.js';
 
@@ -141,17 +147,44 @@ export function serverOptions(directory: string, inputs?: Set<string>): ts.Compi
 	};
 }
 
+/**
+ * The project's declaration files that declare globals or modules, which blocks can use without
+ * an import. Others, such as those of built components, only matter to what imports them.
+ */
+function globalDeclarations({ configFilePath }: ts.CompilerOptions): string[] {
+	if (typeof configFilePath !== 'string') return [];
+	return ts
+		.parseJsonConfigFileContent(
+			ts.readConfigFile(configFilePath, ts.sys.readFile).config ?? {},
+			ts.sys,
+			dirname(configFilePath),
+			undefined,
+			configFilePath,
+		)
+		.fileNames.filter((name) => {
+			if (!/\.d\.[cm]?ts$/.test(name)) return false;
+			const code = ts.sys.readFile(name);
+			return (
+				code !== undefined &&
+				hasGlobalEffects(ts.createSourceFile(name, code, ts.ScriptTarget.Latest))
+			);
+		});
+}
+
 /** Errors about values without a known type: `Parameter 'x' implicitly has an 'any' type.` */
 const isImplicitAny = (code: number) =>
 	code >= 7000 && code < 7100 && code !== 7027 && code !== 7030;
 
+/** A file is not under `rootDir`, which only matters to the project's own output. */
+const OUTSIDE_ROOT = 6059;
+
 /**
- * Whether an error concerns the project. Implicit `any` is fine without a tsconfig.json, where
+ * Whether an error concerns the block. Implicit `any` is fine without a tsconfig.json, where
  * blocks may be plain JavaScript. This is not the `noImplicitAny` option, without which
  * TypeScript would not infer the type of `const items = []` from what is added to it.
  */
 const isReported = (d: ts.Diagnostic, options: ts.CompilerOptions) =>
-	options.configFilePath !== undefined || !isImplicitAny(d.code);
+	d.code !== OUTSIDE_ROOT && (options.configFilePath !== undefined || !isImplicitAny(d.code));
 
 /** Node's types are not installed. What the code uses is then untyped, but not wrong. */
 const NODE_TYPES = new Set([2580, 2591]);
@@ -194,17 +227,22 @@ function createProgram(
 		parsed.set(id, { version: stamp, file });
 		return file;
 	};
-	const cache = ts.createModuleResolutionCache(
-		directory,
-		(name) => (host.useCaseSensitiveFileNames() ? name : name.toLowerCase()),
-		options,
-	);
+	const resolutionCache = (options: ts.CompilerOptions) =>
+		ts.createModuleResolutionCache(
+			directory,
+			(name) => (host.useCaseSensitiveFileNames() ? name : name.toLowerCase()),
+			options,
+		);
+	const cache = resolutionCache(options);
+	const frontmatterCache = resolutionCache(expressionOptions);
+	const blocks = new Set(modules.map(({ file }) => file));
 	let unresolved = false;
 	const missing = new Set<string>();
 	host.getModuleResolutionCache = () => cache;
 	host.resolveModuleNameLiterals = (literals, importer, redirected, options, file) =>
 		literals.map((literal) => {
-			const resolution = ts.resolveModuleName(
+			const failed: ts.ResolvedModuleWithFailedLookupLocations[] = [];
+			let resolution = ts.resolveModuleName(
 				literal.text,
 				importer,
 				options,
@@ -213,15 +251,36 @@ function createProgram(
 				redirected,
 				ts.getModeForUsageLocation(file, literal, options),
 			);
+			if (!resolution.resolvedModule) failed.push(resolution);
+			// The frontmatter, and the types it imports, may use imports that the project's options
+			// do not allow. Unresolved, they would silently turn its types into `any`.
+			if (!resolution.resolvedModule && !blocks.has(importer)) {
+				resolution = ts.resolveModuleName(
+					literal.text,
+					importer,
+					expressionOptions,
+					host,
+					frontmatterCache,
+				);
+				if (!resolution.resolvedModule) failed.push(resolution);
+			}
 			if (!resolution.resolvedModule && !inPackage(importer)) {
 				unresolved = true;
-				// Not in TypeScript's public types.
-				const { failedLookupLocations = [] } = resolution as { failedLookupLocations?: string[] };
-				for (const path of failedLookupLocations) if (!inPackage(path)) missing.add(resolve(path));
+				for (const each of failed) {
+					// Not in TypeScript's public types.
+					const { failedLookupLocations = [] } = each as { failedLookupLocations?: string[] };
+					for (const path of failedLookupLocations)
+						if (!inPackage(path)) missing.add(resolve(path));
+				}
 			}
 			return resolution;
 		});
-	const program = ts.createProgram([...virtual.keys()], options, host, programs.get(key));
+	const program = ts.createProgram(
+		[...virtual.keys(), ...globalDeclarations(options)],
+		options,
+		host,
+		programs.get(key),
+	);
 	// TypeScript would reuse a failed resolution even after the module is created.
 	if (unresolved) programs.delete(key);
 	else programs.set(key, program);

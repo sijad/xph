@@ -27,6 +27,8 @@ const libraries = dirname(ts.getDefaultLibFilePath(virtualOptions)) + sep;
  */
 export class VirtualTypeScript {
 	private virtual = new Map<string, { code: string; version: number }>();
+	/** Never reused, even for a forgotten file: TypeScript keeps what it parsed for a version. */
+	private version = 0;
 	private root?: string;
 	private service: ts.LanguageService;
 
@@ -81,9 +83,8 @@ export class VirtualTypeScript {
 	 * `await`: another request may have focused a different file in between.
 	 */
 	use(file: string, code: string): ts.LanguageService {
-		const previous = this.virtual.get(file);
-		if (previous?.code !== code)
-			this.virtual.set(file, { code, version: (previous?.version ?? 0) + 1 });
+		if (this.virtual.get(file)?.code !== code)
+			this.virtual.set(file, { code, version: ++this.version });
 		this.root = file;
 		return this.service;
 	}

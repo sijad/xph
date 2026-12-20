@@ -114,6 +114,32 @@ describe('JavaScript server blocks in the editor', () => {
 		]);
 	});
 
+	it('organizes imports again after the block changes', async () => {
+		const organize = async (server: LanguageServer, text: string, version: number) => {
+			server.documents.set(uri, { text, version });
+			const at = position(text, text.indexOf('return'));
+			const actions = (await server.query('textDocument/codeAction', {
+				textDocument: { uri },
+				range: { start: at, end: at },
+				context: { diagnostics: [], only: ['source.organizeImports'] },
+			})) as any[];
+			return actions.map((action) => action.edit.documentChanges[0].edits);
+		};
+		const block = (code: string) =>
+			source.replace(/(<script is:server>\n)[\s\S]*(<\/script>)/, `$1${code}$2`);
+		const first = block(
+			"import { o } from '../lib/o.ts';\nimport { a1 } from '../lib/a.ts';\nreturn { loud: o + a1 };\n",
+		);
+		const second = block(
+			"import { o } from '../lib/o.ts';\nimport { a1, z1 } from '../lib/a.ts';\nreturn { loud: a1 + z1 };\n",
+		);
+		const { server } = open(first);
+		expect(await organize(server, first, 2)).toHaveLength(1);
+		const again = await organize(server, second, 3);
+		expect(again).toHaveLength(1);
+		expect(again).toEqual(await organize(open(second).server, second, 3));
+	});
+
 	it('formats the block', async () => {
 		const format = async (block: string) => {
 			const { server } = open(

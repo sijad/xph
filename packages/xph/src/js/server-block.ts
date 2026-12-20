@@ -1,68 +1,43 @@
 import ts from 'typescript';
 import type { ServerBlockLanguage } from '../target.js';
 
-/** Keywords that an expression follows, so a `/` after them starts a regular expression. */
-const BEFORE_EXPRESSION =
-	/(?:^|[^\w$.])(?:return|typeof|case|do|else|in|of|instanceof|new|void|delete|throw|await|yield)$/;
+/** Errors of a string, template literal, regular expression or comment without an end. */
+const UNTERMINATED = new Set([1002, 1010, 1160, 1161]);
 
-/** JavaScript strings, template literals, regular expressions and comments may contain closing tags. */
+/** Server blocks are the body of an async function, where `await` and `return` are valid. */
+const FUNCTION = 'async function server() {';
+
+/** Whether `code` stops inside a string, template literal, regular expression or comment. */
+function endsInside(code: string): boolean {
+	const text = FUNCTION + code;
+	const file = ts.createSourceFile('server.ts', text, ts.ScriptTarget.Latest);
+	// Not in TypeScript's public types.
+	const { parseDiagnostics = [] } = file as { parseDiagnostics?: ts.Diagnostic[] };
+	// A string or regular expression that its line cuts off is a mistake, and does not go on.
+	if (
+		parseDiagnostics.some(
+			(d) => UNTERMINATED.has(d.code) && !/[\r\n]/.test(text.slice(d.start ?? text.length)),
+		)
+	)
+		return true;
+	const { pos } = file.endOfFileToken;
+	const comment = [
+		...(ts.getTrailingCommentRanges(text, pos) ?? []),
+		...(ts.getLeadingCommentRanges(text, pos) ?? []),
+	].at(-1);
+	return comment?.kind === ts.SyntaxKind.SingleLineCommentTrivia && comment.end === text.length;
+}
+
+/**
+ * The first closing tag that is code. Only a parser can tell: strings, template literals, regular
+ * expressions and comments may contain closing tags, and `/` starts a regular expression or
+ * divides depending on what comes before it.
+ */
 function end(source: string, from: number): number {
-	let i = from;
-	// Open braces of each template literal substitution being scanned, innermost last.
-	const substitutions: number[] = [];
-	/** Skip template literal text: to its closing backtick, or into a substitution. */
-	const template = () => {
-		while (i < source.length) {
-			if (source[i] === '\\') i += 2;
-			else if (source[i] === '`') {
-				i++;
-				return;
-			} else if (source.startsWith('${', i)) {
-				i += 2;
-				substitutions.push(0);
-				return;
-			} else i++;
-		}
-	};
-	/** The end of the code before `i`, without trailing space; comments count as code. */
-	const startsRegExp = () => {
-		const before = source.slice(Math.max(from, i - 200), i).trimEnd();
-		return !before || /[^\w$)\]}'"`.]$/.test(before) || BEFORE_EXPRESSION.test(before);
-	};
-	while (i < source.length) {
-		const c = source[i];
-		if (c === '<' && /^<\/script\s*>/i.test(source.slice(i, i + 200))) return i;
-		if (c === '"' || c === "'") {
-			i++;
-			while (i < source.length && source[i] !== '\n') {
-				if (source[i] === '\\') i += 2;
-				else if (source[i++] === c) break;
-			}
-		} else if (c === '`') {
-			i++;
-			template();
-		} else if (c === '{' && substitutions.length) {
-			substitutions[substitutions.length - 1]++;
-			i++;
-		} else if (c === '}' && substitutions.length) {
-			i++;
-			if (substitutions[substitutions.length - 1]-- === 0) {
-				substitutions.pop();
-				template();
-			}
-		} else if (source.startsWith('/*', i)) {
-			const close = source.indexOf('*/', i + 2);
-			i = close < 0 ? source.length : close + 2;
-		} else if (source.startsWith('//', i)) {
-			const close = source.indexOf('\n', i);
-			i = close < 0 ? source.length : close + 1;
-		} else if (c === '/' && startsRegExp()) {
-			const literal = /^\/(?:\\[^\n]|\[(?:\\[^\n]|[^\]\\\n])*\]|[^/\\[\n])+\//.exec(
-				source.slice(i, i + 2000),
-			);
-			i += literal ? literal[0].length : 1;
-		} else i++;
-	}
+	const closing = /<\/script\s*>/gi;
+	closing.lastIndex = from;
+	for (let match = closing.exec(source); match; match = closing.exec(source))
+		if (!endsInside(source.slice(from, match.index))) return match.index;
 	return -1;
 }
 

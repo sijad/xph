@@ -169,6 +169,73 @@ export interface Server { user: User; extra: Extra; greet(name: string): string;
 			}),
 		).toEqual([expect.objectContaining({ code: 'TS7006', at: 'text' })]);
 	});
+	it("ignores the project's rootDir", async () => {
+		const tsconfig = '{"compilerOptions":{"strict":true,"rootDir":"lib","outDir":"dist"}}';
+		expect(
+			await check('return { loud: props.name };', undefined, { 'tsconfig.json': tsconfig }),
+		).toEqual([]);
+		expect(await check('return { loud: 1 };', undefined, { 'tsconfig.json': tsconfig })).toEqual([
+			expect.objectContaining({ code: 'TS2322' }),
+		]);
+	});
+	it("uses the project's global declarations", async () => {
+		const root = await project({
+			'src/A.xph': server(
+				'{ a: string }',
+				"import { b } from 'untyped';\nreturn { a: BUILD + appDb.name + b };",
+				'{server.a}',
+			),
+			'types/build.d.ts': 'declare const BUILD: string;',
+			'types/db.d.ts': 'export {};\ndeclare global { var appDb: { name: string } }',
+			'types/untyped.d.ts': "declare module 'untyped' { export const b: string; }",
+			'types/module.d.ts': 'export const unrelated: string;',
+			'tsconfig.json':
+				'{"compilerOptions":{"strict":true,"module":"nodenext"},"include":["src","types"]}',
+		});
+		const rebuild = createBuilder(configOf(root));
+		const result = await rebuild();
+		expect(errors(result)).toEqual([]);
+		const file = join(root, 'types/build.d.ts');
+		expect(result.inputs).toContain(file);
+		expect(result.inputs).not.toContain(join(root, 'types/module.d.ts'));
+		await writeFile(file, 'declare const OTHER: string;');
+		expect(errors(await rebuild({ changed: [file] }))).toEqual([
+			expect.stringContaining("Cannot find name 'BUILD'"),
+		]);
+	});
+	it('keeps frontmatter types whose imports the tsconfig.json does not allow', async () => {
+		const root = await project({
+			'src/A.xph':
+				"---\nimport type { User } from '../lib/types';\nexport interface Props { user: User }\nexport interface Server { u: User }\n---\n<script is:server>\nconst bad: number = props.user.name;\nreturn { u: { name: bad } };\n</script>\n{server.u.name}",
+			// The types may come from further modules.
+			'lib/types.ts': "import type { Name } from './name';\nexport interface User { name: Name }",
+			'lib/name.ts': 'export type Name = string;',
+			'tsconfig.json': '{"compilerOptions":{"strict":true,"module":"nodenext"}}',
+		});
+		expect(errors(await build(configOf(root)))).toEqual([
+			"Type 'string' is not assignable to type 'number'.",
+			"Type 'number' is not assignable to type 'string'.",
+		]);
+	});
+	it.each([
+		['division after an increment', 'let i = 1;\nconst r = [i++ / 2, `/x/${i}`];'],
+		['a regular expression after a condition', 'if (props.name) /[`\'"]/.test(props.name);'],
+		['a regular expression after await', 'await /[`]/.test(props.name);'],
+		['a closing tag in a string', "const s = '</script>';"],
+		['a closing tag in a template literal', 'const s = `${`a`}\n</script>`;'],
+		['a closing tag in a substitution', "const s = `${'</script>'}`;"],
+		['a closing tag in a regular expression', 'const s = /[</script>]/;'],
+		['a closing tag in a line comment', 'const s = 1; // </script>'],
+		['a closing tag in a first line comment', '// </script>'],
+		['a closing tag in a comment', '/*\n</script> */'],
+	])('finds the end of a block with %s', async (_, code) => {
+		expect(await check(`${code}\nreturn { loud: props.name };`)).toEqual([]);
+	});
+	it('ends a block after a string that its line cuts off', async () => {
+		const diagnostics = await check("return { loud: 'a };");
+		expect(diagnostics[0]).toMatchObject({ code: 'TS1002' });
+		expect(diagnostics.map((d) => d.message).join()).not.toContain('server block.');
+	});
 	const importing = server(
 		'{ a: string }',
 		"import { a } from '../lib/x.ts';\nreturn { a };",
