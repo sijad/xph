@@ -1,6 +1,7 @@
 import { appendFileSync } from 'node:fs';
 // Minimal stdio PHP backend used to exercise the real bridge transport.
 let buffer = Buffer.alloc(0);
+let configurable = false;
 const documents = new Map();
 const send = (message) => {
 	const body = JSON.stringify({ jsonrpc: '2.0', ...message });
@@ -17,8 +18,17 @@ process.stdin.on('data', (chunk) => {
 		if (end < 0) return;
 		const length = Number(/Content-Length: (\d+)/.exec(buffer.subarray(0, end).toString())[1]);
 		if (buffer.length < end + 4 + length) return;
-		const { id, method, params } = JSON.parse(buffer.subarray(end + 4, end + 4 + length));
+		const { id, method, params, result } = JSON.parse(buffer.subarray(end + 4, end + 4 + length));
 		buffer = buffer.subarray(end + 4 + length);
+		// Like Intelephense, ask for settings only from a client that says it has them.
+		if (method === 'initialize') configurable = !!params.capabilities.workspace?.configuration;
+		if (method === 'initialized' && configurable && process.argv.includes('--log-settings'))
+			send({
+				id: 'settings',
+				method: 'workspace/configuration',
+				params: { items: [{ section: 'intelephense' }] },
+			});
+		if (id === 'settings') process.stderr.write(JSON.stringify(result));
 		if (method === 'initialize')
 			send({
 				id,

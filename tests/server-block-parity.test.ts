@@ -36,6 +36,8 @@ interface Case {
 	organize?: { block: string; expected: string };
 	/** An error in `bad` that the server finds without a build. */
 	error: { block: string; message: RegExp; at: string };
+	/** A block that is only valid with `settings` of the server, and the files it uses. */
+	settings?: { block: string; settings: Record<string, unknown>; files: Record<string, string> };
 }
 
 const cases: Record<'go' | 'rust' | 'php' | 'js', Case> = {
@@ -69,6 +71,14 @@ const cases: Record<'go' | 'rust' | 'php' | 'js', Case> = {
 				'  import (\n    "strings"\n  )\n\n  return Server{Length: float64(strings.Count(props.Title, "a"))}',
 		},
 		error: { block: '  return Server{Length: "a"}', message: /cannot use "a"/, at: '"a"' },
+		settings: {
+			block: '  import "app/lib"\n\n  return Server{Length: lib.Extra}',
+			settings: { gopls: { buildFlags: ['-tags=extra'] } },
+			files: {
+				'lib/lib.go': 'package lib\n',
+				'lib/extra.go': '//go:build extra\n\npackage lib\n\nconst Extra = 1.0\n',
+			},
+		},
 	},
 	rust: {
 		available: runs('cargo', '--version') && runs('rust-analyzer', '--version'),
@@ -95,6 +105,15 @@ const cases: Record<'go' | 'rust' | 'php' | 'js', Case> = {
 			expected: '  let var_name = 1 + 2;\n  let x = var_name;\n',
 		},
 		error: { block: '  Server { length: "a" }', message: /expected f64/, at: '"a"' },
+		settings: {
+			block: '  Server { length: crate::extra() }',
+			settings: { 'rust-analyzer': { cargo: { features: ['extra'] } } },
+			files: {
+				'Cargo.toml': `[package]\nname = "app"\nversion = "0.0.0"\nedition = "2024"\n\n[features]\nextra = []\n\n[dependencies]\nxph = { path = ${JSON.stringify(resolve('packages/xph-rust'))} }\n`,
+				'src/main.rs':
+					'mod views;\n\n#[cfg(feature = "extra")]\npub fn extra() -> f64 {\n    1.0\n}\n\n#[cfg(not(feature = "extra"))]\npub fn extra() -> bool {\n    true\n}\n\nfn main() {}\n',
+			},
+		},
 	},
 	php: {
 		available: exists('intelephense'),
@@ -119,6 +138,15 @@ const cases: Record<'go' | 'rust' | 'php' | 'js', Case> = {
 			block: "  return ['length' => $missing];",
 			message: /Undefined variable/,
 			at: '$missing',
+		},
+		settings: {
+			// Intelephense skips node_modules unless it is an include path.
+			block: "  return ['length' => \\Shared\\size()];",
+			settings: { intelephense: { environment: { includePaths: ['node_modules/shared'] } } },
+			files: {
+				'node_modules/shared/size.php':
+					'<?php\nnamespace Shared;\nfunction size(): int { return 1; }\n',
+			},
 		},
 	},
 	js: {
@@ -165,12 +193,17 @@ const remove = (root: string) =>
 const blockOf = (text: string) =>
 	text.slice(text.indexOf('<script is:server>\n') + 19, text.indexOf('\n</script>'));
 
-async function project(target: keyof typeof cases, block: string, built: boolean) {
+async function project(
+	target: keyof typeof cases,
+	block: string,
+	built: boolean,
+	extra: Record<string, string> = {},
+) {
 	const { config, files, valid } = cases[target];
 	const root = await mkdtemp(join(tmpdir(), `xph-parity-${target}-`));
 	const full = { target, root, srcDir: 'components', ...config };
 	const file = join(root, 'components', 'ui', 'Title.xph');
-	for (const [name, content] of Object.entries(files)) {
+	for (const [name, content] of Object.entries({ ...files, ...extra })) {
 		await mkdir(join(root, name, '..'), { recursive: true });
 		await writeFile(join(root, name), content);
 	}
@@ -352,6 +385,43 @@ for (const [name, testCase] of Object.entries(cases)) {
 				await remove(root);
 			}
 		}, 300_000);
+
+		it.skipIf(!testCase.settings)(
+			'are checked with the settings in xph.config.ts',
+			async () => {
+				const { block, settings, files } = testCase.settings!;
+				const { root, config } = await project(target, block, target === 'rust', files);
+				try {
+					const { root: _root, ...options } = config;
+					const check = async (extra: object) => {
+						const { languageServer } = (options as any)[target];
+						const own = { [target]: { languageServer: { ...languageServer, ...extra } } };
+						await writeFile(
+							join(root, 'xph.config.ts'),
+							`export default ${JSON.stringify({ ...options, ...own })};\n`,
+						);
+						const { stdout } = spawnSync(
+							process.execPath,
+							[resolve('packages/xph/dist/cli.js'), 'check', '--lsp', '--format=json'],
+							{ cwd: root, env, encoding: 'utf8' },
+						);
+						return JSON.parse(stdout);
+					};
+					expect((await check({})).ok).toBe(false);
+					expect(await check({ settings })).toMatchObject({ ok: true, diagnostics: [] });
+					// Intelephense takes none of its settings at initialization.
+					if (target === 'php') return;
+					const [initializationOptions] = Object.values(settings);
+					expect(await check({ initializationOptions })).toMatchObject({
+						ok: true,
+						diagnostics: [],
+					});
+				} finally {
+					await remove(root);
+				}
+			},
+			300_000,
+		);
 	});
 }
 

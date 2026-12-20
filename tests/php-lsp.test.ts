@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { position } from '../packages/xph/src/source.js';
+import { PHPClient } from '../packages/language-server/src/php.js';
 
 it('uses an editor-discovered PHP backend for formatting and diagnostics', async () => {
 	const messages: any[] = [];
@@ -395,5 +396,28 @@ it('keeps native and backend PHP diagnostics visible while newer checks are pend
 		expect(backendError(published(3).at(-1))).toBeUndefined();
 	} finally {
 		await server.handle({ id: 1, method: 'shutdown', params: {} });
+	}
+});
+
+it('gives the PHP backend its settings when it asks for them at startup', async () => {
+	const logged: string[] = [];
+	const intelephense = { environment: { includePaths: ['../runtime'] } };
+	const client = new PHPClient(
+		{
+			command: process.execPath,
+			args: [resolve('tests/fixtures/php-lsp.mjs'), '--log-settings'],
+			settings: { intelephense },
+		},
+		pathToFileURL(resolve('.')).href,
+		() => {},
+		(message) => logged.push(message),
+	);
+	try {
+		await client.start();
+		await expect
+			.poll(() => logged.join(''), { timeout: 5000 })
+			.toBe(JSON.stringify([intelephense]));
+	} finally {
+		client.dispose();
 	}
 });

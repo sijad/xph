@@ -227,6 +227,11 @@ export abstract class ProxyClient implements ServerLanguageClient {
 			rootUri: this.rootUri ?? null,
 			capabilities: {
 				...this.capabilities(),
+				// Servers ignore the settings they are sent unless they can ask for them.
+				workspace: {
+					...(this.capabilities().workspace as object | undefined),
+					configuration: true,
+				},
 				textDocument: {
 					...(this.capabilities().textDocument as object | undefined),
 					synchronization: { dynamicRegistration: false },
