@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { configFiles, findProjectConfig } from './project.js';
+import { xphCommand } from './cli.js';
 import { isComponent, languageIds, projectLanguage } from './languages.js';
 import { installedIntelephense } from './php.js';
 import { installedGopls } from './go.js';
@@ -100,14 +101,13 @@ export async function activate(context: vscode.ExtensionContext) {
 	output.appendLine(
 		`Starting xph with config: ${configFile || join(folder?.uri.fsPath ?? '.', 'xph.config.ts')}`,
 	);
-	const child = spawn(
-		configuration.get('executable', 'xph'),
-		['lsp', ...(configFile ? [configFile] : [])],
-		{
-			shell: false,
-			cwd: configFile ? dirname(configFile) : folder?.uri.fsPath,
-		},
-	);
+	const cwd = configFile ? dirname(configFile) : folder?.uri.fsPath;
+	const cli = xphCommand(configuration.get('executable'), cwd, folder?.uri.fsPath);
+	output.appendLine(`Using the CLI: ${[cli.command, ...cli.args].join(' ')}`);
+	const child = spawn(cli.command, [...cli.args, 'lsp', ...(configFile ? [configFile] : [])], {
+		shell: false,
+		cwd,
+	});
 	let seq = 0,
 		buffer = Buffer.alloc(0);
 	const pending = new Map<number, (value: unknown) => void>();
@@ -130,7 +130,9 @@ export async function activate(context: vscode.ExtensionContext) {
 	child.stderr.on('data', (d) => output.append(d.toString()));
 	child.on('error', (e) => {
 		output.appendLine(e.message);
-		vscode.window.showErrorMessage('Cannot start xph. Install xph and configure xph.executable.');
+		vscode.window.showErrorMessage(
+			'Cannot start xph. Install xph in your project, or set xph.executable.',
+		);
 	});
 	child.on('exit', () => {
 		for (const done of pending.values()) done(null);

@@ -74,6 +74,7 @@ jobs:
         id: crates-io
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      # The Visual Studio Marketplace's trusted publishing policy names this workflow file.
       - run: node scripts/release.mjs
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1,8 +1,24 @@
 {
 	"name": "xph-vscode",
 	"displayName": "xph",
-	"version": "0.2.0",
-	"description": "Typed JavaScript, PHP, Rust and Go component language support",
+	"version": "0.2.1",
+	"description": "Syntax highlighting, diagnostics, completion, navigation and formatting for xph components with PHP, Rust, Go and JavaScript server blocks",
+	"categories": [
+		"Formatters",
+		"Programming Languages"
+	],
+	"keywords": [
+		"go",
+		"javascript",
+		"jsx",
+		"php",
+		"rust",
+		"xph"
+	],
+	"homepage": "https://xph.js.org",
+	"bugs": {
+		"url": "https://github.com/sijad/xph/issues"
+	},
 	"license": "MIT",
 	"repository": {
 		"type": "git",
@@ -12,6 +28,7 @@
 	"publisher": "xph",
 	"files": [
 		"dist",
+		"icon.png",
 		"language-configuration.json",
 		"syntaxes"
 	],
@@ -62,7 +79,7 @@
 				"xph.executable": {
 					"type": "string",
 					"default": "xph",
-					"description": "Path to the xph CLI"
+					"description": "Path to the xph CLI. By default, the xph installed in the project is used, else xph on PATH. Reload the window after changing this setting."
 				},
 				"xph.php.autoDetect": {
 					"type": "boolean",
@@ -149,6 +166,11 @@
 		"onLanguage:xph-js",
 		"onLanguage:xph-rust"
 	],
+	"icon": "icon.png",
+	"galleryBanner": {
+		"color": "#242820",
+		"theme": "dark"
+	},
 	"engines": {
 		"vscode": "^1.85.0"
 	}

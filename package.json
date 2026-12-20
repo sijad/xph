@@ -25,6 +25,7 @@
 	"devDependencies": {
 		"@inertiajs/react": "^3.11.0",
 		"@types/node": "^26.6.5",
+		"@vscode/vsce": "^4.1.1",
 		"entities": "^8.1.0",
 		"fflate": "^0.8.3",
 		"oxc-transform": "^0.161.0",
