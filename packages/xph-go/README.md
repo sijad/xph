@@ -12,4 +12,4 @@ go get github.com/sijad/xph/packages/xph-go
 See the [Go guide](https://github.com/sijad/xph/blob/main/docs/go.md).
 
 Versions are tags of this repository named `packages/xph-go/vX.Y.Z`, matching the `xph` npm
-package that generates the code.
+package that generates the code. Releasing that package creates the tag.

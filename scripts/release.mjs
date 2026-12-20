@@ -7,8 +7,9 @@ import { execFileSync } from 'node:child_process';
 // Order matters: xph-wordpress and prettier-plugin-xph peer on xph.
 // The Rust runtime (packages/xph-rust) is published to crates.io the same way, when its
 // Cargo.toml version is not there yet, and tagged `xph-rust@X.Y.Z`, since `xph@` is npm's.
-// The Go runtime (packages/xph-go) is not published here: Go fetches it from this repository, so
-// a version is a `packages/xph-go/vX.Y.Z` tag on the commit to release.
+// The Go runtime (packages/xph-go) has no registry: Go fetches it from this repository, so a
+// version is a `packages/xph-go/vX.Y.Z` tag. It follows the version of the xph npm package. Go's
+// proxy keeps a version forever, so an existing tag is never moved.
 const root = resolve(import.meta.dirname, '..');
 const packages = ['xph', 'xph-wordpress', 'prettier-plugin-xph'];
 const dryRun = process.argv.includes('--dry-run');
@@ -90,6 +91,23 @@ try {
 				...(crateVersion.includes('-') ? ['--prerelease'] : []),
 				'--latest=false',
 			]);
+	}
+
+	const { version } = JSON.parse(
+		await readFile(join(root, 'packages', 'xph', 'package.json'), 'utf8'),
+	);
+	const goTag = `packages/xph-go/v${version}`;
+	// Ask GitHub: CI's shallow checkout has no tags.
+	const tagged = execFileSync('git', ['ls-remote', '--tags', 'origin', `refs/tags/${goTag}`], {
+		cwd: root,
+		encoding: 'utf8',
+	}).trim();
+	if (tagged) {
+		console.log(`${goTag} is already tagged, skipping.`);
+	} else {
+		console.log(`Releasing ${goTag}${dryRun ? ' (dry run)' : ''}`);
+		if (!dryRun)
+			release(goTag, [...(version.includes('-') ? ['--prerelease'] : []), '--latest=false']);
 	}
 } finally {
 	await rm(dir, { recursive: true, force: true });
