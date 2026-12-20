@@ -14,9 +14,9 @@ export interface Server {
 ---
 
 <script is:server>
-	return Server{
-		ItemCount: float64(len(props.Items)),
-	}
+  return Server{
+    ItemCount: float64(len(props.Items)),
+  }
 </script>
 
 <main>
