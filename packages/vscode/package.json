@@ -1,8 +1,24 @@
 {
 	"name": "xph-vscode",
 	"displayName": "xph",
-	"version": "0.1.1",
-	"description": "Typed PHP component language support",
+	"version": "0.2.1",
+	"description": "Syntax highlighting, diagnostics, completion, navigation and formatting for xph components with PHP, Rust, Go and JavaScript server blocks",
+	"categories": [
+		"Formatters",
+		"Programming Languages"
+	],
+	"keywords": [
+		"go",
+		"javascript",
+		"jsx",
+		"php",
+		"rust",
+		"xph"
+	],
+	"homepage": "https://xph.js.org",
+	"bugs": {
+		"url": "https://github.com/sijad/xph/issues"
+	},
 	"license": "MIT",
 	"repository": {
 		"type": "git",
@@ -12,12 +28,13 @@
 	"publisher": "xph",
 	"files": [
 		"dist",
+		"icon.png",
 		"language-configuration.json",
 		"syntaxes"
 	],
 	"main": "./dist/extension.js",
 	"scripts": {
-		"build": "rolldown src/extension.ts --platform node --format cjs --external vscode --file dist/extension.js"
+		"build": "rolldown src/extension.ts --platform node --format cjs --external vscode --file dist/extension.js && node ../../scripts/grammars.mjs"
 	},
 	"devDependencies": {
 		"@types/vscode": "~1.85.0"
@@ -33,6 +50,27 @@
 					".xph"
 				],
 				"configuration": "./language-configuration.json"
+			},
+			{
+				"id": "xph-rust",
+				"aliases": [
+					"xph (Rust)"
+				],
+				"configuration": "./language-configuration.json"
+			},
+			{
+				"id": "xph-go",
+				"aliases": [
+					"xph (Go)"
+				],
+				"configuration": "./language-configuration.json"
+			},
+			{
+				"id": "xph-js",
+				"aliases": [
+					"xph (JavaScript)"
+				],
+				"configuration": "./language-configuration.json"
 			}
 		],
 		"configuration": {
@@ -41,7 +79,7 @@
 				"xph.executable": {
 					"type": "string",
 					"default": "xph",
-					"description": "Path to the xph CLI"
+					"description": "Path to the xph CLI. By default, the xph installed in the project is used, else xph on PATH. Reload the window after changing this setting."
 				},
 				"xph.php.autoDetect": {
 					"type": "boolean",
@@ -75,12 +113,64 @@
 					"source.css.scss": "scss",
 					"source.css.less": "less"
 				}
+			},
+			{
+				"language": "xph-rust",
+				"scopeName": "source.xph-rust",
+				"path": "./dist/xph-rust.tmLanguage.json",
+				"embeddedLanguages": {
+					"source.rust": "rust",
+					"source.ts": "typescript",
+					"source.tsx": "typescriptreact",
+					"source.js": "javascript",
+					"source.json": "json",
+					"source.css": "css",
+					"source.css.scss": "scss",
+					"source.css.less": "less"
+				}
+			},
+			{
+				"language": "xph-go",
+				"scopeName": "source.xph-go",
+				"path": "./dist/xph-go.tmLanguage.json",
+				"embeddedLanguages": {
+					"source.go": "go",
+					"source.ts": "typescript",
+					"source.tsx": "typescriptreact",
+					"source.js": "javascript",
+					"source.json": "json",
+					"source.css": "css",
+					"source.css.scss": "scss",
+					"source.css.less": "less"
+				}
+			},
+			{
+				"language": "xph-js",
+				"scopeName": "source.xph-js",
+				"path": "./dist/xph-js.tmLanguage.json",
+				"embeddedLanguages": {
+					"source.ts": "typescript",
+					"source.tsx": "typescriptreact",
+					"source.js": "javascript",
+					"source.json": "json",
+					"source.css": "css",
+					"source.css.scss": "scss",
+					"source.css.less": "less"
+				}
 			}
 		]
 	},
 	"activationEvents": [
-		"onLanguage:xph"
+		"onLanguage:xph",
+		"onLanguage:xph-go",
+		"onLanguage:xph-js",
+		"onLanguage:xph-rust"
 	],
+	"icon": "icon.png",
+	"galleryBanner": {
+		"color": "#242820",
+		"theme": "dark"
+	},
 	"engines": {
 		"vscode": "^1.85.0"
 	}

@@ -1,0 +1,35 @@
+---
+import Card from "./Card.xph";
+
+export interface Props {
+  title: string;
+  items: string[];
+}
+
+export interface Server {
+  visits: number;
+}
+---
+
+<script is:server>
+  import { countVisit } from "../lib/visits.ts";
+
+  return { visits: await countVisit() };
+</script>
+
+<main>
+  <Card title={props.title}>
+    <ul>
+      {props.items.map((item) => <li>{item}</li>)}
+    </ul>
+  </Card>
+  <footer>Visits: {server.visits}</footer>
+</main>
+
+<style>
+  main {
+    max-width: 40rem;
+    margin: 3rem auto;
+    font-family: system-ui, sans-serif;
+  }
+</style>

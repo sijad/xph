@@ -103,7 +103,7 @@ export function htmlContext(
 	uri: string,
 	source: string,
 	offset: number,
-	serverBlock?: ServerBlockLanguage,
+	serverBlock: ServerBlockLanguage,
 ) {
 	const frontmatter = /^---[^\S\r\n]*\r?\n[\s\S]*?^---[^\S\r\n]*(?:\r?\n|$)/m.exec(source);
 	const frontEnd = frontmatter?.index === 0 ? frontmatter[0].length : 0;

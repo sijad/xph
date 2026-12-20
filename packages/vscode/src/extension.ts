@@ -1,8 +1,11 @@
 // VS Code supplies this module in the extension host.
 import * as vscode from 'vscode';
 import { spawn } from 'node:child_process';
-import { dirname, join } from 'node:path';
-import { findProjectConfig } from './project.js';
+import { readFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+import { configFiles, findProjectConfig } from './project.js';
+import { xphCommand } from './cli.js';
+import { isComponent, languageIds, projectLanguage } from './languages.js';
 import { installedIntelephense } from './php.js';
 import { installedGopls } from './go.js';
 import { installedRustAnalyzer } from './rust.js';
@@ -28,6 +31,9 @@ interface LspCompletionItem {
 	insertTextFormat?: number;
 	textEdit?: { newText: string; range?: LspRange; insert?: LspRange; replace?: LspRange };
 	additionalTextEdits?: LspTextEdit[];
+	labelDetails?: { detail?: string; description?: string };
+	/** Set when the server has more to say about the item. */
+	data?: unknown;
 }
 interface LspCodeAction {
 	title: string;
@@ -48,14 +54,19 @@ const toRange = (r: LspRange) =>
 	new vscode.Range(r.start.line, r.start.character, r.end.line, r.end.character);
 const toEdit = (edit: LspTextEdit) => new vscode.TextEdit(toRange(edit.range), edit.newText);
 
+const toDocumentation = (documentation: LspCompletionItem['documentation']) =>
+	typeof documentation === 'string'
+		? documentation
+		: documentation && new vscode.MarkdownString(documentation.value);
+
 export async function activate(context: vscode.ExtensionContext) {
 	const output = vscode.window.createOutputChannel('xph'),
 		diagnostics = vscode.languages.createDiagnosticCollection('xph');
 	const activeDocument = vscode.window.activeTextEditor?.document;
 	const active =
-		activeDocument?.languageId === 'xph'
+		activeDocument && isComponent(activeDocument)
 			? activeDocument
-			: vscode.workspace.textDocuments.find((document) => document.languageId === 'xph');
+			: vscode.workspace.textDocuments.find(isComponent);
 	const folder =
 		(active && vscode.workspace.getWorkspaceFolder(active.uri)) ??
 		vscode.workspace.workspaceFolders?.[0];
@@ -76,21 +87,47 @@ export async function activate(context: vscode.ExtensionContext) {
 				'Multiple xph projects found. Open a .xph file in the project you want and reload the window.',
 			);
 	}
+	/** Switch a component to the language of its project's target, for its server block's colors. */
+	const setLanguage = async (document: vscode.TextDocument) => {
+		if (!['file', 'git'].includes(document.uri.scheme)) return;
+		const path = document.uri.fsPath;
+		const config =
+			findProjectConfig(path, vscode.workspace.getWorkspaceFolder(document.uri)?.uri.fsPath) ??
+			configFile;
+		const text = config && (await readFile(config, 'utf8').catch(() => undefined));
+		if (text === undefined || text === '' || document.isClosed) return;
+		const language = projectLanguage(text);
+		if (document.languageId !== language)
+			await vscode.languages.setTextDocumentLanguage(document, language);
+	};
+	// Only `xph` is automatic: another id is this function's choice, or the user's.
+	const detectLanguage = (document: vscode.TextDocument) => {
+		if (document.languageId === 'xph')
+			setLanguage(document).catch((error) => output.appendLine(String(error)));
+	};
+	vscode.workspace.textDocuments.forEach(detectLanguage);
 	output.appendLine(
 		`Starting xph with config: ${configFile || join(folder?.uri.fsPath ?? '.', 'xph.config.ts')}`,
 	);
-	const child = spawn(
-		configuration.get('executable', 'xph'),
-		['lsp', ...(configFile ? [configFile] : [])],
-		{
-			shell: false,
-			cwd: configFile ? dirname(configFile) : folder?.uri.fsPath,
-		},
-	);
+	const cwd = configFile ? dirname(configFile) : folder?.uri.fsPath;
+	const cli = xphCommand(configuration.get('executable'), cwd, folder?.uri.fsPath);
+	output.appendLine(`Using the CLI: ${[cli.command, ...cli.args].join(' ')}`);
+	const child = spawn(cli.command, [...cli.args, 'lsp', ...(configFile ? [configFile] : [])], {
+		shell: false,
+		cwd,
+	});
 	let seq = 0,
 		buffer = Buffer.alloc(0);
 	const pending = new Map<number, (value: unknown) => void>();
+	let stopped = false;
+	/** Answer what waits for the server, which would otherwise show as loading forever. */
+	const stop = () => {
+		stopped = true;
+		for (const done of pending.values()) done(null);
+		pending.clear();
+	};
 	const send = (method: string, params: unknown, id?: number) => {
+		if (stopped) return;
 		const body = JSON.stringify({
 			jsonrpc: '2.0',
 			method,
@@ -99,22 +136,26 @@ export async function activate(context: vscode.ExtensionContext) {
 		});
 		child.stdin.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
 	};
-	// Results are trusted to match the LSP method's result type; null when the server exits.
+	// Results are trusted to match the LSP method's result type; null when the server is not running.
 	const request = <T>(method: string, params: unknown) =>
 		new Promise<T | null>((resolve) => {
+			if (stopped) return resolve(null);
 			const id = ++seq;
 			pending.set(id, resolve as (value: unknown) => void);
 			send(method, params, id);
 		});
 	child.stderr.on('data', (d) => output.append(d.toString()));
+	// Writing to a server that failed to start or exited; `error` and `exit` report it.
+	child.stdin.on('error', () => {});
+	// A process that cannot be spawned emits this without `exit`.
 	child.on('error', (e) => {
+		stop();
 		output.appendLine(e.message);
-		vscode.window.showErrorMessage('Cannot start xph. Install xph and configure xph.executable.');
+		vscode.window.showErrorMessage(
+			'Cannot start xph. Install xph in your project, or set xph.executable.',
+		);
 	});
-	child.on('exit', () => {
-		for (const done of pending.values()) done(null);
-		pending.clear();
-	});
+	child.on('exit', stop);
 	child.stdout.on('data', (chunk: Buffer) => {
 		buffer = Buffer.concat([buffer, chunk]);
 		while (true) {
@@ -148,7 +189,7 @@ export async function activate(context: vscode.ExtensionContext) {
 		}
 	});
 	const open = (d: vscode.TextDocument) => {
-		if (d.languageId === 'xph')
+		if (isComponent(d))
 			send('textDocument/didOpen', {
 				textDocument: {
 					uri: d.uri.toString(),
@@ -218,16 +259,19 @@ export async function activate(context: vscode.ExtensionContext) {
 		textDocument: { uri: doc.uri.toString() },
 		position: { line: pos.line, character: pos.character },
 	});
+	/** What the server sent for each item, to resolve it. */
+	const completions = new WeakMap<vscode.CompletionItem, LspCompletionItem>();
 	context.subscriptions.push(
 		output,
 		diagnostics,
 		{ dispose: () => child.kill() },
 		vscode.workspace.onDidOpenTextDocument(async (d) => {
+			detectLanguage(d);
 			await ready;
 			open(d);
 		}),
 		vscode.workspace.onDidChangeTextDocument((e) => {
-			if (e.document.languageId === 'xph')
+			if (isComponent(e.document))
 				send('textDocument/didChange', {
 					textDocument: { uri: e.document.uri.toString(), version: e.document.version },
 					contentChanges: [{ text: e.document.getText() }],
@@ -237,26 +281,32 @@ export async function activate(context: vscode.ExtensionContext) {
 			send('textDocument/didClose', { textDocument: { uri: d.uri.toString() } }),
 		),
 		vscode.languages.registerCompletionItemProvider(
-			'xph',
+			languageIds,
 			{
+				async resolveCompletionItem(item) {
+					const unresolved = completions.get(item);
+					if (!unresolved?.data) return item;
+					const resolved = await request<LspCompletionItem>('completionItem/resolve', unresolved);
+					if (!resolved) return item;
+					item.detail = resolved.detail ?? item.detail;
+					item.documentation = toDocumentation(resolved.documentation) ?? item.documentation;
+					item.additionalTextEdits =
+						resolved.additionalTextEdits?.map(toEdit) ?? item.additionalTextEdits;
+					return item;
+				},
 				async provideCompletionItems(d, p) {
 					await ready;
-					const r = await request<{ items?: LspCompletionItem[] }>(
+					const r = await request<{ isIncomplete?: boolean; items?: LspCompletionItem[] }>(
 						'textDocument/completion',
 						params(d, p),
 					);
-					return r?.items?.map((i) => {
+					const items = r?.items?.map((i) => {
 						const item = new vscode.CompletionItem(
-							i.label,
+							i.labelDetails ? { label: i.label, ...i.labelDetails } : i.label,
 							i.kind ? i.kind - 1 : vscode.CompletionItemKind.Property,
 						);
 						item.detail = i.detail;
-						item.documentation =
-							typeof i.documentation === 'string'
-								? i.documentation
-								: i.documentation
-									? new vscode.MarkdownString(i.documentation.value)
-									: undefined;
+						item.documentation = toDocumentation(i.documentation);
 						item.sortText = i.sortText;
 						item.filterText = i.filterText;
 						const text = i.textEdit?.newText ?? i.insertText ?? i.label;
@@ -269,8 +319,10 @@ export async function activate(context: vscode.ExtensionContext) {
 										replacing: toRange(i.textEdit.replace!),
 									};
 						item.additionalTextEdits = i.additionalTextEdits?.map(toEdit);
+						completions.set(item, i);
 						return item;
 					});
+					return items && new vscode.CompletionList(items, r?.isIncomplete);
 				},
 			},
 			'.',
@@ -284,7 +336,7 @@ export async function activate(context: vscode.ExtensionContext) {
 			"'",
 			'=',
 		),
-		vscode.languages.registerDocumentFormattingEditProvider('xph', {
+		vscode.languages.registerDocumentFormattingEditProvider(languageIds, {
 			async provideDocumentFormattingEdits(document, options) {
 				await ready;
 				const version = document.version;
@@ -297,7 +349,7 @@ export async function activate(context: vscode.ExtensionContext) {
 			},
 		}),
 		vscode.languages.registerCodeActionsProvider(
-			'xph',
+			languageIds,
 			{
 				async provideCodeActions(document, range, context) {
 					await ready;
@@ -332,11 +384,13 @@ export async function activate(context: vscode.ExtensionContext) {
 			{
 				providedCodeActionKinds: [
 					vscode.CodeActionKind.QuickFix,
+					vscode.CodeActionKind.Refactor,
 					vscode.CodeActionKind.SourceFixAll,
+					vscode.CodeActionKind.SourceOrganizeImports,
 				],
 			},
 		),
-		vscode.languages.registerHoverProvider('xph', {
+		vscode.languages.registerHoverProvider(languageIds, {
 			async provideHover(d, p) {
 				await ready;
 				const r = await request<{ contents: LspMarkup | LspMarkup[] }>(
@@ -355,7 +409,7 @@ export async function activate(context: vscode.ExtensionContext) {
 				return new vscode.Hover(contents);
 			},
 		}),
-		vscode.languages.registerDefinitionProvider('xph', {
+		vscode.languages.registerDefinitionProvider(languageIds, {
 			async provideDefinition(d, p) {
 				await ready;
 				const r = await request<LspLocation | LspLocation[]>(
@@ -374,11 +428,19 @@ export async function activate(context: vscode.ExtensionContext) {
 			},
 		}),
 	);
-	// PHP files reach the PHP language server xph runs, such as a regenerated acf.generated.php;
+	// PHP, Rust and Go files reach the language server xph runs, such as a regenerated
+	// acf.generated.php or a rebuilt view;
 	// TypeScript files can declare types components import, such as ACF groups.
-	const watcher = vscode.workspace.createFileSystemWatcher('**/*.{xph,php,ts,mts,cts,tsx}');
-	const changed = (type: number) => (uri: vscode.Uri) =>
+	const watcher = vscode.workspace.createFileSystemWatcher(
+		'**/{*.xph,*.php,*.rs,*.go,*.ts,*.mts,*.cts,*.tsx,*.js,*.mjs,*.cjs,go.mod,go.sum,Cargo.toml,Cargo.lock,tsconfig.json}',
+	);
+	const changed = (type: number) => (uri: vscode.Uri) => {
 		send('workspace/didChangeWatchedFiles', { changes: [{ uri: uri.toString(), type }] });
+		// The project's target may have changed.
+		if (configFiles.includes(basename(uri.fsPath)))
+			for (const document of vscode.workspace.textDocuments.filter(isComponent))
+				setLanguage(document).catch((error) => output.appendLine(String(error)));
+	};
 	watcher.onDidCreate(changed(1));
 	watcher.onDidChange(changed(2));
 	watcher.onDidDelete(changed(3));

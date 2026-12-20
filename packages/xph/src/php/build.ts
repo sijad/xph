@@ -26,7 +26,7 @@ export async function writePHP({
 			const key = id(file),
 				target = 'components/' + key + '.php';
 			await mkdir(dirname(join(stage, target)), { recursive: true });
-			await writeFile(join(stage, target), result.php);
+			await writeFile(join(stage, target), result.php ?? '');
 			for (const asset of result.assets)
 				await writeFile(join(stage, 'assets', asset.filename), asset.content);
 			manifest[key] = {

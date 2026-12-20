@@ -1,0 +1,15 @@
+{
+	"name": "xph-example-basic-go",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "xph build",
+		"dev": "xph dev",
+		"check": "xph check",
+		"start": "xph build && go run .",
+		"print": "xph build && go run . -print"
+	},
+	"dependencies": {
+		"xph": "workspace:^"
+	}
+}

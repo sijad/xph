@@ -1,4 +1,5 @@
 import { afterEach, expect, it } from 'vitest';
+import { compile } from './fixtures/php.js';
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,7 +8,6 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { acfFile } from '../packages/xph-wordpress/src/acf-registration.js';
 import { build } from '../packages/xph-wordpress/src/build.js';
-import { compile } from '../packages/xph/src/index.js';
 const exec = promisify(execFile);
 const acfModule = JSON.stringify(
 	fileURLToPath(new URL('../packages/xph-wordpress/src/acf.ts', import.meta.url)),

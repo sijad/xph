@@ -3,7 +3,7 @@
 	"ignorePatterns": [
 		"**/node_modules/**",
 		"**/dist/**",
-		"examples/go-basic/views/**",
+		"examples/basic-go/views/**",
 		"**/__snapshots__/**"
 	],
 	"categories": { "correctness": "error" },

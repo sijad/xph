@@ -206,6 +206,16 @@ return Server{
 	Label:  func(name string, n float64) string { return name + "#" + xph.NumberText(n) },
 }
 </script>`,
+	js: `<script is:server>
+// "</script>" in a string does not end the block, nor in a template literal or a regular expression.
+const closing: RegExp = /["'\`]/;
+const text = \`\${\`</script>\`} \${{ a: '</script>' }.a}\`;
+return {
+	upper: closing.test(text) ? '' : props.name.toUpperCase(),
+	double: (x) => x * 2,
+	label: (name, n) => \`\${name}#\${n}\`,
+};
+</script>`,
 };
 export const svg = `<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="100" viewBox="0 0 24 24"><path d="M0 0h24v24z" /></svg>`;
 

@@ -24,8 +24,14 @@ export const SOURCE_TOKEN = '__xph_source__';
  * Split the leading `import` declarations off a Go server block: Go only allows imports at
  * the top of a file. The imports are replaced by blank space, so line numbers stay the same.
  */
-export function splitImports(code: string): { imports: string[]; code: string } {
+export function splitImports(code: string): {
+	imports: string[];
+	/** Where each of `imports` is in the block. */
+	spans: { start: number; end: number }[];
+	code: string;
+} {
 	const imports: string[] = [];
+	const spans: { start: number; end: number }[] = [];
 	let i = 0;
 	let out = '';
 	const blank = (text: string) => text.replace(/[^\n]/g, ' ');
@@ -70,9 +76,10 @@ export function splitImports(code: string): { imports: string[]; code: string } 
 				const found = spec();
 				if (!found) {
 					i = from;
-					return { imports, code: out + code.slice(i) };
+					return { imports, spans, code: out + code.slice(i) };
 				}
 				imports.push(found);
+				spans.push({ start: i - found.length, end: i });
 				while (code[i] === ';' || code[i] === ' ' || code[i] === '\t') i++;
 			}
 		} else {
@@ -82,11 +89,12 @@ export function splitImports(code: string): { imports: string[]; code: string } 
 				break;
 			}
 			imports.push(found);
+			spans.push({ start: i - found.length, end: i });
 		}
 		while (code[i] === ';') i++;
 		out += blank(code.slice(from, i));
 	}
-	return { imports, code: out + code.slice(i) };
+	return { imports, spans, code: out + code.slice(i) };
 }
 
 /** The path of an import spec, such as `time` for `t "time"`. */
@@ -408,7 +416,7 @@ export function emitGo(
 	flush();
 
 	// The file.
-	const split = block ? splitImports(block.code) : { imports: [], code: '' };
+	const split = block ? splitImports(block.code) : { imports: [], spans: [], code: '' };
 	const imports = [`xph ${goString(RUNTIME)}`];
 	for (const spec of split.imports) {
 		// The runtime is already imported as xph.

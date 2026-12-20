@@ -1,10 +1,9 @@
 import { it, expect } from 'vitest';
+import { compile, createBuilder } from './fixtures/php.js';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { compile } from '../packages/xph/src/compiler.js';
-import { createBuilder } from '../packages/xph/src/build.js';
 import { definition, templateDefinition } from '../packages/xph-wordpress/src/metadata.js';
 
 it('renders imported SVG components with attributes, expressions, and refreshed file contents', async () => {
@@ -20,7 +19,7 @@ it('renders imported SVG components with attributes, expressions, and refreshed 
 				join(root, 'src/logo.svg'),
 				`<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="100" viewBox="0 0 24 24"><path fill="${fill}" d="M0 0h24v24z" /></svg>`,
 			);
-			const result = await build({ skipPhpCheck: true });
+			const result = await build();
 			expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
 			expect(await definition(filename)).toBeUndefined();
 			expect(await templateDefinition(filename)).toEqual({ name: 'SVG Page' });

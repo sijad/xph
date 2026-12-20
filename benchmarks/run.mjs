@@ -155,8 +155,10 @@ try {
 	const compilation = {};
 	const rustCompilation = {};
 	const goCompilation = {};
+	const jsCompilation = {};
 	for (const fixture of fixtures) {
 		const options = {
+			target: 'php',
 			debug: false,
 			filename: resolve(directory, `${fixture.name}.xph`),
 		};
@@ -205,6 +207,16 @@ try {
 		const goTimes = [];
 		for (let s = 0; s < samples; s++) goTimes.push(await measure(compileGo, iterations));
 		goCompilation[fixture.name] = goTimes;
+		const jsOptions = { ...options, target: 'js' };
+		const compileJS = async () => {
+			const result = await compile(fixture.xph, jsOptions);
+			if (result.diagnostics.some((d) => d.severity === 'error'))
+				throw new Error(JSON.stringify(result.diagnostics));
+		};
+		for (let i = 0; i < 10; i++) await compileJS();
+		const jsTimes = [];
+		for (let s = 0; s < samples; s++) jsTimes.push(await measure(compileJS, iterations));
+		jsCompilation[fixture.name] = jsTimes;
 	}
 	// Inertia: one SSR bundle of every page, built once as an SSR server would be.
 	const workspace = resolve(root, '..');
@@ -222,19 +234,33 @@ const app = await createInertiaApp({ resolve: (name) => pages[name] });
 export const render = (page) => app(page, renderToString);
 export { default as createServer } from '@inertiajs/react/server';`,
 	);
-	await bundle({
-		input: ssrEntry,
-		// The fixtures live in a temporary directory; packages come from the workspace.
-		resolve: { modules: ['node_modules', join(workspace, 'node_modules')] },
-		platform: 'node',
-		transform: {
-			jsx: { runtime: 'automatic' },
-			define: { 'process.env.NODE_ENV': '"production"' },
-		},
-		logLevel: 'silent',
-		// Rolldown gives bundled CommonJS (react-dom/server) a `require` for Node built-ins.
-		output: { file: ssrFile, format: 'esm', codeSplitting: false },
-	});
+	// The same pages rendered by React alone, for the JavaScript benchmark.
+	const reactFile = join(directory, 'react-ssr.mjs');
+	const reactEntry = join(directory, 'react-entry.jsx');
+	await writeFile(
+		reactEntry,
+		`import { createElement } from 'react';
+import { renderToString } from 'react-dom/server';
+${fixtures.map((f, i) => `import Page${i} from ${JSON.stringify(join(directory, `${f.name}.jsx`))};`).join('\n')}
+const pages = { ${fixtures.map((f, i) => `${JSON.stringify(f.name)}: Page${i}`).join(', ')} };
+export const render = (name, props) => renderToString(createElement(pages[name], props));`,
+	);
+	const bundleReact = (input, file) =>
+		bundle({
+			input,
+			// The fixtures live in a temporary directory; packages come from the workspace.
+			resolve: { modules: ['node_modules', join(workspace, 'node_modules')] },
+			platform: 'node',
+			transform: {
+				jsx: { runtime: 'automatic' },
+				define: { 'process.env.NODE_ENV': '"production"' },
+			},
+			logLevel: 'silent',
+			// Rolldown gives bundled CommonJS (react-dom/server) a `require` for Node built-ins.
+			output: { file, format: 'esm', codeSplitting: false },
+		});
+	await bundleReact(ssrEntry, ssrFile);
+	await bundleReact(reactEntry, reactFile);
 	// Inertia's compilation is the JSX transform. Its rendering is timed from PHP, Rust and Go,
 	// each posting pages to the SSR server as Laravel, Laravel for Rust and Laravel Go do.
 	const inertiaCompilation = {};
@@ -333,6 +359,39 @@ export { default as createServer } from '@inertiajs/react/server';`,
 			{ encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 },
 		),
 	);
+	// JavaScript: build the fixtures with the JavaScript target and render them in a fresh process.
+	await mkdir(join(directory, 'js'));
+	for (const fixture of fixtures)
+		await writeFile(join(directory, 'js', `${fixture.name}.xph`), fixture.xph);
+	// The output is ES modules.
+	await writeFile(join(directory, 'package.json'), '{"type":"module"}');
+	const jsBuild = await buildXph({
+		target: 'js',
+		root: directory,
+		srcDir: 'js',
+		outDir: 'js-views',
+		debug: false,
+	});
+	if (jsBuild.diagnostics.some((d) => d.severity === 'error'))
+		throw new Error(JSON.stringify(jsBuild.diagnostics));
+	await writeFile(
+		join(directory, 'js-fixtures.json'),
+		JSON.stringify(fixtures.map(({ name, data }) => ({ name, data }))),
+	);
+	const js = JSON.parse(
+		execFileSync(
+			process.execPath,
+			[
+				join(root, 'js.mjs'),
+				join(directory, 'js-views'),
+				reactFile,
+				join(directory, 'js-fixtures.json'),
+				String(samples),
+				String(renders),
+			],
+			{ encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 },
+		),
+	);
 	const lock = await readFile(join(rustCrate, 'Cargo.lock'), 'utf8');
 	const crateVersion = (crate) =>
 		lock.match(new RegExp(`name = "${crate}"\\nversion = "([^"]+)"`))?.[1];
@@ -400,6 +459,8 @@ export { default as createServer } from '@inertiajs/react/server';`,
 				minijinja: rust[f.name].compile.minijinja,
 				'xph-go': goCompilation[f.name],
 				'go-template': goResults[f.name].compile.template,
+				'xph-js': jsCompilation[f.name],
+				react: inertiaCompilation[f.name],
 			},
 			render: {
 				...php.results[f.name].render,
@@ -409,6 +470,8 @@ export { default as createServer } from '@inertiajs/react/server';`,
 				'xph-go': goResults[f.name].render.xph,
 				'go-template': goResults[f.name].render.template,
 				'inertia-go': goResults[f.name].render.inertia,
+				'xph-js': js[f.name].render.xph,
+				react: js[f.name].render.react,
 			},
 		})),
 	};
@@ -425,6 +488,8 @@ export { default as createServer } from '@inertiajs/react/server';`,
 				.replaceAll('&#39;', '&#039;')
 				.replaceAll('&#34;', '&quot;'),
 			'inertia-go': goResults[f.name].html.inertia.replaceAll('&#x27;', '&#039;'),
+			'xph-js': js[f.name].html.xph.trim(),
+			react: js[f.name].html.react.replaceAll('&#x27;', '&#039;'),
 		};
 		for (const [engine, actual] of Object.entries(outputs))
 			if (actual !== expected)
@@ -462,6 +527,13 @@ export { default as createServer } from '@inertiajs/react/server';`,
 				['Inertia', 'inertia-go'],
 			],
 		},
+		{
+			title: 'JavaScript',
+			engines: [
+				['xph', 'xph-js'],
+				['React', 'react'],
+			],
+		},
 	];
 	const table = (stage, engines) => {
 		engines = engines.filter(([, key]) => results.fixtures[0][stage][key]);
@@ -496,7 +568,7 @@ export { default as createServer } from '@inertiajs/react/server';`,
 	console.log(tables);
 	const output = resolve(process.env.BENCH_OUTPUT ?? join(root, 'results.json'));
 	const environment = results.environment;
-	const readme = `# xph vs Blade, Twig, MiniJinja, html/template and Inertia
+	const readme = `# xph vs Blade, Twig, MiniJinja, html/template, Inertia and React
 
 Median microseconds per operation; lower is better. Percentages show the fastest engine’s reduction in time relative to each other engine.
 
@@ -521,6 +593,11 @@ The Go tables are for Laravel Go:
 - xph uses the Go target, rendering typed props. Its compilation is xph's code generation with TypeScript checks; the Go compiler builds the generated package once per build and is not included.
 - html/template is the engine behind Laravel Go's views, rendering the same typed props; Laravel Go's template helpers are not used. Its compilation is parsing the template; escaping is analyzed once, on the first render.
 - Inertia is Laravel Go's \`go.laravel.com/inertia\`, the default for its starter's pages, with server-side rendering turned on (\`INERTIA_SSR=true\`). Each render is a request through a Laravel Go application whose only middleware is Inertia's: it builds the page, posts it to Inertia's Node SSR server for the same React pages over localhost HTTP, and renders an \`html/template\` root view around the result. It has no compilation step of its own.
+
+The JavaScript tables compare code that runs in one Node.js process, without HTTP:
+
+- xph uses the JavaScript target. Rendering is asynchronous, so each render includes awaiting its promise. Its compilation is xph's code generation with TypeScript checks.
+- React is \`renderToString\` with React's production build, rendering the same pages as Inertia. Its compilation is oxc's JSX transform, without type checks.
 
 Every engine's output is checked against Blade's before timing.
 

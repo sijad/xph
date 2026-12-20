@@ -75,7 +75,7 @@ export async function acfFile(context: {
 	root: string;
 	srcDir: string;
 	/** Compiled components, keyed by filename, whose `xph_acf_group()` keys are checked. */
-	components?: Map<string, { php: string }>;
+	components?: Map<string, { php?: string }>;
 }): Promise<string | undefined> {
 	const fields = resolve(context.srcDir, 'acf.ts');
 	if (!existsSync(fields)) return undefined;
@@ -97,7 +97,7 @@ export async function acfFile(context: {
 	}
 	const { groups } = cached;
 	// A literal key is the only link between a server script and the group its Server type names.
-	for (const [file, { php }] of context.components ?? [])
+	for (const [file, { php = '' }] of context.components ?? [])
 		for (const [, , key] of php.matchAll(/\bxph_acf_group\(\s*(['"])([\w-]+)\1/g))
 			if (!groups.has(key))
 				throw new Error(

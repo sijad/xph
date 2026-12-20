@@ -3,7 +3,7 @@ import type { CompileResult, Config } from 'xph';
 
 export type DiagnosticsRequest = {
 	uri: string;
-	config: Pick<Config, 'root' | 'php' | 'debug' | 'target' | 'rust' | 'go'>;
+	config: Pick<Config, 'root' | 'srcDir' | 'php' | 'debug' | 'target' | 'rust' | 'go'>;
 	documents: [string, { text: string; version: number }][];
 };
 
@@ -59,7 +59,7 @@ export class DiagnosticsWorker {
 				this.worker?.postMessage({ cancel: id });
 				reject(new Error('Diagnostics cancelled'));
 				if (!this.pending.size) {
-					// Give the worker time to abort any running PHP check before teardown.
+					// Give the worker time to abort any running check before teardown.
 					this.idle = setTimeout(() => this.dispose(), 1000);
 					this.idle.unref();
 				}

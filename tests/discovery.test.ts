@@ -2,8 +2,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promis
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect, it } from 'vitest';
-import { build } from '../packages/xph/src/build.js';
-import { check } from '../packages/xph/src/check.js';
+import { build, check } from './fixtures/php.js';
 
 it('discovers sorted source-relative names, handles additions/deletions and checks unused files', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'xph-discovery-'));

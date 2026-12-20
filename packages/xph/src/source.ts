@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import type { Diagnostic } from './types.js';
-import { phpServerBlock } from './php/server-block.js';
 import type { ServerBlockLanguage } from './target.js';
 export function position(source: string, offset: number) {
 	const lines = source.slice(0, offset).split('\n');
@@ -93,7 +92,7 @@ export interface ServerBlock {
 /** Extract the `<script is:server>` block, scanning its code as the target's server language. */
 export function extractServerScript(
 	source: string,
-	language: ServerBlockLanguage = phpServerBlock,
+	language: ServerBlockLanguage,
 ): {
 	masked: string;
 	blocks: ServerBlock[];

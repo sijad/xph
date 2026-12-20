@@ -1,44 +1,44 @@
 # xph
 
-> xph is a fast, typesafe template engine built for both humans and LLMs. It compiles typed Astro-like components to PHP, Rust or Go, scoped CSS, and bundled JavaScript.
+> xph is a fast, typesafe template engine built for both humans and LLMs. It compiles typed Astro-like components to JavaScript, PHP, Rust or Go, scoped CSS, and bundled JavaScript.
 
-Install with `npm install --save-dev xph`. Write `.xph` components in `src/`,
-configure `xph.config.ts`, and run `npx xph build`. Run `npx xph dev` to rebuild
-on changes. Generated PHP is loaded through `xph.php` and the `\Xph\renderer()` API.
-With `target: 'rust'`, components compile to a Rust module with typed `Props` and
-`Server` structs, rendered with the `xph` crate's `xph::Renderer`; a `build.rs` using
-the crate's `build` feature compiles them on `cargo build`. With `target: 'go'`, they
-compile to one Go package with typed props structs such as `PageProps`, rendered with
-`views.Page.Render(props)` and the `xph-go` module's `xph.Renderer`.
+Start a project with `npx xph init --template=<js|php|rust|go|laravel|laravel-rust|laravel-go|wordpress-theme|wordpress-blocks>`,
+or install with `npm install --save-dev xph` and set `target` in `xph.config.ts` (it has no
+default). Write `.xph` components in `srcDir`, run `npx xph build`, or `npx xph dev` to rebuild
+on changes. Rendering depends on the target:
 
-Component frontmatter runs at build time. `Props` defines component inputs;
-`Server` describes data returned by a `<script is:server>` block at render time, written
-in PHP or, on the Rust and Go targets, in Rust or Go.
-Templates support slots, scoped styles, and bundled browser scripts. In the project's
-benchmarks, xph renders faster than Blade, Twig, and MiniJinja. Output is
-escaped by default. Register page components before calling the renderer's
-`styles()` method so dependency styles are included.
+- `js`: `await Page.render(props)`, on ES modules with type declarations.
+- `php`: `\Xph\renderer(['Page'])->render('Page', $props)`, after requiring `xph.php`.
+- `rust`: `views::page::render(&props)`, with the `xph` crate.
+- `go`: `views.Page.Render(props)`, with the `xph-go` module.
 
-The syntax reference is the authoritative guide to supported syntax and behavior.
+xph looks like Astro but is not Astro:
 
-xph looks like Astro but is not Astro. Frontmatter runs once at build time and cannot
-read props or the request; there is no `Astro` global, so templates read `props.name`;
-request-time data comes from `<script is:server>` as `server.name`; templates support a
-fixed set of expressions (no `.filter()` or `.join()`); and there is no
-hydration or `client:*` directive. In a project, `npx xph docs` prints the docs for the
-installed version, `npx xph check --format=json` reports diagnostics with codes and fix
-hints, `npx xph components` lists each component's props, server data and slots,
-`npx xph render <component> --props=<json>` prints a component's HTML (`--server=<json>` supplies
-server data instead of running server blocks), `npx xph docs <search>`
-prints matching doc sections, `npx xph agents` writes an AGENTS.md with these rules, and
-`npx xph init --template=<php|rust|go|laravel|laravel-rust|laravel-go|wordpress-theme|wordpress-blocks>` starts a project.
+- Frontmatter runs once at build time and cannot read props or the request.
+- There is no `Astro` global: templates read `props.name`, declared in `Props`.
+- Request-time data comes from a `<script is:server>` block in the target's language, which
+  returns the data declared in `Server`; templates read it as `server.name`.
+- Templates support a fixed set of expressions: `.map()`, but no `.filter()` or `.join()`.
+- Output is escaped by default; `set:html` inserts trusted HTML.
+- There is no hydration or `client:*` directive. Plain `<script>` blocks run in the browser.
+
+Commands for agents:
+
+- `npx xph check --format=json`: diagnostics with codes and fix hints. It type-checks templates
+  and TypeScript server blocks, and only the syntax of PHP, Rust and Go ones.
+- `npx xph components`: each component's props, server data and slots.
+- `npx xph render <component> --props=<json>`: a component's HTML; `--server=<json>` supplies
+  server data instead of running server blocks.
+- `npx xph docs [<search>]`: the docs for the installed version, or the matching sections.
+- `npx xph agents`: writes an `AGENTS.md` with these rules.
 
 ## Documentation
 
-- [Full documentation](https://xph.js.org/llms-full.txt): Getting started, the syntax reference, the Rust and Go guides and the WordPress guide in one file.
-- [Full documentation](https://xph.js.org/llms-full.txt): Getting started, the syntax reference, the Rust and Go guides and the WordPress guide in one file.
-- [Getting started](https://raw.githubusercontent.com/sijad/xph/main/packages/xph/README.md): Installation, component example, build configuration, and PHP rendering.
+- [Full documentation](https://xph.js.org/llms-full.txt): Getting started, the syntax reference, the JavaScript, PHP, Rust and Go guides and the WordPress guide in one file.
+- [Getting started](https://raw.githubusercontent.com/sijad/xph/main/packages/xph/README.md): Installation, component example, and tooling.
 - [Syntax reference](https://raw.githubusercontent.com/sijad/xph/main/docs/reference.md): Component data, expressions, control flow, composition, styles, and scripts.
+- [JavaScript guide](https://raw.githubusercontent.com/sijad/xph/main/docs/js.md): JavaScript target setup, rendering, and server blocks in TypeScript.
+- [PHP guide](https://raw.githubusercontent.com/sijad/xph/main/docs/php.md): PHP target setup, rendering, server blocks, type mapping, and language server options.
 - [Rust guide](https://raw.githubusercontent.com/sijad/xph/main/docs/rust.md): Rust target setup, `build.rs`, rendering, server blocks, and type mapping.
 - [Go guide](https://raw.githubusercontent.com/sijad/xph/main/docs/go.md): Go target setup, `go generate`, rendering, server blocks, type mapping, and Laravel Go.
 - [Website](https://xph.js.org/): Project overview, getting started, syntax reference, and integrations.
@@ -49,7 +49,7 @@ prints matching doc sections, `npx xph agents` writes an AGENTS.md with these ru
 - [Laravel](https://github.com/sijad/xph-laravel): Laravel integration repository.
 - [Rust crate](https://github.com/sijad/xph/tree/main/packages/xph-rust): The `xph` runtime crate for the Rust target.
 - [Go module](https://github.com/sijad/xph/tree/main/packages/xph-go): The `xph` runtime package for the Go target.
-- [VS Code](https://raw.githubusercontent.com/sijad/xph/main/packages/vscode/README.md): Syntax highlighting, diagnostics, completion, and navigation.
+- [VS Code](https://raw.githubusercontent.com/sijad/xph/main/packages/vscode/README.md): Syntax highlighting, diagnostics, completion, navigation, and formatting. Install with `code --install-extension xph.xph-vscode`.
 - [Neovim](https://raw.githubusercontent.com/sijad/xph/main/packages/neovim/README.md): File detection, highlighting, and language-server setup.
 
 ## Source

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
+import { compile } from './fixtures/php.js';
 import { parseTemplate } from '../packages/xph/src/astro.js';
-import { compile } from '../packages/xph/src/compiler.js';
 
 it('preserves UTF-16 spans across frontmatter, attributes, text and expressions', async () => {
 	const source = '---\r\nconst label = "😀";\r\n---\r\n<div title={label}>hé😀 {label}</div>';
@@ -44,7 +44,7 @@ it('reports parser errors at their source spans without lowering a recovery AST'
 			end: source.indexOf(';') + 1,
 		}),
 	);
-	expect(result.php).toBe('');
+	expect(result.php).toBeUndefined();
 });
 
 it('measures template expressions in bounded windows exactly as a full parse would', async () => {

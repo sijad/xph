@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
-import { extractServerScript, type ServerBlockLanguage } from 'xph';
+import { extractServerScript, targetOf, type Target } from 'xph';
 import { pathToFileURL } from 'node:url';
 import type { Options, Plugin } from 'prettier';
 
@@ -9,6 +9,55 @@ import type { Options, Plugin } from 'prettier';
 export class FormattingSyntaxError extends SyntaxError {}
 
 type Prettier = typeof import('prettier');
+
+/** The editor's options, with the indentation that the project's Prettier gives the component. */
+export async function projectFormatOptions<T extends { tabSize: number; insertSpaces: boolean }>(
+	filename: string,
+	options: T,
+): Promise<T> {
+	const path = resolveProjectPackage('prettier', filename);
+	if (!path) return options;
+	const module = await import(pathToFileURL(path).href);
+	const prettier: Prettier = module.default ?? module;
+	const config = await prettier.resolveConfig(filename, { editorconfig: true });
+	return {
+		...options,
+		tabSize: config?.tabWidth ?? options.tabSize,
+		insertSpaces: config?.useTabs === undefined ? options.insertSpaces : !config.useTabs,
+	};
+}
+
+/** Format a JavaScript server block with the project's Prettier; undefined without one, or when it does not parse. */
+export async function formatScript(
+	code: string,
+	filename: string,
+	options: { tabSize: number; insertSpaces: boolean },
+): Promise<string | undefined> {
+	const path = resolveProjectPackage('prettier', filename);
+	if (!path) return;
+	const module = await import(pathToFileURL(path).href);
+	const prettier: Prettier = module.default ?? module;
+	const config = await prettier.resolveConfig(filename, { editorconfig: true });
+	const margin = /^(?:[ \t]*\r?\n)*([ \t]*)/
+		.exec(code)![1]
+		.replaceAll('\t', ' '.repeat(options.tabSize));
+	try {
+		return await prettier.format(code.replace(/\r\n/g, '\n'), {
+			...config,
+			tabWidth: options.tabSize,
+			useTabs: !options.insertSpaces,
+			endOfLine: 'lf',
+			// Lines are as long in the component as the project has them elsewhere.
+			printWidth: Math.max(20, (config?.printWidth ?? 80) - margin.length),
+			// Unlike the `typescript` parser, this one allows `return` outside a function.
+			parser: 'babel-ts',
+			plugins: [],
+		});
+	} catch (error) {
+		if (error instanceof SyntaxError) return;
+		throw error;
+	}
+}
 
 /**
  * Format a component with the project's Prettier, keeping server blocks as written. The
@@ -20,7 +69,7 @@ export async function formatComponent(
 	filename: string,
 	options: { tabSize: number; insertSpaces: boolean },
 	log: (message: string) => void = () => {},
-	serverBlock?: ServerBlockLanguage,
+	target: Target,
 ) {
 	const prettierPath = resolveProjectPackage('prettier', filename);
 	const xphPlugin = xphPluginEntry(filename);
@@ -29,7 +78,7 @@ export async function formatComponent(
 		: resolveProjectPackage('prettier-plugin-astro', filename);
 	if (!prettierPath || (!xphPlugin && !astroPath)) {
 		log(
-			'Component formatting requires project dependencies: prettier (3+) and prettier-plugin-xph. PHP formatting remains available.',
+			'Component formatting requires project dependencies: prettier (3+) and prettier-plugin-xph. Server blocks can still be formatted.',
 		);
 		return source;
 	}
@@ -37,7 +86,7 @@ export async function formatComponent(
 	const prettier: Prettier = prettierModule.default ?? prettierModule;
 	if (Number(prettier.version.split('.')[0]) < 3)
 		throw new Error('xph formatting requires project Prettier 3 or newer.');
-	const { blocks, diagnostics } = extractServerScript(source, serverBlock);
+	const { blocks, diagnostics } = extractServerScript(source, targetOf(target).serverBlock);
 	if (diagnostics.length) throw new FormattingSyntaxError(diagnostics[0].message);
 	const [config, configFile] = await Promise.all([
 		prettier.resolveConfig(filename, { editorconfig: true }),
@@ -67,13 +116,13 @@ export async function formatComponent(
 		return format(source, {
 			parser: 'xph',
 			plugins: [...base.plugins!, pathToFileURL(xphPlugin).href],
-			// The editor knows the server block's language; the plugin would read the config.
-			...(serverBlock ? { xphTarget: serverBlock.languageId } : {}),
+			// The editor knows the project's target; the plugin would read the config.
+			xphTarget: target,
 		} as Options);
 
 	const astroModule = await import(pathToFileURL(astroPath!).href);
 	const astro: Plugin = astroModule.default ?? astroModule;
-	let prefix = 'xph-php-format';
+	let prefix = 'xph-server-format';
 	while (source.includes(prefix)) prefix += 'x';
 	let masked = source;
 	for (let i = blocks.length - 1; i >= 0; i--) {
@@ -93,11 +142,11 @@ export async function formatComponent(
 			},
 		],
 	});
-	// Restore every PHP block exactly once; never risk emitting a placeholder into source.
+	// Restore every server block exactly once; never risk emitting a placeholder into source.
 	for (let i = 0; i < blocks.length; i++) {
 		const marker = `<div data-${prefix}="${i}"></div>`;
 		if (formatted.split(marker).length !== 2)
-			throw new Error('Astro formatter did not preserve a PHP block.');
+			throw new Error('Astro formatter did not preserve a server block.');
 		const block = blocks[i];
 		formatted = formatted.replace(marker, () => source.slice(block.start, block.end));
 	}

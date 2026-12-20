@@ -1,8 +1,10 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import ts from 'typescript';
+import { CODE_ACTION_KINDS, wantsWholeBlock } from './edits.js';
+import { componentId, projectRoot } from './project.js';
 import { serverLanguage, type ServerLanguageClient } from './server-language.js';
 import {
 	htmlContext,
@@ -11,7 +13,7 @@ import {
 	nativeTagDefinition,
 	nativeAttributeDefinition,
 } from './html.js';
-import { formatComponent, FormattingSyntaxError } from './format.js';
+import { formatComponent, FormattingSyntaxError, projectFormatOptions } from './format.js';
 import { DiagnosticsWorker, type DiagnosticsRequest } from './diagnostics.js';
 import { StylesheetLanguageService } from './css.js';
 import { cssPropertyDeclarations, VirtualTypeScript } from './typescript.js';
@@ -73,11 +75,24 @@ function moveDiagnostics(items: any[], before: string, after: string) {
 		}));
 }
 
+/** Files that the analysis of components and their server blocks depends on. */
+const WATCHED_FILES =
+	'**/{*.xph,*.php,*.rs,*.go,*.ts,*.mts,*.cts,*.tsx,*.js,*.mjs,*.cjs,go.mod,go.sum,Cargo.toml,Cargo.lock,tsconfig.json}';
+
+/** The project's config file, to load again when it changes. */
+export interface ConfigSource {
+	path: string;
+	load(): Promise<Partial<Config>>;
+}
+
 export class LanguageServer {
 	documents = new Map<string, Document>();
-	config: Config = { srcDir: 'src' };
+	config: Partial<Config> = { srcDir: 'src' };
 	private serverClient?: ServerLanguageClient;
 	private rootUri?: string;
+	private initializationOptions: any = {};
+	private reloads = 0;
+	private watchFiles = false;
 	private formatting = 0;
 	private stylesheets = new StylesheetLanguageService();
 	private typescript = new VirtualTypeScript((file) =>
@@ -95,10 +110,11 @@ export class LanguageServer {
 			{
 				uri,
 				config: {
-					root: this.config.root,
+					root: this.config.root ?? projectRoot(this.config, this.rootUri),
+					srcDir: this.config.srcDir,
 					php: this.config.php,
 					debug: this.config.debug,
-					target: this.config.target,
+					target: targetOf(this.config.target).name,
 					rust: this.config.rust,
 					go: this.config.go,
 				},
@@ -154,27 +170,102 @@ export class LanguageServer {
 	}
 	/** The target's server-block language server, started on first use; undefined without one. */
 	private languageClient() {
-		return (this.serverClient ??= serverLanguage(this.config).client(this.config, {
+		const config = { ...this.config, target: targetOf(this.config.target).name };
+		if (this.serverClient) return this.serverClient;
+		const client = serverLanguage(config).client(config, {
 			rootUri: this.rootUri ?? pathToFileURL(this.config.root ?? process.cwd()).href,
 			diagnostics: (uri, version, items) => {
 				const doc = this.documents.get(uri);
-				if (!doc || doc.version !== version) return;
+				// A client that a config change replaced may still publish.
+				if (this.serverClient !== client || !doc || doc.version !== version) return;
 				doc.serverDiagnostics = items;
 				if (doc.result) this.publish(uri, doc, doc.result);
 			},
 			log: (message) =>
 				this.send({ jsonrpc: '2.0', method: 'window/logMessage', params: { type: 1, message } }),
-		}));
+		});
+		return (this.serverClient = client);
+	}
+	/** A project config with the editor's options and the language servers it found. */
+	private withEditorOptions(project: Partial<Config>): Partial<Config> {
+		const {
+			phpLanguageServerFallback,
+			rustLanguageServerFallback,
+			goLanguageServerFallback,
+			...options
+		} = this.initializationOptions;
+		const config: Partial<Config> = { ...project, ...options };
+		// Only a project of its target starts each one: the server-language table picks by target.
+		if (phpLanguageServerFallback && !config.php?.languageServer)
+			config.php = { ...config.php, languageServer: phpLanguageServerFallback };
+		if (rustLanguageServerFallback && !config.rust?.languageServer)
+			config.rust = { ...config.rust, languageServer: rustLanguageServerFallback };
+		if (goLanguageServerFallback && !config.go?.languageServer)
+			config.go = { ...config.go, languageServer: goLanguageServerFallback };
+		return config;
+	}
+	private async isConfig(uri: string) {
+		if (!this.source || !uri.startsWith('file:')) return false;
+		// The editor may name the project through a symlink.
+		const real = (path: string) => realpath(path).catch(() => path);
+		return (await real(fileURLToPath(uri))) === (await real(this.source.path));
+	}
+	/** Use the config file as it is now. One that does not load, as while editing it, changes nothing. */
+	private async reloadConfig() {
+		const reload = ++this.reloads;
+		const log = (type: number, message: string) =>
+			this.send({ jsonrpc: '2.0', method: 'window/logMessage', params: { type, message } });
+		let project: Partial<Config>;
+		try {
+			project = await this.source!.load();
+		} catch (error) {
+			if (reload === this.reloads)
+				log(1, `Config not reloaded: ${error instanceof Error ? error.message : error}`);
+			return;
+		}
+		if (reload !== this.reloads) return;
+		this.config = this.withEditorOptions(project);
+		this.serverClient?.dispose();
+		this.serverClient = undefined;
+		for (const [uri, doc] of this.documents) {
+			doc.serverDiagnostics = undefined;
+			doc.result = undefined;
+			this.schedule(uri);
+		}
+		this.diagnosticsWorker.dispose();
+		log(3, 'Config reloaded.');
 	}
 	constructor(
 		readonly send: (message: unknown) => void,
-		config: Config = { srcDir: 'src' },
+		config: Partial<Config> = { srcDir: 'src' },
+		private readonly problem = "Set `target` in xph.config.ts to 'js', 'php', 'rust' or 'go'.",
+		private readonly source?: ConfigSource,
 	) {
 		this.config = config;
 	}
+	/** Say why a component gets no analysis: without a target, its language is unknown. */
+	private publishProblem(uri: string) {
+		this.send({
+			jsonrpc: '2.0',
+			method: 'textDocument/publishDiagnostics',
+			params: {
+				uri,
+				diagnostics: [
+					{
+						range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
+						severity: 1,
+						source: 'xph',
+						message: this.problem,
+					},
+				],
+			},
+		});
+	}
 	private async component(uri: string, source: string, recover = false): Promise<CompileResult> {
 		const filename = fileURLToPath(uri);
-		const target = this.config.target;
+		const target = targetOf(this.config.target).name;
+		const root = projectRoot(this.config, this.rootUri);
+		const id = (file: string) => componentId(this.config, root, file);
 		const first = await compile(source, { filename, contractsOnly: true, recover, target });
 		// Usage is checked against each import's contract, which a contracts-only compile
 		// provides; the import's own template and imports are irrelevant here.
@@ -187,7 +278,7 @@ export class LanguageServer {
 				const text =
 					this.documents.get(pathToFileURL(file).href)?.text ?? (await readFile(file, 'utf8'));
 				const result = await compile(text, { filename: file, contractsOnly: true, target });
-				components[name] = { id: file, props: result.props };
+				components[name] = { id: id(file), props: result.props };
 			} catch (e) {
 				importErrors.push({
 					message: (e as Error).message,
@@ -202,6 +293,9 @@ export class LanguageServer {
 			components,
 			recover,
 			target,
+			scopeId: id(filename),
+			rust: this.config.rust,
+			go: this.config.go,
 			debug: this.config.debug,
 		});
 		const native = htmlVirtual(source, result.ir, result.virtual);
@@ -377,34 +471,22 @@ export class LanguageServer {
 	}
 	async handle(message: any): Promise<void> {
 		const { id, method, params } = message;
+		// The editor's response to a request of ours.
+		if (method === undefined) return;
 		let value: unknown = null;
 		try {
 			switch (method) {
 				case 'initialize':
 					this.rootUri = params.rootUri;
-					{
-						const {
-							phpLanguageServerFallback,
-							rustLanguageServerFallback,
-							goLanguageServerFallback,
-							...options
-						} = params.initializationOptions ?? {};
-						this.config = { ...this.config, ...options };
-						this.config.phpLanguageServer ??= phpLanguageServerFallback;
-						// Only a Rust project starts it: the server-language table picks by target.
-						if (rustLanguageServerFallback && !this.config.rust?.languageServer)
-							this.config.rust = {
-								...this.config.rust,
-								languageServer: rustLanguageServerFallback,
-							};
-						// Likewise, only a Go project starts gopls.
-						if (goLanguageServerFallback && !this.config.go?.languageServer)
-							this.config.go = { ...this.config.go, languageServer: goLanguageServerFallback };
-					}
+					this.watchFiles =
+						!!params.capabilities?.workspace?.didChangeWatchedFiles?.dynamicRegistration;
+					this.initializationOptions = params.initializationOptions ?? {};
+					this.config = this.withEditorOptions(this.config);
 					value = {
 						capabilities: {
 							textDocumentSync: 1,
 							completionProvider: {
+								resolveProvider: true,
 								triggerCharacters: [
 									'.',
 									'$',
@@ -425,20 +507,44 @@ export class LanguageServer {
 							hoverProvider: true,
 							documentFormattingProvider: true,
 							definitionProvider: true,
-							codeActionProvider: { codeActionKinds: ['quickfix', 'source.fixAll'] },
+							codeActionProvider: { codeActionKinds: CODE_ACTION_KINDS },
 						},
 						serverInfo: { name: 'xph', version: '0.1.0' },
 					};
 					break;
 				case 'initialized':
+					// Editors that watch files themselves, such as VS Code's extension, do not ask for this.
+					if (this.watchFiles)
+						this.send({
+							jsonrpc: '2.0',
+							id: 'xph-watch',
+							method: 'client/registerCapability',
+							params: {
+								registrations: [
+									{
+										id: 'xph-watch',
+										method: 'workspace/didChangeWatchedFiles',
+										registerOptions: { watchers: [{ globPattern: WATCHED_FILES }] },
+									},
+								],
+							},
+						});
 					return;
 				case 'textDocument/didOpen': {
 					const d = params.textDocument;
 					this.documents.set(d.uri, { text: d.text, version: d.version });
-					// Load optional formatter modules and start PHP before the first save.
-					void formatComponent('', fileURLToPath(d.uri), { tabSize: 2, insertSpaces: true }).catch(
-						() => {},
-					);
+					if (!this.config.target) {
+						this.publishProblem(d.uri);
+						return;
+					}
+					// Load optional formatter modules and start the server language before the first save.
+					void formatComponent(
+						'',
+						fileURLToPath(d.uri),
+						{ tabSize: 2, insertSpaces: true },
+						undefined,
+						this.config.target,
+					).catch(() => {});
 					if (extractServerScript(d.text, this.serverBlock).blocks.length)
 						void this.languageClient()
 							?.start()
@@ -448,6 +554,11 @@ export class LanguageServer {
 				}
 				case 'textDocument/didChange': {
 					const d = this.documents.get(params.textDocument.uri);
+					if (d && !this.config.target) {
+						d.text = params.contentChanges.at(-1).text;
+						d.version = params.textDocument.version;
+						return;
+					}
 					if (d) {
 						const text = params.contentChanges.at(-1).text;
 						// Remove diagnostics on edited text immediately, and move unaffected
@@ -466,13 +577,19 @@ export class LanguageServer {
 					return;
 				}
 				case 'workspace/didChangeWatchedFiles':
+					for (const { uri } of params.changes)
+						if (await this.isConfig(uri)) {
+							await this.reloadConfig();
+							break;
+						}
+					if (!this.config.target) return;
 					// The server-block language server runs under xph, so it only hears of file changes from here.
 					this.serverClient?.filesChanged(params.changes);
 					// Components, imported TypeScript (such as ACF group types) and PHP the native
 					// diagnostics see (such as a regenerated acf.generated.php) all affect open documents.
 					if (
 						params.changes.some((change: { uri: string }) =>
-							/\.(?:xph|php|[cm]?tsx?)$/.test(change.uri),
+							/\.(?:xph|php|[cm]?[jt]sx?)$/.test(change.uri),
 						)
 					)
 						for (const uri of this.documents.keys()) this.schedule(uri);
@@ -514,6 +631,10 @@ export class LanguageServer {
 				case 'textDocument/definition':
 					value = await this.query(method, params);
 					break;
+				case 'completionItem/resolve':
+					value =
+						params.data && this.serverClient ? await this.serverClient.resolve(params) : params;
+					break;
 				case '$/cancelRequest':
 					return;
 				default:
@@ -530,7 +651,8 @@ export class LanguageServer {
 	async query(method: string, params: any) {
 		const uri = params.textDocument.uri,
 			doc = this.documents.get(uri);
-		if (!doc) return null;
+		if (!doc || !this.config.target) return null;
+		const target = this.config.target;
 		if (method === 'textDocument/formatting') {
 			this.formatting++;
 			try {
@@ -538,14 +660,21 @@ export class LanguageServer {
 					source = doc.text;
 				const blocks = extractServerScript(source, this.serverBlock).blocks;
 				const client = blocks.length ? this.languageClient() : undefined;
-				const unavailable = serverLanguage(this.config).unavailable;
+				const unavailable = serverLanguage({ ...this.config, target }).unavailable;
 				if (blocks.length && !client && unavailable)
 					this.send({
 						jsonrpc: '2.0',
 						method: 'window/logMessage',
 						params: { type: 3, message: unavailable },
 					});
-				const edits = client ? await client.format(uri, source, blocks, params.options) : [];
+				const edits = client
+					? await client.format(
+							uri,
+							source,
+							blocks,
+							await projectFormatOptions(fileURLToPath(uri), params.options),
+						)
+					: [];
 				let text = source;
 				for (const edit of [...edits].reverse()) {
 					text =
@@ -563,7 +692,7 @@ export class LanguageServer {
 							method: 'window/logMessage',
 							params: { type: 3, message },
 						}),
-					this.serverBlock,
+					target,
 				);
 				if (doc.version !== version || this.documents.get(uri) !== doc || text === source)
 					return [];
@@ -575,7 +704,7 @@ export class LanguageServer {
 				];
 			} catch (error) {
 				// Incomplete markup is normal while editing. Leave the entire buffer
-				// untouched, including any PHP edits computed before Astro parsing.
+				// untouched, including any server-block edits computed before Astro parsing.
 				if (error instanceof FormattingSyntaxError) return [];
 				throw error;
 			} finally {
@@ -588,13 +717,8 @@ export class LanguageServer {
 		const block = extractServerScript(doc.text, this.serverBlock).blocks.find(
 			(block) => offset >= block.contentStart && offset <= block.contentStart + block.code.length,
 		);
-		const fixAll =
-			method === 'textDocument/codeAction' &&
-			params.context?.only?.some(
-				(kind: string) =>
-					kind === 'source' || kind === 'source.fixAll' || kind.startsWith('source.fixAll.'),
-			);
-		if (block || fixAll) {
+		const wholeBlock = method === 'textDocument/codeAction' && wantsWholeBlock(params.context);
+		if (block || wholeBlock) {
 			const client = this.languageClient();
 			if (!client) return null;
 			const version = doc.version,
@@ -890,16 +1014,24 @@ export class LanguageServer {
 		}
 	}
 }
+export { checkServerBlocks } from './check.js';
 if (workerData?.xphDiagnostics) LanguageServer.runDiagnosticsWorker();
 export function start(
 	input: NodeJS.ReadableStream = process.stdin,
 	output: NodeJS.WritableStream = process.stdout,
-	config: Config = { srcDir: 'src' },
+	config: Partial<Config> = { srcDir: 'src' },
+	problem?: string,
+	source?: ConfigSource,
 ) {
-	const server = new LanguageServer((message) => {
-		const body = JSON.stringify(message);
-		output.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
-	}, config);
+	const server = new LanguageServer(
+		(message) => {
+			const body = JSON.stringify(message);
+			output.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+		},
+		config,
+		problem,
+		source,
+	);
 	let buffer = Buffer.alloc(0);
 	input.on('data', (chunk: Buffer) => {
 		buffer = Buffer.concat([buffer, chunk]);

@@ -2,3 +2,6 @@ packages:
   - packages/*
   - examples/*
 minimumReleaseAge: 0
+allowBuilds:
+  # Only vsce's signature commands need its binary; publishing does not.
+  '@vscode/vsce-sign': false

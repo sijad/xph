@@ -29,7 +29,7 @@
   },
   "devDependencies": {
     "prettier": "^3.9.10",
-    "prettier-plugin-xph": "^0.1.1"
+    "prettier-plugin-xph": "^0.2.0"
   },
   "gitignore": [
     "node_modules/",

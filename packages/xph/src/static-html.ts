@@ -3,17 +3,37 @@ export function escapeHTML(value: unknown): string {
 	if (value == null || typeof value === 'boolean') return '';
 	if (typeof value !== 'string' && typeof value !== 'number')
 		throw new Error('Only scalar values can be escaped');
-	return String(value).replace(
-		/[&<>"']/g,
-		(character) =>
-			({
-				'&': '&amp;',
-				'<': '&lt;',
-				'>': '&gt;',
-				'"': '&quot;',
-				"'": '&#039;',
-			})[character]!,
-	);
+	const text = String(value);
+	let next = text.search(/[&<>"']/);
+	if (next < 0) return text;
+	// A loop over the characters, as replace() with a function takes several times longer.
+	let html = '';
+	let start = 0;
+	for (; next < text.length; next++) {
+		let entity: string;
+		switch (text.charCodeAt(next)) {
+			case 38:
+				entity = '&amp;';
+				break;
+			case 60:
+				entity = '&lt;';
+				break;
+			case 62:
+				entity = '&gt;';
+				break;
+			case 34:
+				entity = '&quot;';
+				break;
+			case 39:
+				entity = '&#039;';
+				break;
+			default:
+				continue;
+		}
+		html += text.slice(start, next) + entity;
+		start = next + 1;
+	}
+	return html + text.slice(start);
 }
 
 const booleanAttributes = new Set(

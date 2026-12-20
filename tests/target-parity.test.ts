@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest';
-import { compile } from '../packages/xph/src/index.js';
+import { compile } from './fixtures/php.js';
 
 /** xph diagnostics of a component compiled for one target. */
-async function messages(source: string, target: 'php' | 'rust' | 'go') {
+async function messages(source: string, target: 'php' | 'rust' | 'go' | 'js') {
 	const result = await compile(source, { filename: 'Case.xph', target });
 	return result.diagnostics.filter((d) => d.source === 'xph').map((d) => d.message);
 }
@@ -84,13 +84,15 @@ it.each([
 	['shorthand property', '{props.items.map((name) => <i {...{ name }} />)}', undefined],
 ])('%s: %s', async (_label, template, expected) => {
 	const source = `---\n${props}\n---\n${template}`;
-	const [php, rust, go] = await Promise.all([
+	const [php, rust, go, js] = await Promise.all([
 		messages(source, 'php'),
 		messages(source, 'rust'),
 		messages(source, 'go'),
+		messages(source, 'js'),
 	]);
 	expect(php).toEqual(rust);
 	expect(php).toEqual(go);
+	expect(php).toEqual(js);
 	if (expected) expect(php).toContain(expected);
 	else expect(php).toEqual([]);
 });
@@ -119,13 +121,15 @@ it.each([
 	'checks build-time values against their type on every target: %s',
 	async (_label, frontmatter, template, expected) => {
 		const source = `---\n${frontmatter}\n---\n${template}`;
-		const [php, rust, go] = await Promise.all([
+		const [php, rust, go, js] = await Promise.all([
 			messages(source, 'php'),
 			messages(source, 'rust'),
 			messages(source, 'go'),
+			messages(source, 'js'),
 		]);
 		expect(php).toEqual(rust);
 		expect(php).toEqual(go);
+		expect(php).toEqual(js);
 		if (expected) expect(php).toContain(expected);
 		else expect(php).toEqual([]);
 	},

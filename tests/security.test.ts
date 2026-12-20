@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest';
+import { build, compile } from './fixtures/php.js';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { build, compile } from '../packages/xph/src/index.js';
 
 function runtime(code: string) {
 	return JSON.parse(

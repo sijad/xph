@@ -11,7 +11,7 @@ import {
 	stylesOnly as stylesOnlyBuild,
 	type Diagnostic,
 } from 'xph';
-import { build, createBuilder, type Config, type Result } from './build.js';
+import { build, createBuilder, type Result } from './build.js';
 
 const logger = createLogger('xph-wordpress');
 
@@ -22,11 +22,10 @@ const stylesOnly = (before: Result, after: Result) =>
 
 async function main() {
 	const [command = 'build', ...args] = process.argv.slice(2);
-	const skipPhpCheck = args.includes('--skip-php-check');
 	const json = args.includes('--format=json');
 	const allowed: Record<string, string[]> = {
-		build: ['--skip-php-check'],
-		dev: ['--skip-php-check'],
+		build: [],
+		dev: [],
 		check: ['--format=json', '--format=text'],
 	};
 	const paths = args.filter((arg) => !arg.startsWith('--'));
@@ -39,7 +38,7 @@ async function main() {
 		args.some((arg) => arg.startsWith('--') && !allowed[command].includes(arg))
 	)
 		throw new Error(
-			'Usage: xph-wordpress <build|dev> [config.ts] [--skip-php-check] | xph-wordpress check [config.ts] [file.xph…] [--format=json]',
+			'Usage: xph-wordpress <build|dev> [config.ts] | xph-wordpress check [config.ts] [file.xph…] [--format=json]',
 		);
 	const path = configs[0]
 		? resolve(configs[0])
@@ -67,7 +66,7 @@ async function main() {
 
 	if (command !== 'dev') {
 		const started = performance.now();
-		const result = await build(config, { write: command !== 'check', skipPhpCheck });
+		const result = await build(config, { write: command !== 'check' });
 		if (files.length) {
 			const wanted = new Set(files.map((file) => resolve(file)));
 			// Project-level diagnostics have no file and always show.
@@ -97,7 +96,7 @@ async function main() {
 		ignore: (file) => inside(outDir, file),
 		async build({ sourceOnly, changed, client, watch }) {
 			if (changed.includes(path)) {
-				const next: Config = await loadConfig(path);
+				const next = await loadConfig(path);
 				const nextRoot = resolve(next.root ?? '.');
 				if (
 					resolve(nextRoot, next.outDir ?? 'dist') !== outDir ||
@@ -109,7 +108,7 @@ async function main() {
 				logger.info('config changed, rebuilding');
 			}
 			const started = performance.now();
-			const result = await rebuild({ dev: true, client, sourceOnly, changed, skipPhpCheck });
+			const result = await rebuild({ dev: true, client, sourceOnly, changed });
 			watch(result.inputs);
 			const errors = report(result.diagnostics);
 			if (errors) throw new Error(errors);

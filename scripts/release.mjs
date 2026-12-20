@@ -7,8 +7,12 @@ import { execFileSync } from 'node:child_process';
 // Order matters: xph-wordpress and prettier-plugin-xph peer on xph.
 // The Rust runtime (packages/xph-rust) is published to crates.io the same way, when its
 // Cargo.toml version is not there yet, and tagged `xph-rust@X.Y.Z`, since `xph@` is npm's.
-// The Go runtime (packages/xph-go) is not published here: Go fetches it from this repository, so
-// a version is a `packages/xph-go/vX.Y.Z` tag on the commit to release.
+// The Go runtime (packages/xph-go) has no registry: Go fetches it from this repository, so a
+// version is a `packages/xph-go/vX.Y.Z` tag. It follows the version of the xph npm package. Go's
+// proxy keeps a version forever, so an existing tag is never moved.
+// The VS Code extension (packages/vscode) goes to the Visual Studio Marketplace, when its version
+// is not there yet, and is tagged `xph-vscode@X.Y.Z`. It comes last, so that a Marketplace failure
+// holds back nothing else. Its trusted publishing policy names this repository and ci.yml.
 const root = resolve(import.meta.dirname, '..');
 const packages = ['xph', 'xph-wordpress', 'prettier-plugin-xph'];
 const dryRun = process.argv.includes('--dry-run');
@@ -90,6 +94,48 @@ try {
 				...(crateVersion.includes('-') ? ['--prerelease'] : []),
 				'--latest=false',
 			]);
+	}
+
+	const { version } = JSON.parse(
+		await readFile(join(root, 'packages', 'xph', 'package.json'), 'utf8'),
+	);
+	const goTag = `packages/xph-go/v${version}`;
+	// Ask GitHub: CI's shallow checkout has no tags.
+	const tagged = execFileSync('git', ['ls-remote', '--tags', 'origin', `refs/tags/${goTag}`], {
+		cwd: root,
+		encoding: 'utf8',
+	}).trim();
+	if (tagged) {
+		console.log(`${goTag} is already tagged, skipping.`);
+	} else {
+		console.log(`Releasing ${goTag}${dryRun ? ' (dry run)' : ''}`);
+		if (!dryRun)
+			release(goTag, [...(version.includes('-') ? ['--prerelease'] : []), '--latest=false']);
+	}
+
+	const extension = JSON.parse(
+		await readFile(join(root, 'packages', 'vscode', 'package.json'), 'utf8'),
+	);
+	const extensionTag = `${extension.name}@${extension.version}`;
+	const listing = JSON.parse(
+		execFileSync(
+			'pnpm',
+			['exec', 'vsce', 'show', `${extension.publisher}.${extension.name}`, '--json'],
+			{ cwd: root, encoding: 'utf8' },
+		),
+	);
+	if (!Array.isArray(listing?.versions))
+		throw new Error(`The Marketplace did not list the versions of ${extension.name}.`);
+	if (listing.versions.some(({ version }) => version === extension.version)) {
+		console.log(`${extensionTag} is already published, skipping.`);
+	} else {
+		console.log(`Releasing ${extensionTag}${dryRun ? ' (dry run)' : ''}`);
+		run('node', ['scripts/package-vsix.mjs']);
+		const vsix = join(root, 'packages', 'vscode', `${extension.name}-${extension.version}.vsix`);
+		if (!dryRun) {
+			run('pnpm', ['exec', 'vsce', 'publish', '--oidc', '--packagePath', vsix]);
+			release(extensionTag, ['--latest=false']);
+		}
 	}
 } finally {
 	await rm(dir, { recursive: true, force: true });

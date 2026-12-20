@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
+import { LanguageServer } from './fixtures/php.js';
+import { LanguageServer as Server } from '../packages/language-server/src/index.js';
 import { position } from '../packages/xph/src/source.js';
-import { LanguageServer, start } from '../packages/language-server/src/index.js';
+import { start } from '../packages/language-server/src/index.js';
 import { PassThrough } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
@@ -9,7 +11,9 @@ import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 const uri = pathToFileURL(join(process.cwd(), 'editor.xph')).href;
 const waitFor = async (test: () => boolean) => {
-	for (let i = 0; i < 100; i++) {
+	// Each server starts its own TypeScript worker, which takes seconds on a busy CI runner.
+	const deadline = Date.now() + 12000;
+	while (Date.now() < deadline) {
 		if (test()) return;
 		await new Promise((r) => setTimeout(r, 30));
 	}
@@ -210,7 +214,7 @@ describe('language server', () => {
 		const config = join(root, 'xph.config.ts');
 		await writeFile(
 			config,
-			`export default { srcDir: 'src', phpLanguageServer: { command: 'xph-test-missing-php-backend' } };`,
+			`export default { target: 'php', srcDir: 'src', php: { languageServer: { command: 'xph-test-missing-php-backend' } } };`,
 		);
 		const child = spawn(process.execPath, ['packages/xph/dist/cli.js', 'lsp', config], {
 			stdio: ['pipe', 'pipe', 'pipe'],
@@ -256,6 +260,65 @@ describe('language server', () => {
 			await waitFor(() => stdout.includes('capabilities'));
 		} finally {
 			child.kill();
+		}
+	});
+});
+
+describe('config changes', () => {
+	it('reloads the config, keeping the last one that loads', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'xph-reload-'));
+		const path = join(root, 'xph.config.ts');
+		const page = pathToFileURL(join(root, 'Page.xph')).href;
+		const messages: any[] = [];
+		let load: () => Promise<any> = async () => ({});
+		const server = new Server((m) => messages.push(m), { srcDir: '.' }, 'No target.', {
+			path,
+			load: () => load(),
+		});
+		const change = (file: string) =>
+			server.handle({
+				method: 'workspace/didChangeWatchedFiles',
+				params: { changes: [{ uri: pathToFileURL(join(root, file)).href, type: 2 }] },
+			});
+		const published = () =>
+			messages.filter((m) => m.method === 'textDocument/publishDiagnostics').at(-1)?.params;
+		try {
+			await server.handle({
+				id: 1,
+				method: 'initialize',
+				params: {
+					rootUri: pathToFileURL(root).href,
+					initializationOptions: { phpLanguageServerFallback: { command: 'xph-editor-php' } },
+				},
+			});
+			await server.handle({
+				method: 'textDocument/didOpen',
+				params: { textDocument: { uri: page, version: 1, text: '<p>Hi</p>' } },
+			});
+			expect(published().diagnostics[0].message).toBe('No target.');
+
+			load = async () => ({ root, srcDir: '.', target: 'php' });
+			await change('other.ts');
+			expect(server.config.target).toBeUndefined();
+			await change('xph.config.ts');
+			expect(server.config.target).toBe('php');
+			// The editor's language server still applies.
+			expect(server.config.php?.languageServer?.command).toBe('xph-editor-php');
+			await waitFor(() => published().diagnostics.length === 0);
+
+			load = async () => {
+				throw new Error('Unexpected token');
+			};
+			await change('xph.config.ts');
+			expect(server.config.target).toBe('php');
+			expect(messages.at(-1).params.message).toContain('Unexpected token');
+
+			load = async () => ({ root, srcDir: '.', target: 'js' });
+			await change('xph.config.ts');
+			expect(server.config.target).toBe('js');
+		} finally {
+			await server.handle({ id: 2, method: 'shutdown' });
+			await rm(root, { recursive: true, force: true });
 		}
 	});
 });
@@ -895,4 +958,27 @@ it('reports unreadable component imports on the import statement', async () => {
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}
+});
+
+it('reports a missing target in components instead of assuming a language', async () => {
+	const messages: any[] = [];
+	const server = new Server((message) => messages.push(message), {}, 'No config found.');
+	const uri = 'file:///tmp/xph-no-target/Page.xph';
+	await server.handle({ method: 'initialize', id: 1, params: {} });
+	await server.handle({
+		method: 'textDocument/didOpen',
+		params: { textDocument: { uri, version: 1, text: '<p>{props.x}</p>' } },
+	});
+	expect(messages.at(-1).params).toMatchObject({
+		uri,
+		diagnostics: [{ severity: 1, message: 'No config found.' }],
+	});
+	const position = { line: 0, character: 5 };
+	await server.handle({
+		method: 'textDocument/hover',
+		id: 2,
+		params: { textDocument: { uri }, position },
+	});
+	expect(messages.at(-1)).toMatchObject({ id: 2, result: null });
+	await server.handle({ method: 'shutdown', id: 3 });
 });

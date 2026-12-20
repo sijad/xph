@@ -1,0 +1,12 @@
+[package]
+name = "xph-example-basic-rust"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+xph = { path = "../../packages/xph-rust" }
+
+[build-dependencies]
+xph = { path = "../../packages/xph-rust", features = ["build"] }

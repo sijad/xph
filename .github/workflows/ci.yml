@@ -37,13 +37,16 @@ jobs:
         working-directory: packages/xph-rust
         run: cargo fmt --check && cargo clippy --all-targets --all-features -- -D warnings && cargo test --all-features
       - name: Rust example
-        working-directory: examples/rust-basic
+        working-directory: examples/basic-rust
         run: cargo fmt --check && cargo clippy -- -D warnings && cargo run -- --print
+      - name: JavaScript example
+        working-directory: examples/basic-js
+        run: pnpm check && pnpm print
       - name: Go runtime
         working-directory: packages/xph-go
         run: test -z "$(gofmt -l .)" && go vet ./... && go test ./...
       - name: Go example
-        working-directory: examples/go-basic
+        working-directory: examples/basic-go
         run: pnpm build && test -z "$(gofmt -l main.go)" && go vet ./... && go run . -print
 
   release:
@@ -74,6 +77,7 @@ jobs:
         id: crates-io
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      # The Visual Studio Marketplace's trusted publishing policy names this workflow file.
       - run: node scripts/release.mjs
         env:
           GH_TOKEN: ${{ github.token }}

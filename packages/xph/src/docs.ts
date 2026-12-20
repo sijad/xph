@@ -7,8 +7,10 @@ import { sectionTerms, splitSections, type Section } from './sections.js';
 export const docTopics = {
 	reference: 'reference.md',
 	start: 'README.md',
+	php: 'php.md',
 	rust: 'rust.md',
 	go: 'go.md',
+	js: 'js.md',
 } as const;
 export type DocTopic = keyof typeof docTopics | 'all';
 
@@ -75,12 +77,12 @@ function findDocs(query: string): string {
 }
 
 /**
- * The Markdown of a topic; `all` joins getting started, the reference and the Rust and Go guides.
+ * The Markdown of a topic; `all` joins getting started, the reference and the PHP, Rust, Go and JavaScript guides.
  * Anything else is searched for in their sections.
  */
 export function readDocs(topic: string = 'reference'): string {
 	if (topic === 'all')
-		return (['start', 'reference', 'rust', 'go'] as const)
+		return (['start', 'reference', 'php', 'rust', 'go', 'js'] as const)
 			.map((name) => readDocs(name))
 			.join('\n\n');
 	if (!Object.hasOwn(docTopics, topic)) return findDocs(topic);

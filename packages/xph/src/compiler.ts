@@ -29,10 +29,7 @@ import type { CompileOptions, CompileResult, Diagnostic } from './types.js';
  * 4. extract and scope styles and scripts;
  * 5. lower the template to IR, then emit the target's code.
  */
-export async function compile(
-	source: string,
-	options: CompileOptions = {},
-): Promise<CompileResult> {
+export async function compile(source: string, options: CompileOptions): Promise<CompileResult> {
 	const result = await finish(await prepare(source, options));
 	result.diagnostics = explainAll(result.diagnostics, () => source);
 	return result;
@@ -59,7 +56,7 @@ export type Prepared =
  */
 export async function prepare(
 	source: string,
-	options: CompileOptions = {},
+	options: CompileOptions,
 	shared?: SharedExpressionPrograms,
 ): Promise<Prepared> {
 	const filename = resolve(options.filename ?? 'component.xph');
@@ -68,7 +65,7 @@ export async function prepare(
 	const extracted = extractServerScript(source, target.serverBlock);
 	const diagnostics: Diagnostic[] = [...extracted.diagnostics];
 	const result: CompileResult = {
-		php: '',
+		hasServerBlock: extracted.blocks.length > 0,
 		diagnostics,
 		mappings: [],
 		virtual: { code: '', mappings: [] },

@@ -5,8 +5,8 @@ import * as prettier from 'prettier';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { build } from './fixtures/php.js';
 import {
-	build,
 	diagnosticRecords,
 	explain,
 	formatDiagnostics,
@@ -41,7 +41,7 @@ async function project(files: Record<string, string>) {
 
 async function diagnose(source: string) {
 	const root = await project({ 'src/A.xph': source });
-	const result = await build({ root, srcDir: 'src' }, { write: false, skipPhpCheck: true });
+	const result = await build({ root, srcDir: 'src' }, { write: false });
 	return result.diagnostics.filter((d) => d.filename);
 }
 
@@ -180,7 +180,7 @@ describe('xph CLI for agents', () => {
 
 	it('checks chosen files and reports JSON', async () => {
 		const root = await project({
-			'xph.config.ts': "export default { srcDir: 'src', outDir: 'dist' };",
+			'xph.config.ts': "export default { target: 'php', srcDir: 'src', outDir: 'dist' };",
 			'src/A.xph': '<p>{props.missing}</p>',
 			'src/B.xph': '<p>{other}</p>',
 		});
@@ -210,7 +210,7 @@ describe('xph CLI for agents', () => {
 		const docs = execFileSync(process.execPath, [cli, 'docs'], { encoding: 'utf8' });
 		expect(docs).toContain('## Differences from Astro');
 		expect(readDocs('all')).toContain('# Rust target');
-		expect(() => readDocs('qqq')).toThrow('Topics: reference, start, rust, go, all.');
+		expect(() => readDocs('qqq')).toThrow('Topics: reference, start, php, rust, go, js, all.');
 	});
 
 	it('finds documentation sections', () => {
@@ -219,6 +219,16 @@ describe('xph CLI for agents', () => {
 		expect(slots).toMatch(/^<!-- reference\/named-slots -->\n\n### Named slots\n/);
 		expect(slots).not.toContain('### Default slots');
 		expect(readDocs('set:html')).toContain('### Text & HTML directives');
+	});
+
+	it('asks for a template instead of choosing one', async () => {
+		const run = spawnSync(process.execPath, [cli, 'init', 'site'], {
+			cwd: await project({}),
+			encoding: 'utf8',
+		});
+		expect(run.status).toBe(1);
+		expect(run.stderr).toContain('Choose a template: xph init site --template=<name>');
+		expect(run.stderr).toContain('js, php, rust, go');
 	});
 });
 
@@ -236,7 +246,7 @@ describe('render', () => {
 	};
 	const server = { 'ui/Card': { loud: 'A<B', label: 'L' }, Page: { count: 2 } };
 
-	it.each(['php', 'rust', 'go'] as const)(
+	it.each(['php', 'rust', 'go', 'js'] as const)(
 		'renders a %s project from server data without its toolchain or writing files',
 		async (target) => {
 			const root = await project(files);
@@ -263,7 +273,7 @@ describe('render', () => {
 	);
 
 	it('explains what is wrong with the request', async () => {
-		const config = { root: await project(files), srcDir: 'src' };
+		const config = { target: 'php' as const, root: await project(files), srcDir: 'src' };
 		const error = async (...args: [string, Parameters<typeof renderComponent>[2]?]) => {
 			const { html, diagnostics } = await renderComponent(config, ...args);
 			expect(html).toBeUndefined();
@@ -284,7 +294,7 @@ describe('render', () => {
 
 	it('locates a failure in the component', async () => {
 		const root = await project(files);
-		const { diagnostics } = await renderComponent({ root, srcDir: 'src' }, 'Deep', {
+		const { diagnostics } = await renderComponent({ target: 'php', root, srcDir: 'src' }, 'Deep', {
 			props: { list: [{}] },
 		});
 		expect(diagnosticRecords(diagnostics, root)).toEqual([
@@ -299,7 +309,7 @@ describe('render', () => {
 	it('renders from the CLI', async () => {
 		const root = await project({
 			...files,
-			'xph.config.ts': 'export default {};',
+			'xph.config.ts': "export default { target: 'php' };",
 			'props.json': '{"title":"x"}',
 		});
 		const cli = resolve('packages/xph/dist/cli.js');
@@ -328,7 +338,7 @@ ${block}
 <h1>{server.loud}</h1><slot />`,
 	});
 	/** Server blocks run when their data is not given, and nothing is left behind. */
-	async function expectNative(target: 'php' | 'rust' | 'go', files: Record<string, string>) {
+	async function expectNative(target: 'php' | 'rust' | 'go' | 'js', files: Record<string, string>) {
 		const root = await project(files);
 		const config = { target, root, srcDir: 'src' };
 		const sources = async () =>
@@ -358,6 +368,15 @@ ${block}
 			),
 			'vendor/autoload.php':
 				'<?php namespace App; function loud(string $text): string { return strtoupper($text); }',
+		}));
+
+	it('runs JavaScript server blocks', () =>
+		expectNative('js', {
+			...native(
+				"import { loud } from '../lib/loud.ts';\nconsole.log('not in the HTML');\nif (props.title === 'fail') throw new Error('broken');\nreturn { loud: await loud(props.title) };",
+			),
+			'lib/loud.ts':
+				'export const loud = async (text: string): Promise<string> => text.toUpperCase();',
 		}));
 
 	it.skipIf(spawnSync('go', ['version']).status !== 0)(
@@ -398,7 +417,7 @@ ${block}
 			),
 			'src/logo.svg': svg,
 		});
-		const config = { root, srcDir: 'src', outDir: 'dist' };
+		const config = { target: 'php' as const, root, srcDir: 'src', outDir: 'dist' };
 		await build(config);
 		const script = `require 'dist/xph.php'; $out = []; foreach (json_decode(stream_get_contents(STDIN), true) as [$id, $props]) { try { $out[] = \\Xph\\render($id, $props); } catch (\\Throwable $e) { $out[] = null; } } echo json_encode($out);`;
 		const php: (string | null)[] = JSON.parse(
@@ -421,7 +440,7 @@ ${block}
 describe('agents', () => {
 	it('creates the AGENTS.md section, then refreshes only that', async () => {
 		const root = await project({});
-		const config = { root, srcDir: 'ui', outDir: 'public/dist' };
+		const config = { target: 'php' as const, root, srcDir: 'ui', outDir: 'public/dist' };
 		expect((await updateAgents(root, config)).created).toEqual(['AGENTS.md', 'CLAUDE.md']);
 		const file = join(root, 'AGENTS.md');
 		const created = await readFile(file, 'utf8');
@@ -446,6 +465,20 @@ describe('agents', () => {
 });
 
 describe('component listing', () => {
+	it("does not run the language's tools", async () => {
+		const root = await project({
+			'src/A.xph':
+				"---\nexport interface Server { a: string }\n---\n<script is:server>return ['a' => ''];</script>\n{server.a}",
+		});
+		const config = { target: 'php' as const, root, srcDir: 'src' };
+		const { components, diagnostics } = await inspectComponents({
+			...config,
+			php: { executable: '/nope/php' },
+		});
+		expect(diagnostics).toEqual([]);
+		expect(components).toHaveLength(1);
+	});
+
 	it('describes props, server data, slots and children', async () => {
 		const root = await project({
 			'src/Card.xph':
@@ -453,7 +486,11 @@ describe('component listing', () => {
 			'src/Page.xph':
 				"---\nimport Card from './Card.xph';\nexport interface Server { count: number; label(name: string): string }\n---\n<script is:server>return ['count' => 1, 'label' => fn(string $n): string => $n];</script>\n<Card title=\"x\" tags={[]} />",
 		});
-		const { components, diagnostics } = await inspectComponents({ root, srcDir: 'src' });
+		const { components, diagnostics } = await inspectComponents({
+			target: 'php',
+			root,
+			srcDir: 'src',
+		});
 		expect(diagnostics).toEqual([]);
 		expect(components).toEqual([
 			{
@@ -608,6 +645,38 @@ describe('init', () => {
 		await expectFormatted(root);
 	});
 
+	it('creates JavaScript components that compile', async () => {
+		const root = await project({});
+		const result = await init(root, { template: template('js') });
+		expect(result.created).toEqual(expect.arrayContaining(['server.ts', 'tsconfig.json']));
+		expect(await readFile(join(root, 'AGENTS.md'), 'utf8')).toContain('`npx xph docs js`');
+		const config = { root, srcDir: 'components', target: 'js' as const };
+		const built = await build(config);
+		expect(built.diagnostics).toEqual([]);
+		expect(
+			(await renderComponent(config, 'Page', { props: { title: 'T', items: ['a'] } })).html,
+		).toContain('Visits: 1');
+		await rm(join(root, 'views'), { recursive: true });
+		await expectFormatted(root);
+	});
+
+	it.each([['{\n\t"name": "ex",\n\t"dependencies": {}\n}\n'], ['{"name":"ex","type":"commonjs"}']])(
+		'makes an existing package an ES module once confirmed: %j',
+		async (manifest) => {
+			const root = await project({ 'package.json': manifest });
+			const declined = await init(root, { template: template('js') });
+			expect(declined.next[0]).toContain('"type": "module"');
+			const result = await init(root, { template: template('js'), confirm: () => true });
+			expect(result.next[0]).toBe('npm install');
+			expect(JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))).toMatchObject({
+				name: 'ex',
+				type: 'module',
+			});
+			const built = await build({ root, srcDir: 'components', target: 'js' });
+			expect(built.diagnostics).toEqual([]);
+		},
+	);
+
 	it('keeps an existing Go module', async () => {
 		const root = await project({ 'go.mod': 'module app\n', 'main.go': 'package main\n' });
 		const result = await init(root, { template: template('go') });
@@ -729,9 +798,9 @@ describe('init', () => {
 				await symlink(resolve('packages', name), join(root, 'node_modules', name));
 			const result = await buildWordPress(
 				{ root, srcDir: 'src', outDir: 'dist' },
-				{ write: false, skipPhpCheck: true },
+				{ write: false },
 			);
-			expect(result.diagnostics.filter((d) => d.code !== 'php-check-skipped')).toEqual([]);
+			expect(result.diagnostics).toEqual([]);
 			expect(Object.keys(result.signatures)).toHaveLength(1);
 			if (kind === 'theme')
 				expect([...result.components.keys()].map((file) => file.slice(root.length + 1))).toEqual(

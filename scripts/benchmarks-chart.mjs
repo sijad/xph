@@ -31,6 +31,13 @@ const stacks = [
 			['Inertia (React SSR)', 'inertia-go'],
 		],
 	},
+	{
+		target: 'js',
+		engines: [
+			['xph', 'xph-js'],
+			['React SSR', 'react'],
+		],
+	},
 ];
 
 const median = (values) => {
@@ -84,6 +91,7 @@ export function renderBenchmarks(results) {
 		php: `PHP ${environment.php} · Blade ${environment.blade} · Twig ${environment.twig} · React ${environment.react}`,
 		rust: `Rust ${environment.rustc} · MiniJinja ${environment.minijinja} · inertia-laravel-rust ${environment.inertiaRust}`,
 		go: `Go ${environment.go} · Laravel Go ${environment.laravelGo}`,
+		js: `Node ${environment.node} · React ${environment.react}`,
 	};
 	const notes = Object.entries(versions)
 		.map(

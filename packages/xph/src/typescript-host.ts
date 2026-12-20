@@ -63,7 +63,7 @@ export const expressionOptions: ts.CompilerOptions = {
 };
 
 /** Declarations that a file adds to every file of its program, not only to its importers. */
-function hasGlobalEffects(file: ts.SourceFile) {
+export function hasGlobalEffects(file: ts.SourceFile) {
 	if (!ts.isExternalModule(file)) return true;
 	return file.statements.some(
 		(n) =>

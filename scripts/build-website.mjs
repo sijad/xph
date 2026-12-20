@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { decodeHTML } from 'entities';
 import { createHighlighter } from 'shiki';
 import { renderBenchmarks } from './benchmarks-chart.mjs';
+import { readGrammar, targetGrammars } from './grammars.mjs';
 import { llmsFull } from './llms-full.mjs';
 import { renderReference } from './reference.mjs';
 
@@ -19,22 +20,7 @@ export async function buildWebsite({
 	referenceFile = referencePath,
 	benchmarksFile = benchmarksPath,
 } = {}) {
-	const grammar = JSON.parse(
-		await readFile(resolve(root, 'packages/vscode/syntaxes/xph.tmLanguage.json'), 'utf8'),
-	);
-	// The grammar embeds PHP in server blocks; the website's Rust and Go examples need theirs.
-	const rustGrammar = JSON.parse(
-		JSON.stringify(grammar)
-			.replaceAll('"source.php"', '"source.rust"')
-			.replace('"source.xph"', '"source.xph-rust"'),
-	);
-	rustGrammar.name = 'xph-rust';
-	const goGrammar = JSON.parse(
-		JSON.stringify(grammar)
-			.replaceAll('"source.php"', '"source.go"')
-			.replace('"source.xph"', '"source.xph-go"'),
-	);
-	goGrammar.name = 'xph-go';
+	const grammar = await readGrammar();
 	const highlighter = await createHighlighter({
 		themes: ['github-light', 'github-dark'],
 		langs: [
@@ -50,8 +36,7 @@ export async function buildWebsite({
 			'go',
 			'toml',
 			grammar,
-			rustGrammar,
-			goGrammar,
+			...targetGrammars(grammar),
 		],
 	});
 	try {

@@ -1,10 +1,12 @@
 import { execFile } from 'node:child_process';
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
-import { dirname, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
 	extractServerScript,
+	linkRust,
 	outDirOf,
+	rustFieldName,
 	rustModuleName,
 	SERVER_BLOCK_END,
 	SERVER_BLOCK_START,
@@ -15,20 +17,24 @@ import {
 	type LanguageServerOptions,
 	type Mapping,
 } from 'xph';
-import { ProxyClient, type Range, type VirtualDocument } from './proxy.js';
+import { applyEdits, indentationUnit, insertImports, type Range, type TextEdit } from './edits.js';
+import { GeneratedProject, projectRoot } from './project.js';
+import type { CheckedComponent } from './server-language.js';
+import { ProxyClient, type Virtual, type VirtualDocument } from './proxy.js';
 
 /** How long to wait for rust-analyzer to load the crate before the first request. */
 const LOAD_TIMEOUT = 120_000;
 
 /**
  * rust-analyzer for Rust server blocks. A component's server block runs inside its generated
- * module, so the client overlays that module, as the crate last built it, with the current
+ * module, so the client overlays that module, as a build would write it now, with the current
  * block spliced between the `// <xph:server>` markers. rust-analyzer then analyzes the block
  * in place: with the crate's types, imports and dependencies.
  *
- * The module is either in the configured outDir, a module of the crate, or in cargo's OUT_DIR
- * when xph::build compiles the components. Only the file rust-analyzer loaded answers requests,
- * so each candidate is asked for its parent module, which only a file in the crate has.
+ * The modules are either in the configured outDir, in the crate, or in cargo's OUT_DIR when
+ * xph::build compiles the components. Only files rust-analyzer loaded answer requests, so each
+ * candidate is asked for its parent module, which only a file in the crate has. That takes one
+ * build of the crate; `types.rs`, which every build writes, shows where it went.
  */
 export class RustClient extends ProxyClient {
 	protected readonly label = 'Rust';
@@ -37,9 +43,15 @@ export class RustClient extends ProxyClient {
 	protected override readonly defaultArgs: string[] = [];
 	private loaded?: () => void;
 	private readonly loading = new Promise<void>((resolve) => (this.loaded = resolve));
-	/** Module file name → the generated file rust-analyzer loaded. */
-	private modules = new Map<string, string>();
-	private warned = new Set<string>();
+	/** The directory of the generated modules rust-analyzer loaded. */
+	private directory?: string;
+	private readonly root: string;
+	private readonly generated: GeneratedProject;
+	/** Virtual documents that equal the file on disk up to the block. */
+	private unchanged = new Map<string, string>();
+	private crateLoaded = false;
+	/** One level of rustfmt's indentation, as last seen. */
+	private indentation = '    ';
 
 	constructor(
 		private project: Config,
@@ -49,6 +61,13 @@ export class RustClient extends ProxyClient {
 		log: (message: string) => void,
 	) {
 		super(options, rootUri, diagnostics, log);
+		this.root = projectRoot(project, rootUri);
+		this.generated = new GeneratedProject(
+			project,
+			this.root,
+			(result) => result.rust?.code,
+			(components) => linkRust(components, { serde: project.rust?.serde }),
+		);
 	}
 
 	protected override capabilities() {
@@ -60,35 +79,55 @@ export class RustClient extends ProxyClient {
 		};
 	}
 	protected override async initialized() {
-		await Promise.race([this.loading, new Promise((resolve) => setTimeout(resolve, LOAD_TIMEOUT))]);
+		await Promise.race([
+			this.loading,
+			new Promise((resolve) => setTimeout(resolve, LOAD_TIMEOUT).unref()),
+		]);
+		this.crateLoaded = true;
 	}
 	protected override notification(method: string, params: any) {
 		if (method === 'experimental/serverStatus' && params?.quiescent) this.loaded?.();
 	}
 	protected watches(uri: string) {
-		return uri.endsWith('.rs');
+		return uri.endsWith('.rs') || uri.endsWith('/Cargo.toml') || uri.endsWith('/Cargo.lock');
+	}
+	override filesChanged(changes: { uri: string; type: number }[]) {
+		this.generated.filesChanged(changes);
+		super.filesChanged(changes);
+	}
+	override async diagnose(components: Map<string, CheckedComponent>) {
+		this.generated.use(new Map([...components].map(([file, { result }]) => [file, result])));
+		return super.diagnose(components);
+	}
+	override close(uri: string) {
+		this.generated.close(uri);
+		super.close(uri);
 	}
 
 	protected async virtualDocument(
 		uri: string,
 		source: string,
-		_result: CompileResult,
+		result: CompileResult,
 	): Promise<VirtualDocument | undefined> {
 		const block = extractServerScript(source, targetOf('rust').serverBlock).blocks[0];
 		if (!block || !uri.startsWith('file:')) return;
-		const root = this.root();
-		const id = relative(resolve(root, this.project.srcDir ?? 'src'), fileURLToPath(uri))
-			.split(sep)
-			.join('/')
-			.replace(/\.xph$/, '');
-		const module = rustModuleName(id) + '.rs';
-		const file = await this.locate(module);
-		if (!file)
+		const name = rustModuleName(this.generated.id(uri));
+		const module = name + '.rs';
+		const directory = await this.locate();
+		if (!directory)
 			return this.warn(
 				module,
-				`no generated ${module} that rust-analyzer loaded; build the crate once.`,
+				'no generated modules that rust-analyzer loaded; build the crate once.',
 			);
-		const generated = await readFile(file, 'utf8');
+		const file = join(directory, module);
+		const files = await this.generated.link(uri, result);
+		const saved = await readFile(file, 'utf8').catch(() => undefined);
+		const generated = files?.get(module) ?? saved;
+		if (generated === undefined)
+			return this.warn(
+				module,
+				`no generated ${module}; fix the component's errors or build it once.`,
+			);
 		const start = generated.indexOf(SERVER_BLOCK_START);
 		const end = generated.lastIndexOf(SERVER_BLOCK_END);
 		if (start < 0 || end < start)
@@ -96,6 +135,19 @@ export class RustClient extends ProxyClient {
 		const from = generated.indexOf('\n', start) + 1,
 			to = generated.lastIndexOf('\n', end);
 		const code = generated.slice(0, from) + block.code + generated.slice(to);
+		this.warned.delete(module);
+		if (saved?.slice(0, from) === code.slice(0, from)) this.unchanged.set(file, code);
+		else this.unchanged.delete(file);
+		const companions = new Map<string, string>();
+		const types = join(directory, 'types.rs');
+		const currentTypes = files?.get('types.rs');
+		if (currentTypes && currentTypes !== (await readFile(types, 'utf8').catch(() => undefined)))
+			companions.set(pathToFileURL(types).href, currentTypes);
+		// A component created since the build is not a module of the crate yet.
+		const root = join(directory, 'mod.rs');
+		const modules = await readFile(root, 'utf8').catch(() => undefined);
+		if (modules && !modules.includes(`pub mod ${name};`))
+			companions.set(pathToFileURL(root).href, `${modules}\npub mod ${name};\n`);
 		return {
 			uri: pathToFileURL(file).href,
 			code,
@@ -107,47 +159,114 @@ export class RustClient extends ProxyClient {
 					generatedEnd: from + block.code.length,
 				},
 			],
+			companions,
 		};
 	}
 
-	/** The generated module is a real file; before the block, the overlay matches it on disk. */
+	/** An import that rust-analyzer adds to the module goes in the block, where `use` works too. */
+	protected override relocate(doc: Virtual, edits: TextEdit[]): TextEdit[] | undefined {
+		const block = extractServerScript(doc.source, targetOf('rust').serverBlock).blocks[0];
+		const boundary = doc.mappings[0]?.generatedStart ?? 0;
+		if (!block || edits.some(({ range }) => offset(doc.code, range.end) > boundary)) return;
+		const edited = applyEdits(doc.code, edits);
+		if (edited === undefined) return;
+		const uses = (code: string) => code.match(USE) ?? [];
+		const rest = (code: string) => code.replace(USE, '').replace(/\s+/g, '');
+		if (rest(edited) !== rest(doc.code)) return;
+		const before = uses(doc.code).map((use) => use.trim());
+		const after = uses(edited).map((use) => use.trim());
+		const added = after.filter((use) => !before.includes(use));
+		if (!added.length || before.some((use) => !after.includes(use))) return;
+		const leading = /^(?:\s|\/\/[^\n]*\n|use\s[^;]*;)*use\s[^;]*;/.exec(block.code);
+		return [insertImports(doc.source, block, added, leading?.[0].length)];
+	}
+
+	/**
+	 * rust-analyzer indents new lines by whole levels of four spaces, so in a block at another
+	 * margin they miss the rest of it.
+	 */
+	protected override adapt(doc: Virtual, { range, newText }: TextEdit) {
+		const start = offset(doc.source, range.start);
+		const line = doc.source.slice(doc.source.lastIndexOf('\n', start - 1) + 1);
+		const spaces = /^ */.exec(line)![0].length % 4;
+		return newText.replace(/\n(?=[^\r\n])/g, '\n' + ' '.repeat(spaces));
+	}
+
+	/** A field of the generated `Props` or `Server` struct, or the struct, is the frontmatter's. */
+	protected override contractMember(doc: Virtual, range: Range) {
+		const start = offset(doc.code, range.start);
+		const name = doc.code.slice(start, offset(doc.code, range.end));
+		const before = doc.code.slice(0, start);
+		if (start >= doc.code.indexOf(SERVER_BLOCK_START)) return;
+		if (/\bstruct $/.test(before) && /^(?:Props|Server)$/.test(name)) return { type: name };
+		const type = /\bstruct (Props|Server)\b[^{;]*\{\n(?:(?!\}).*\n)*\s*pub $/.exec(before)?.[1];
+		return type ? { type, matches: (member: string) => rustFieldName(member) === name } : undefined;
+	}
+
+	/** Before the block, an unchanged overlay matches the module on disk. */
 	protected override generatedLocation(doc: { code: string; mappings: Mapping[] }, range: Range) {
 		const block = doc.mappings[0];
-		return !!block && offset(doc.code, range.end) <= block.generatedStart;
+		return (
+			!!block &&
+			[...this.unchanged.values()].includes(doc.code) &&
+			offset(doc.code, range.end) <= block.generatedStart
+		);
 	}
 
-	/** Rust blocks keep their formatting: rustfmt formats whole files, not embedded blocks. */
-	async format() {
-		return [];
+	/**
+	 * Before the crate is loaded, rust-analyzer does not know its edition and would format as Rust
+	 * 2015. Loading can take minutes, so a save does not wait for it.
+	 */
+	override async format(...args: Parameters<ProxyClient['format']>) {
+		if (!this.crateLoaded) {
+			void this.start().catch(() => {});
+			this.log('Rust language server: still loading the crate; server blocks are not formatted.');
+			return [];
+		}
+		return super.format(...args);
 	}
 
-	private root() {
-		return this.project.root
-			? resolve(this.project.root)
-			: this.rootUri?.startsWith('file:')
-				? fileURLToPath(this.rootUri)
-				: process.cwd();
+	/**
+	 * rustfmt keeps statements it cannot format, such as ones with long strings, as they are. So
+	 * the block is given the indentation that rustfmt uses inside a function, which the project's
+	 * rustfmt.toml decides; then converting it back restores those statements exactly.
+	 */
+	protected async formatBlock(code: string, file: string, options: any) {
+		for (let attempt = 0; ; attempt++) {
+			const body = this.reindent(code, this.indentation, {
+				width: options.tabSize,
+				unit: this.indentation,
+			});
+			const formatted = await this.formatFile(
+				`${file}-${attempt}.rs`,
+				`fn  __xph_block() {\n${body}\n}\n`,
+				options,
+			);
+			const block = /^fn __xph_block\(\)\s*\{([\s\S]*)\}\s*$/.exec(formatted ?? '')?.[1];
+			const indentation = /^\s*\n([ \t]+)\S/.exec(block ?? '')?.[1];
+			if (!block || !indentation || indentation === this.indentation || attempt)
+				return (
+					block &&
+					this.reindent(block, '', {
+						width: (indentation ?? this.indentation).length,
+						unit: indentationUnit(options),
+					})
+				);
+			this.indentation = indentation;
+		}
+	}
+	protected literalLines(lines: string[]) {
+		return rustLiteralLines(lines.join('\n'));
 	}
 
-	private warn(module: string, message: string) {
-		if (!this.warned.has(module)) this.log(`Rust language server: ${message}`);
-		this.warned.add(module);
-		return undefined;
-	}
-
-	/** The generated module file rust-analyzer loaded, newest candidate first. */
-	private async locate(module: string): Promise<string | undefined> {
+	/** Where the generated modules rust-analyzer loaded are, the newest first. */
+	private async locate(): Promise<string | undefined> {
 		await this.start();
-		const known = this.modules.get(module);
-		if (known && (await this.inCrate(known))) return known;
-		this.modules.delete(module);
-		const candidates = await generatedFiles(this.root(), outDirOf(this.project), module);
-		for (const file of candidates)
-			if (await this.inCrate(file)) {
-				this.modules.set(module, file);
-				this.warned.delete(module);
-				return file;
-			}
+		if (this.directory && (await this.inCrate(join(this.directory, 'types.rs'))))
+			return this.directory;
+		this.directory = undefined;
+		for (const file of await generatedFiles(this.root, outDirOf(this.project), 'types.rs'))
+			if (await this.inCrate(file)) return (this.directory = dirname(file));
 	}
 
 	private async inCrate(file: string) {
@@ -157,6 +276,40 @@ export class RustClient extends ProxyClient {
 		});
 		return Array.isArray(parents) ? parents.length > 0 : !!parents;
 	}
+}
+
+/** `use` declarations, each at the start of a line. */
+const USE = /^[ \t]*(?:pub )?use\s[^;]*;/gm;
+
+/** Lines that start inside a string. Comments and character literals can contain quotes. */
+export function rustLiteralLines(code: string) {
+	const literal = new Set<number>();
+	const token =
+		/\/\/[^\n]*|\/\*|\b(?:b|c)?r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|'(?:\\(?:u\{[^}]*\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'/gu;
+	let line = 0;
+	let counted = 0;
+	const lineAt = (index: number) => {
+		for (; counted < index; counted++) if (code[counted] === '\n') line++;
+		return line;
+	};
+	for (let match; (match = token.exec(code));) {
+		if (match[0] === '/*') {
+			// Block comments nest.
+			const delimiter = /\/\*|\*\//g;
+			delimiter.lastIndex = token.lastIndex;
+			for (let depth = 1; depth;) {
+				const next = delimiter.exec(code);
+				if (!next) return literal;
+				depth += next[0] === '/*' ? 1 : -1;
+			}
+			token.lastIndex = delimiter.lastIndex;
+		} else if (!match[0].startsWith('//')) {
+			const first = lineAt(match.index);
+			const last = lineAt(token.lastIndex);
+			for (let i = first + 1; i <= last; i++) literal.add(i);
+		}
+	}
+	return literal;
 }
 
 /**

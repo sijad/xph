@@ -18,7 +18,7 @@
   },
   "devDependencies": {
     "prettier": "^3.9.10",
-    "prettier-plugin-xph": "^0.1.1"
+    "prettier-plugin-xph": "^0.2.0"
   },
   "agents": "### Laravel Rust\n\n- `build.rs` compiles the components in `resources/xph` on `cargo build`; xph errors fail the build. `laravel dev` runs `xph dev --cargo`, which checks them on changes and live reloads open pages once the restarted server renders the new build.\n- Handlers render them with typed props through `xph::Renderer` and return `Html::raw(...)`; see `src/http/handlers/xph_pages.rs`. Built CSS and JavaScript are embedded and served under `/xph/`.",
   "next": [

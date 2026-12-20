@@ -30,7 +30,7 @@
   "devDependencies": {
     "concurrently": "^10.0.7",
     "prettier": "^3.9.10",
-    "prettier-plugin-xph": "^0.1.1"
+    "prettier-plugin-xph": "^0.2.0"
   },
   "gitignore": ["node_modules/", "tmp/"],
   "agents": "### Go\n\n- `npx xph build` (or `go generate ./...`) compiles the components into the `views` package; commit it, so `go build` works without Node.\n- Render with typed props: `views.Page.Render(views.PageProps{…})`, or `views.Page.RenderWith(renderer, …)` with `xph.NewRenderer(views.Manifest)` to collect styles and scripts.",

@@ -14,7 +14,7 @@
 		"check": "tsc --noEmit && pnpm lint && pnpm format:check",
 		"format": "oxfmt --write .",
 		"test:package": "node scripts/package-smoke.mjs",
-		"lint": "oxlint --deny-warnings packages tests scripts benchmarks examples/basic examples/rust-basic examples/go-basic vitest.config.ts",
+		"lint": "oxlint --deny-warnings packages tests scripts benchmarks examples/basic-php examples/basic-js examples/basic-rust examples/basic-go vitest.config.ts",
 		"format:check": "oxfmt --check .",
 		"package:vscode": "pnpm build && node scripts/package-vsix.mjs",
 		"release:check": "pnpm build && pnpm check && pnpm test && pnpm test:package",
@@ -25,6 +25,7 @@
 	"devDependencies": {
 		"@inertiajs/react": "^3.11.0",
 		"@types/node": "^26.6.5",
+		"@vscode/vsce": "^4.1.1",
 		"entities": "^8.1.0",
 		"fflate": "^0.8.3",
 		"oxc-transform": "^0.161.0",

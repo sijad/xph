@@ -1,15 +1,44 @@
 local M = {}
 
----The project's `target` from xph.config.ts; 'php' when unset or unreadable.
----A literal read: a computed target falls back to 'php'.
+---The project's `target` from xph.config.ts, read as a literal: nil when computed or unreadable.
 ---@param root string
----@return string
+---@return string?
 local function target(root)
   local ok, lines = pcall(vim.fn.readfile, root .. '/xph.config.ts')
   if not ok then
-    return 'php'
+    return nil
   end
-  return table.concat(lines, '\n'):match('[{,%s]target%s*:%s*[\'"`](%w+)[\'"`]') or 'php'
+  return table.concat(lines, '\n'):match('[{,%s]target%s*:%s*[\'"`](%w+)[\'"`]')
+end
+
+---Apply a saved xph.config.ts to the open components of its project.
+---@param path string
+---@param name string
+---@param treesitter? boolean
+local function config_saved(path, name, treesitter)
+  local root = vim.fs.dirname(path)
+  for _, client in ipairs(vim.lsp.get_clients({ name = name })) do
+    -- Neovim does not watch files for servers on Linux. Elsewhere the server already hears of this.
+    local watched = vim.tbl_get(client.capabilities, 'workspace', 'didChangeWatchedFiles', 'dynamicRegistration')
+    if client.root_dir == root and not watched then
+      client:notify('workspace/didChangeWatchedFiles', {
+        changes = { { uri = vim.uri_from_fname(path), type = vim.lsp.protocol.FileChangeType.Changed } },
+      })
+    end
+  end
+  local current = target(root)
+  for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(bufnr)
+      and vim.bo[bufnr].filetype == 'xph'
+      and vim.fs.root(bufnr, 'xph.config.ts') == root
+      and vim.b[bufnr].xph_target ~= current then
+      vim.b[bufnr].xph_target = current
+      if treesitter then
+        vim.treesitter.stop(bufnr)
+        require('xph.treesitter').start(bufnr)
+      end
+    end
+  end
 end
 
 ---Enable the xph language server. Requires Neovim 0.11+ and xph on PATH.
@@ -34,7 +63,7 @@ function M.setup(opts)
     local root = config_root
       or vim.fs.root(bufnr, { 'package.json', '.git' })
       or vim.fs.dirname(vim.api.nvim_buf_get_name(bufnr))
-    vim.b[bufnr].xph_target = config_root and target(config_root) or 'php'
+    vim.b[bufnr].xph_target = config_root and target(config_root) or nil
     if opts.treesitter then
       require('xph.treesitter').start(bufnr)
     end
@@ -45,22 +74,16 @@ function M.setup(opts)
       -- The CLI loads xph.config.ts relative to its working directory.
       cmd_cwd = root,
     }, lsp_opts)
-    if opts.php ~= false and not (config.init_options or {}).phpLanguageServer then
-      config.init_options = config.init_options or {}
-      config.init_options.phpLanguageServerFallback = config.init_options.phpLanguageServerFallback
-        or require('xph.php').detect(root)
+    -- The server starts one of these, for the target, without a languageServer in xph.config.ts.
+    -- It gets them all because the target can change while it runs.
+    local fallbacks = {}
+    for _, language in ipairs({ 'php', 'rust', 'go' }) do
+      if opts[language] ~= false then
+        fallbacks[language .. 'LanguageServerFallback'] = require('xph.' .. language).detect(root)
+      end
     end
-    -- The server starts it only for a Rust target without rust.languageServer in xph.config.ts.
-    if opts.rust ~= false and vim.b[bufnr].xph_target == 'rust' then
-      config.init_options = config.init_options or {}
-      config.init_options.rustLanguageServerFallback = config.init_options.rustLanguageServerFallback
-        or require('xph.rust').detect(root)
-    end
-    -- Likewise gopls, only for a Go target without go.languageServer in xph.config.ts.
-    if opts.go ~= false and vim.b[bufnr].xph_target == 'go' then
-      config.init_options = config.init_options or {}
-      config.init_options.goLanguageServerFallback = config.init_options.goLanguageServerFallback
-        or require('xph.go').detect(root)
+    if next(fallbacks) then
+      config.init_options = vim.tbl_extend('force', fallbacks, config.init_options or {})
     end
     vim.lsp.start(config, { bufnr = bufnr })
   end
@@ -69,6 +92,14 @@ function M.setup(opts)
     pattern = 'xph',
     callback = function(event)
       attach(event.buf)
+    end,
+  })
+  vim.api.nvim_create_autocmd('BufWritePost', {
+    group = group,
+    pattern = 'xph.config.ts',
+    callback = function(event)
+      local path = vim.fs.normalize(vim.api.nvim_buf_get_name(event.buf))
+      config_saved(path, lsp_opts.name or 'xph', opts.treesitter)
     end,
   })
   for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do

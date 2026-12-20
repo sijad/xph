@@ -8,8 +8,10 @@ await mkdir(out, { recursive: true });
 await Promise.all(
 	[
 		['docs/reference.md', 'reference.md'],
+		['docs/php.md', 'php.md'],
 		['docs/rust.md', 'rust.md'],
 		['docs/go.md', 'go.md'],
+		['docs/js.md', 'js.md'],
 		['packages/xph/README.md', 'README.md'],
 	].map(([from, to]) => copyFile(resolve(root, from), resolve(out, to))),
 );

@@ -27,14 +27,22 @@ const libraries = dirname(ts.getDefaultLibFilePath(virtualOptions)) + sep;
  */
 export class VirtualTypeScript {
 	private virtual = new Map<string, { code: string; version: number }>();
+	/** Never reused, even for a forgotten file: TypeScript keeps what it parsed for a version. */
+	private version = 0;
 	private root?: string;
 	private service: ts.LanguageService;
 
-	constructor(document: (file: string) => { text: string; version: number } | undefined) {
+	constructor(
+		document: (file: string) => { text: string; version: number } | undefined,
+		/** The options to check the focused file with. */
+		options: (root: string | undefined) => ts.CompilerOptions = () => virtualOptions,
+		/** Other files of the project, which auto-imports can come from. */
+		files: () => string[] = () => [],
+	) {
 		const read = (file: string) =>
 			this.virtual.get(file)?.code ?? document(file)?.text ?? ts.sys.readFile(file);
 		const host: ts.LanguageServiceHost = {
-			getScriptFileNames: () => (this.root ? [this.root] : []),
+			getScriptFileNames: () => (this.root ? [this.root, ...files()] : []),
 			getScriptVersion: (file) => {
 				const virtual = this.virtual.get(file);
 				if (virtual) return 'virtual:' + virtual.version;
@@ -52,15 +60,22 @@ export class VirtualTypeScript {
 				return text === undefined ? undefined : ts.ScriptSnapshot.fromString(text);
 			},
 			getCurrentDirectory: () => (this.root ? dirname(this.root) : process.cwd()),
-			getCompilationSettings: () => virtualOptions,
+			getCompilationSettings: () => options(this.root),
 			getDefaultLibFileName: (options) => ts.getDefaultLibFilePath(options),
 			fileExists: (file) => this.virtual.has(file) || !!document(file) || ts.sys.fileExists(file),
 			readFile: read,
 			directoryExists: ts.sys.directoryExists,
+			// Completes import paths.
+			readDirectory: ts.sys.readDirectory,
 			getDirectories: ts.sys.getDirectories,
 			realpath: ts.sys.realpath,
+			// Without this, TypeScript lowercases paths, which then don't exist on Linux.
+			useCaseSensitiveFileNames: () => ts.sys.useCaseSensitiveFileNames,
 		};
-		this.service = ts.createLanguageService(host, ts.createDocumentRegistry());
+		this.service = ts.createLanguageService(
+			host,
+			ts.createDocumentRegistry(ts.sys.useCaseSensitiveFileNames),
+		);
 	}
 
 	/**
@@ -68,11 +83,17 @@ export class VirtualTypeScript {
 	 * `await`: another request may have focused a different file in between.
 	 */
 	use(file: string, code: string): ts.LanguageService {
-		const previous = this.virtual.get(file);
-		if (previous?.code !== code)
-			this.virtual.set(file, { code, version: (previous?.version ?? 0) + 1 });
+		if (this.virtual.get(file)?.code !== code)
+			this.virtual.set(file, { code, version: ++this.version });
 		this.root = file;
 		return this.service;
+	}
+
+	/** Give a file that the focused one imports its content. */
+	provide(file: string, code: string) {
+		const root = this.root;
+		this.use(file, code);
+		this.root = root;
 	}
 
 	forget(file: string) {

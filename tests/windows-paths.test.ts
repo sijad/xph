@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { compile } from '../packages/xph/src/index.js';
+import { compile } from './fixtures/php.js';
 
 // TypeScript requests a root file with `/` separators even when it was given a Windows path, so a
 // component compiled under a backslash filename must still be found and checked like any other.

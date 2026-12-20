@@ -193,8 +193,12 @@ h1 .serif {
 }
 html:not([data-target='rust']) [data-only='rust'],
 html:not([data-target='go']) [data-only='go'],
-html[data-target='rust'] [data-only='php'],
-html[data-target='go'] [data-only='php'] {
+html:not([data-target='php']) [data-only='php'],
+html[data-target='php'] [data-only='js'],
+html[data-target='rust'] [data-only='js'],
+html[data-target='go'] [data-only='js'],
+html:not([data-target]) [data-except='js'],
+html[data-target='js'] [data-except='js'] {
 	display: none !important;
 }
 .target-switch {
@@ -242,6 +246,14 @@ html[data-target='go'] [data-only='php'] {
 	background: #41473b;
 	color: #e5e8dc;
 	box-shadow: none;
+}
+@media (max-width: 420px) {
+	.editor-bar .target-switch {
+		margin-left: 12px;
+	}
+	.editor-bar .target-switch button {
+		padding-inline: 6px;
+	}
 }
 .code-stack {
 	min-width: 0;

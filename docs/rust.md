@@ -1,13 +1,12 @@
 # Rust target
 
-xph can compile components to Rust instead of PHP. Each component becomes a Rust module with
-typed `Props` and `Server` structs, so `rustc` checks the props you pass and the data your
-server block returns. Templates, scoped CSS and browser scripts work the same as on the PHP
-target and render the same HTML.
+xph compiles each component to a Rust module with typed `Props` and `Server` structs, so `rustc`
+checks the props you pass and the data your server block returns.
 
 ## Setup
 
-Set `target: 'rust'` in `xph.config.ts`. `outDir` is a Rust module directory inside your crate:
+`npx xph init --template=rust` creates a Rust server. To add xph to an existing project, set
+`target: 'rust'` in `xph.config.ts`. `outDir` is a Rust module directory inside your crate:
 
 ```ts
 export default {
@@ -54,17 +53,13 @@ fn main() {
 include!(concat!(env!("OUT_DIR"), "/xph.rs"));
 ```
 
-The components are compiled into `OUT_DIR`, and the config's `outDir` is ignored. Cargo
-reruns the build when `xph.config.ts`, a file in `srcDir` or a file a component imports
-changes. xph warnings show up as Cargo warnings, and errors fail the build. The build script
-looks for `node_modules/.bin/xph` in the crate directory and its parents. Set `XPH_BIN` or call
-`Builder::program` to use another executable. `Builder::config` and `Builder::module` change
-the config path and the module name.
+The config's `outDir` is ignored. Cargo rebuilds when the config, a component or a file it
+imports changes. The build script looks for `node_modules/.bin/xph` in the crate directory and
+its parents; set `XPH_BIN` or call `Builder::program` to use another executable.
+`Builder::config` and `Builder::module` change the config path and the module name.
 
 For live reload, run `npx xph dev --cargo` next to a server that restarts on changes, such as
-`cargo watch -x run`. It checks the components on each change without writing them, and debug
-builds load its live reload script. Open pages reload once the restarted server renders the new
-build. Release builds never load it.
+`cargo watch -x run`.
 
 The generated module contains:
 
@@ -76,7 +71,7 @@ The generated module contains:
 | `views::MANIFEST` | Every component with its assets and embedded asset files                                                       |
 | `assets/`         | Built CSS and JavaScript, also embedded in `MANIFEST.files`                                                    |
 
-Generated files are owned by the build: don't edit them or put other files in `outDir`.
+Don't edit these files or put others in `outDir`.
 
 ## Rendering
 
@@ -111,13 +106,11 @@ if let Some(file) = views::MANIFEST.file(name) {
 
 ### Props from other sources
 
-Components render only from typed props; there is no JSON or render-by-name entry point.
-Rendering needs no serde. To turn data from a request or a database into props, in your code
-where you choose how to handle bad input, use one of these:
+To turn data from a request or a database into props, enable the `serde` feature of the `xph`
+crate and use one of these, which accept the same JSON:
 
-- **`xph::Data`**: enable the `serde` feature of the `xph` crate, which implements
-  `Serialize`/`Deserialize` for `xph::Data`, and convert with the `FromData`/`ToData` impls
-  every generated type has:
+- **`xph::Data`**: deserialize it, and convert with the `FromData`/`ToData` impls every
+  generated type has:
 
   ```rust
   let data: xph::Data = serde_json::from_str(body)?;
@@ -125,20 +118,19 @@ where you choose how to handle bad input, use one of these:
   let html = views::page::render(&props)?;
   ```
 
-- **serde derives**: with `rust: { serde: true }` in `xph.config.ts` (and the `serde` feature),
-  generated types also derive `Serialize` and `Deserialize`, for code that needs the traits on
-  the types themselves, such as axum's `Json<views::page::Props>`. Both routes accept and
-  produce the same JSON.
+- **serde derives**: with `rust: { serde: true }` in `xph.config.ts`, generated types also derive
+  `Serialize` and `Deserialize`, for code such as axum's `Json<views::page::Props>`.
 
 ```toml
 [dependencies]
 xph = { version = "0.1", features = ["serde"] }
 ```
 
-The runtime has no web-framework dependencies. Integrations, such as a view engine for a web
-framework, are built as separate crates on `xph::Component`, `xph::Manifest` (`assets`,
-`file`, `ids`) and `xph::Renderer`. A view engine that picks a component by name matches the
-name to a component type itself.
+### Errors
+
+A render error displays only the outermost component, such as
+`Render failed for component Page.xph`, so that details don't leak into pages.
+`Error::details()` has the original message and the components it passed through.
 
 ## Server blocks
 
@@ -174,16 +166,23 @@ Field names are snake case (`itemCount` becomes `item_count`). Server methods ar
 closures (`Box<dyn Fn(String) -> String + 'a>`) that may borrow `props`; annotate their
 parameter types. Shared types are available as `types::Name` inside the block.
 
+### Checks
+
+`xph build`, `xph check` and the editor check the syntax of server blocks with `rustfmt`, and
+report errors at their line in the `.xph` file. Where `rustfmt` is not installed, they warn and
+skip this check. They check syntax only: `cargo build` reports type errors.
+
+`xph check` also reports the errors and warnings of rust-analyzer in server blocks, when it is
+installed and the crate was built once. It misses some that `cargo build` finds, such as those of
+the borrow checker. `--no-lsp` skips this.
+
 ### Editor support
 
-`xph lsp` can proxy rust-analyzer for server blocks: completion, hover, go-to-definition and
-diagnostics, with the crate's types, imports and dependencies. It runs its own rust-analyzer
-process beside your editor's.
+`xph lsp` can proxy rust-analyzer for server blocks: completion, hover, go-to-definition,
+diagnostics, code actions and formatting. Build the crate once first.
 
-In VS Code, the xph extension uses the rust-analyzer of the installed rust-analyzer extension
-(or its `rust-analyzer.server.path`) and your `rust-analyzer` settings. Set
-`xph.rust.autoDetect` to `false` to turn this off. Elsewhere, or to choose the executable,
-configure it in the project, which takes precedence:
+The VS Code extension and the Neovim plugin find rust-analyzer themselves. Elsewhere, or to
+choose the executable, configure it in the project:
 
 ```ts
 export default {
@@ -191,12 +190,6 @@ export default {
 	rust: { languageServer: { command: 'rust-analyzer' } },
 };
 ```
-
-The client overlays the component's generated module with the block you are editing, so build
-the crate once first. It finds the module in `outDir` or, with `xph::build`, in cargo's
-`OUT_DIR`. rust-analyzer does not report diagnostics for files under `target/`, so with
-`xph::build` you get completion, hover and definitions; `cargo build` still reports errors.
-Server blocks are not formatted.
 
 ## Types
 
@@ -219,38 +212,25 @@ Props and Server contracts map to Rust types:
 | `unknown`, `any`                           | `xph::Data`                                                    |
 | Server methods                             | `Box<dyn Fn(…) -> … + 'a>`                                     |
 
-Every generated type derives `Debug`, `Clone` and `PartialEq`, and implements `xph::ToData` and
-`xph::FromData`, which convert it to and from `xph::Data`, xph's dynamic value (JSON's shapes,
-keeping `NaN`, `±Infinity` and key order). Structs derive `Default` when all their fields have
-one. With `rust: { serde: true }`, they also derive `Serialize` and `Deserialize`. Structurally identical types share one
-Rust type across components; colliding names are numbered.
+Every generated type derives `Debug`, `Clone` and `PartialEq`, and structs derive `Default` when
+all their fields have one. Structurally identical types share one Rust type across components.
 
 A union is tagged when every member is an object with a required property whose single
 literal value differs between members, like `kind` above. Its variants are named after the tag
-values, and their structs omit the tag property. Other unions of objects and arrays are untagged,
-with variants named after their kinds (`Object`, `List`, …). Untagged deserialization tries the
-variants in order, so prefer tagged unions when members could match the same JSON. A union of
+values, and their structs omit the tag property. Other unions name variants after their kinds
+(`Object`, `List`, …); prefer tagged unions when members could match the same JSON. A union of
 named interfaces is named after them, such as `ImageOrText`.
 
 Templates use these types as TypeScript allows: `block.kind === 'image' ? block.src : block.body`
 reads `src` and `body` from the variants that have them. Reading a property that a variant
 lacks, which TypeScript's narrowing rules out, is a render error rather than a panic.
 
-Like the PHP target, the Rust target does not support tuples or recursive types.
+Tuples and recursive types are not supported.
 
-## Differences from PHP
+## Differences from other targets
 
-Templates accept the same expressions and render the same HTML on both targets: `null` and
-`undefined` compare equal, spreads put declared properties first, numbers print the same way
-(including `NaN` and `1e+21`), and build-time values are checked against their types. A render
-error displays as `Render failed for component Page.xph` on both, naming the outermost
-component; `Error::details()` (like PHP's `getPrevious()`) has the original message and the
-components it passed through. The differences that remain:
+Templates render the same HTML on all targets. The differences:
 
-- Props are typed structs, so they can only hold what `Props` declares. PHP accepts any array
-  and renders what it can. Undeclared keys can't be passed, so spreading `props` does not
-  forward them.
-- Slot callback arguments pass through `xph::Data`: `xph.slots.render('row', [item])`
-  converts `item`, and the callback converts it into its parameter type, so a missing
-  non-optional argument is an error.
+- Props only hold what `Props` declares, so spreading `props` can't forward undeclared keys.
+- A missing non-optional slot callback argument is a render error.
 - The `debug` option has no effect, so render errors carry no source locations.

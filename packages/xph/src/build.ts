@@ -12,9 +12,11 @@ import type { Manifest, TargetBackend } from './target.js';
 import { targetOf } from './targets.js';
 import type { CompileResult, Config, Diagnostic, Target } from './types.js';
 export interface BuildOptions {
-	compactPHP?: boolean;
 	write?: boolean;
-	skipPhpCheck?: boolean;
+	/** Internal: false skips the target's own check of the generated code, such as `php -l`. */
+	check?: false;
+	/** Internal: false leaves browser scripts unbundled, for a build that is not written. */
+	bundle?: false;
 	/** Source-only watcher event; external CSS inputs are unchanged. */
 	sourceOnly?: boolean;
 	/** Files changed since the builder's previous build; cached components that read one are recompiled. */
@@ -106,6 +108,8 @@ async function buildProject(
 	const srcDir = resolve(root, config.srcDir ?? 'src');
 	const inside = (parent: string, file: string) => file === parent || file.startsWith(parent + sep);
 	if (!inside(root, srcDir)) throw new Error('srcDir must be inside the project root.');
+	// Sources there would be skipped as output, and could be overwritten.
+	if (inside(outDir, srcDir)) throw new Error('srcDir must not be inside outDir.');
 	const realRoot = await realpath(root);
 	let realSource: string;
 	try {
@@ -196,7 +200,6 @@ async function buildProject(
 		components: bindings,
 		scopeId: id(file),
 		compressHTML: config.compressHTML,
-		compactPHP: options.compactPHP ?? config.compactPHP,
 		debug: config.debug,
 		scopedStyleStrategy: config.scopedStyleStrategy,
 	});
@@ -204,7 +207,6 @@ async function buildProject(
 		JSON.stringify({
 			target: config.target,
 			bindings,
-			compactPHP: options.compactPHP ?? config.compactPHP ?? false,
 		});
 
 	// 2. Prepare every component whose virtual TypeScript file may have changed, so one
@@ -259,7 +261,9 @@ async function buildProject(
 			// Only clean checks are cached, so they hold for any identical output,
 			// such as a component recompiled for its styles.
 			checked:
-				previous && target.output(result) === target.output(previous.result)
+				previous &&
+				!target.check?.readsProject &&
+				target.output(result) === target.output(previous.result)
 					? previous.checked
 					: undefined,
 		});
@@ -282,7 +286,11 @@ async function buildProject(
 		for (const asset of result.assets)
 			if (asset.type === 'js')
 				entries.set(`entry-${entries.size}`, { file, content: asset.content });
-	if (entries.size && !diagnostics.some((d) => d.severity === 'error')) {
+	if (
+		options.bundle !== false &&
+		entries.size &&
+		!diagnostics.some((d) => d.severity === 'error')
+	) {
 		const browserInputs = new Set<string>();
 		try {
 			const output = await bundle({
@@ -343,14 +351,16 @@ async function buildProject(
 		}
 		inputs.push(...browserInputs);
 	}
-	const skipped = target.check?.skipped(options);
-	if (skipped) diagnostics.push(skipped);
-	else if (target.check) {
+	const targetCheck = options.check === false ? undefined : target.check;
+	const unavailable = await targetCheck?.unavailable?.(config, [...components.values()]);
+	if (unavailable) diagnostics.push(unavailable);
+	else if (targetCheck) {
 		const entries = [...components];
 		const unchecked = entries.filter(([file]) => !nextCache.get(file)!.checked);
-		const checks = await target.check.all(
+		const checks = await targetCheck.all(
 			unchecked.map(([, component]) => component),
 			config,
+			inputs,
 		);
 		const checkedFiles = new Map(unchecked.map(([file], index) => [file, checks[index]]));
 		for (const [file] of entries) {

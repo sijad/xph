@@ -41,8 +41,8 @@ try {
 	);
 	if ((await readdir(join(project, 'node_modules/xph'))).includes('neovim'))
 		throw new Error('The xph package must not include the Neovim runtime.');
-	await cp(join(root, 'examples/basic/src'), join(project, 'src'), { recursive: true });
-	await cp(join(root, 'examples/basic/xph.config.ts'), join(project, 'xph.config.ts'));
+	await cp(join(root, 'examples/basic-php/src'), join(project, 'src'), { recursive: true });
+	await cp(join(root, 'examples/basic-php/xph.config.ts'), join(project, 'xph.config.ts'));
 	run(['exec', 'xph', 'build'], project);
 	// The packed docs, and init with the repository's template (it downloads the published one).
 	const docs = execFileSync(pnpm, ['exec', 'xph', 'docs', 'all'], {
@@ -51,8 +51,10 @@ try {
 	});
 	if (
 		!docs.includes('## Differences from Astro') ||
+		!docs.includes('# PHP target') ||
 		!docs.includes('# Rust target') ||
-		!docs.includes('# Go target')
+		!docs.includes('# Go target') ||
+		!docs.includes('# JavaScript target')
 	)
 		throw new Error('xph docs does not print the packaged documentation.');
 	run(['exec', 'xph', 'init', 'scaffold', `--template=${join(root, 'templates/php')}`], project);
@@ -84,7 +86,7 @@ for (const name of ['xph', 'xph-wordpress']) {
   if (typeof dev !== 'function') throw new Error('Packed ' + name + ' is missing the bundled dev server');
 }
 const { LanguageServer } = await import('./node_modules/xph/dist/lsp.js');
-const server = new LanguageServer(() => {});
+const server = new LanguageServer(() => {}, { target: 'js' });
 const uri = 'file:///xph-package-smoke.xph';
 server.documents.set(uri, { text: '<input ', version: 1 });
 const completions = await server.query('textDocument/completion', {

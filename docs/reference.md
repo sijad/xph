@@ -41,14 +41,13 @@ function upper(value: string) {
 <h1 id={slugify(name)}>{upper(name)}</h1>
 ```
 
-Components whose frontmatter is only read run no JavaScript when they compile.
-
 ### Typed props
 
 Declare inputs with `Props` and read them through `props`.
 Contracts support primitives, arrays, records, aliases, and unions, including
 imported and generic types that resolve to supported shapes. Types are checked
-at build time; PHP values are not validated at runtime.
+at build time. The Rust and Go targets generate typed props from them; the PHP and
+JavaScript targets do not validate values when rendering.
 
 ```astro
 ---
@@ -62,40 +61,34 @@ export interface Props {
 <h1>{props.title}</h1>
 ```
 
-### PHP server data
+### Server data
 
-One server script runs before each render. Read `$props` and return
-an array matching `Server`. Use PHP for request-time work; omit
-`<?php` tags.
+One `<script is:server>` block runs before each render, for request-time work.
+It is written in the language of the project's `target`, reads the props and returns
+data matching `Server`, which the template reads through `server`.
 
-Set `debug: true` to preserve original exceptions and include source
-diagnostics. It defaults to `false`.
-
-```astro
+```astro js
 ---
 export interface Server {
-	year: string;
+	year: number;
 }
 ---
 
 <script is:server>
-	return [
-		'year' => date('Y'),
-	];
+	return { year: new Date().getFullYear() };
 </script>
 
 <p>{server.year}</p>
 ```
 
-### PHP server methods
+### Server methods
 
-Declare top-level methods or function properties on `Server`, then
-return PHP closures. Parameters and return values need explicit types;
-optional/rest parameters and nested methods are unsupported. Calls run when the
-expression renders. PHP numeric parameters should accept `float` or
-`int|float`.
+Declare top-level methods or function properties on `Server`, and return a function
+for each. Calls run when the expression renders. Parameters and return values need
+explicit types in the contract; optional/rest parameters and nested methods are
+unsupported.
 
-```astro
+```astro js
 ---
 export interface Server {
 	upper(value: string): string;
@@ -103,12 +96,67 @@ export interface Server {
 ---
 
 <script is:server>
-	return [
-		'upper' => static fn(string $value): string => strtoupper($value),
-	];
+	return { upper: (value) => value.toUpperCase() };
 </script>
 
 <h1>{server.upper('hello')}</h1>
+```
+
+### JavaScript server data
+
+With `target: 'js'`, the server script is the body of an async TypeScript
+function that receives `props` and returns `Server`. Imports are relative to
+the component, and `xph check` type-checks the block. See the JavaScript guide.
+
+```astro js
+---
+export interface Props {
+	userId: number;
+}
+
+export interface Server {
+	name: string;
+	label(text: string): string;
+}
+---
+
+<script is:server>
+	import { findUser } from '../lib/users.ts';
+
+	const user = await findUser(props.userId);
+	return { name: user.name, label: (text) => `${text}:` };
+</script>
+
+<p>{server.label('Name')} {server.name}</p>
+```
+
+### PHP server data
+
+With `target: 'php'`, the server script is the body of a PHP function that
+receives `$props` and returns an array. Omit the `<?php` tag. Server methods are
+closures; their numeric parameters should accept `float` or `int|float`. See the
+PHP guide.
+
+```astro php
+---
+export interface Props {
+	items: string[];
+}
+
+export interface Server {
+	itemCount: number;
+	label(name: string): string;
+}
+---
+
+<script is:server>
+	return [
+		'itemCount' => count($props['items']),
+		'label' => static fn (string $name): string => $name . ':',
+	];
+</script>
+
+<p>{server.label('Items')} {server.itemCount}</p>
 ```
 
 ### Rust server data
@@ -116,8 +164,7 @@ export interface Server {
 With `target: 'rust'`, the server script is the body of a Rust function
 that receives `props: &Props` and returns a `Server` struct. Field names
 are snake case (`itemCount` becomes `item_count`), and server methods are
-boxed closures with annotated parameter types. The Rust guide in
-`docs/rust.md` covers setup and type mapping.
+boxed closures with annotated parameter types. See the Rust guide.
 
 ```astro rust
 ---
@@ -135,6 +182,35 @@ export interface Server {
 	Server {
 		item_count: props.items.len() as f64,
 		label: Box::new(|name: String| format!("{name}:")),
+	}
+</script>
+
+<p>{server.label('Items')} {server.itemCount}</p>
+```
+
+### Go server data
+
+With `target: 'go'`, the server script is the body of a Go function that
+receives `props *Props` and returns a `Server` struct. Field names are exported
+PascalCase (`itemCount` becomes `ItemCount`), and server methods are `func`
+fields. See the Go guide.
+
+```astro go
+---
+export interface Props {
+	items: string[];
+}
+
+export interface Server {
+	itemCount: number;
+	label(name: string): string;
+}
+---
+
+<script is:server>
+	return Server{
+		ItemCount: float64(len(props.Items)),
+		Label:     func(name string) string { return name + ":" },
 	}
 </script>
 
@@ -164,7 +240,7 @@ list, spread, or other supported expression.
 Use dot or bracket access, including array indexes. Optional access
 `?.` handles missing values; `??` supplies a fallback for
 null or undefined. `null` and `undefined` compare equal (`x === null` is
-true for a missing value), on both the PHP and Rust targets. Array `length`
+true for a missing value), on every target. Array `length`
 is supported; string indexing and string length are not. Bracket access
 with a computed key needs an array or a dictionary (`Record` or an index
 signature).
@@ -361,7 +437,7 @@ an imported component. Multiple children with the same name render in order.
 ### Rendering slots
 
 `xph.slots.render(name, args?)` renders a slot to an HTML string at
-PHP request time. Missing slots return an empty string. Interpolation escapes
+request time. Missing slots return an empty string. Interpolation escapes
 the result; use `set:html` to insert its markup. Each call renders
 the slot again.
 
@@ -450,20 +526,16 @@ import Logo from './logo.svg';
 <Logo width={48} height={48} class="logo" aria-label="Site logo" />
 ```
 
-Attributes on the component override attributes on the SVG root. The original
-`viewBox` and SVG contents are preserved, and scoped styles can target the root.
-SVG files are inlined at build time; their contents must be trusted static markup.
+Attributes on the component override those on the SVG root, and scoped styles can
+target the root. SVG files are inlined as they are, so use only trusted ones.
 
 ### Scoped & global CSS
 
 `<style>` scopes selectors and keyframe names to the component.
 `is:global` disables scoping for the entire style block. Use `:global(...)`
 to leave only part of a selector unscoped: `article :global(h1)` scopes
-`article` while allowing it to target any descendant `h1`. Nested selectors
-such as `:global(&.is-in)` are unwrapped to `&.is-in`; other nested rules
-remain scoped. CSS is bundled into external assets;
-use PHP’s `\Xph\assets()` to include them, as shown in Getting
-Started.
+`article` while allowing it to target any descendant `h1`. CSS is bundled into
+external assets; your target's renderer writes the tags that include them.
 
 ```astro
 ---
@@ -479,20 +551,15 @@ import './styles.css';
 </style>
 ```
 
-Parent style scopes are passed to child components through props, as in Astro.
-With `scopedStyleStrategy: 'class'` or `'where'`, forwarding `class={props.class}`
-onto the child's HTML element also forwards the parent's scope class. With the
-default `'attribute'` strategy, forwarding only `class` does not allow the parent's
-scoped selector to match; spread `{...props}` onto the element to also forward
-the parent's `data-xph-*` scope attribute. Neither strategy applies props to the
-child's HTML automatically.
+To let a parent's scoped styles match an element in a child component, spread
+`{...props}` onto that element. With `scopedStyleStrategy: 'class'` or `'where'`,
+`class={props.class}` is enough.
 
 ### PostCSS
 
-XPH automatically discovers project PostCSS configuration, including
-`postcss.config.cjs`, `postcss.config.mjs`, and the `postcss` field in
-`package.json`. Configuration is searched from the component directory upwards.
-Install the plugins you use in your project, for example `pnpm add -D autoprefixer`:
+xph uses your project's PostCSS configuration, such as `postcss.config.mjs` or the
+`postcss` field in `package.json`, searching from the component's directory upwards.
+Install the plugins you use in your project:
 
 ```js
 // postcss.config.cjs
@@ -501,11 +568,9 @@ module.exports = {
 };
 ```
 
-Plugins run on `<style>` and `<style is:global>` before component scoping and
-minification, including in WordPress builds. Async plugins are supported.
-`<style is:inline>` bypasses PostCSS. Plugin warnings and configuration errors
-appear in compiler diagnostics. TypeScript and YAML configurations require the
-optional loaders supported by `postcss-load-config`.
+Plugins run before scoping and minification, and skip `<style is:inline>`.
+TypeScript and YAML configurations need the loaders that `postcss-load-config`
+supports.
 
 ### CSS scoping strategies
 
@@ -516,6 +581,7 @@ styles without adding selector specificity, making them easier to override.
 ```typescript
 // xph.config.ts
 export default {
+	target: 'js',
 	srcDir: 'src',
 	scopedStyleStrategy: 'where',
 };
@@ -525,7 +591,7 @@ export default {
 
 Plain scripts run in the browser and support TypeScript and imports. Use event
 listeners instead of HTML event-handler attributes. Scripts are bundled into
-external assets; include their URLs through `\Xph\assets()`.
+external assets, which your target's renderer includes.
 
 ```astro
 <button id="save">Save</button>
@@ -539,10 +605,9 @@ external assets; include their URLs through `\Xph\assets()`.
 ### Inline scripts & styles
 
 Add `is:inline` to render a script or style in place. Content and
-static attributes stay as written; imports and URLs are left unchanged. Inline
-assets skip bundling, type checking, CSS scoping, and deduplication, and are
-excluded from `\Xph\assets()`. Use plain JavaScript; dynamic
-attributes are unsupported.
+static attributes stay as written: inline assets skip bundling, type checking,
+CSS scoping, and deduplication. Use plain JavaScript; dynamic attributes are
+unsupported.
 
 ```astro
 <script is:inline>
@@ -593,10 +658,10 @@ const site = 'xph';
 ### Request-time data
 
 Instead of `Astro.request`, `Astro.cookies`, or `await fetch()` in the
-frontmatter, do request-time work in a `<script is:server>` block in PHP or
-Rust and read its result through `server`.
+frontmatter, do request-time work in a `<script is:server>` block in TypeScript,
+PHP, Rust or Go and read its result through `server`.
 
-```astro
+```astro js
 ---
 export interface Server {
 	user: string | null;
@@ -604,7 +669,9 @@ export interface Server {
 ---
 
 <script is:server>
-	return ['user' => $_SESSION['user'] ?? null];
+	import { currentUser } from '../lib/session.ts';
+
+	return { user: await currentUser() };
 </script>
 
 <p>{server.user ?? 'Guest'}</p>
@@ -617,7 +684,7 @@ Method calls other than `.map()`, such as `.toUpperCase()`, `.filter()`, or
 `.join()`, are rejected. Compute such values in the
 server block, or declare a `Server` method and call it.
 
-```astro
+```astro js
 ---
 export interface Props {
 	tags: string[];
@@ -628,7 +695,7 @@ export interface Server {
 ---
 
 <script is:server>
-	return ['tagList' => implode(', ', $props['tags'])];
+	return { tagList: props.tags.join(', ') };
 </script>
 
 <p>Tags: {server.tagList}</p>
@@ -651,14 +718,12 @@ code in a plain `<script>` and pass it data through `data-*` attributes.
 ### Pages and routing
 
 xph has no routing, `getStaticPaths`, `Astro.glob`, or content collections.
-Your PHP, Rust or Go application picks a component for each request and renders it
-with props.
+Your application picks a component for each request and renders it with props.
 
-```php
-<?php
-$renderer = \Xph\renderer(['Post']);
-echo $renderer->render('Post', ['title' => $post->title]);
+```javascript
+import Post from './views/components/Post.js';
+
+app.get('/posts/:id', async (req, res) => {
+	res.send(await Post.render({ title: await postTitle(req.params.id) }));
+});
 ```
-
-Pass every page component to `renderer()` before calling `styles()`, so its CSS and the
-components it uses are included. Names are relative to `srcDir`, without `.xph`.

@@ -3,9 +3,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import * as prettier from 'prettier';
 import { afterEach, describe, expect, it } from 'vitest';
+import { compile } from './fixtures/php.js';
 import { formatComponent } from '../packages/language-server/src/format.js';
-import { compile } from '../packages/xph/src/index.js';
-import { rustServerBlock } from '../packages/xph/src/rust/server-block.js';
 
 const plugin = resolve('packages/prettier-plugin-xph/src/index.ts');
 const roots: string[] = [];
@@ -25,7 +24,7 @@ const format = (source: string, filepath: string, options: prettier.Options = {}
 
 describe('prettier-plugin-xph', () => {
 	it('formats the template and keeps PHP server blocks as written', async () => {
-		const root = await project();
+		const root = await project("export default { target: 'php' };");
 		const source =
 			'---\nexport interface Server { tag: string }\n---\n<script is:server>\n   $x = "</script>";\n   return [ "tag"=>$x ];\n</script>\n<p   class="a">{server.tag}</p>\n<style>p{color:red}</style>\n';
 		const formatted = await format(source, join(root, 'A.xph'));
@@ -70,7 +69,7 @@ describe('prettier-plugin-xph', () => {
 			['<pre>  a\n b</pre>', 'alpha</span><span', 'beta</span><span'],
 		],
 	])('keeps %s inline HTML rendering the same', async (_name, option, source, fragments) => {
-		const root = await project(`export default { ${option}srcDir: 'src' };`);
+		const root = await project(`export default { target: 'php', ${option}srcDir: 'src' };`);
 		const file = join(root, 'src/A.xph');
 		const formatted = await format(source, file);
 		expect(formatted).not.toBe(source);
@@ -79,15 +78,23 @@ describe('prettier-plugin-xph', () => {
 	});
 
 	it('rejects an unterminated server block', async () => {
-		const root = await project();
+		const root = await project("export default { target: 'php' };");
 		await expect(format('<script is:server>\nreturn [];\n', join(root, 'A.xph'))).rejects.toThrow(
 			'Unterminated PHP server block.',
 		);
 	});
 });
 
+it('needs a target only for components with a server block', async () => {
+	const file = join(await project(), 'A.xph');
+	expect(await format('<p   class="a">x</p>', file)).toBe('<p class="a">x</p>\n');
+	const server = '<script is:server>\nreturn [];\n</script>\n';
+	await expect(format(server, file)).rejects.toThrow('Set `target` in xph.config.ts');
+	expect(await format(server, file, { xphTarget: 'php' } as prettier.Options)).toBe(server);
+});
+
 it("formats in the editor with the project's prettier-plugin-xph", async () => {
-	const root = await project();
+	const root = await project("export default { target: 'php' };");
 	const modules = join(root, 'node_modules');
 	await mkdir(modules);
 	// Only Prettier and the xph plugin are installed, as pnpm leaves them.
@@ -95,25 +102,20 @@ it("formats in the editor with the project's prettier-plugin-xph", async () => {
 	await symlink(resolve('packages/prettier-plugin-xph'), join(modules, 'prettier-plugin-xph'));
 	await writeFile(join(root, '.prettierrc'), '{ "plugins": ["prettier-plugin-xph"] }');
 	const file = join(root, 'A.xph');
-	const source = await readFile(resolve('examples/basic/src/Page.xph'), 'utf8');
+	const source = await readFile(resolve('examples/basic-php/src/Page.xph'), 'utf8');
 	const log: string[] = [];
 	const formatted = await formatComponent(
 		source.replace('<main>', '<main   >'),
 		file,
 		{ tabSize: 2, insertSpaces: true },
 		(message) => log.push(message),
+		'php',
 	);
 	expect(log).toEqual([]);
 	expect(formatted).toBe(await format(source, file));
-	// The editor passes the server block's language, which the plugin would read from the config.
+	// The editor passes the project's target, which the plugin would read from the config.
 	const rust = '<script is:server>\n  Server { s: r#"</script>"#.into() }\n</script>\n<p>x</p>\n';
 	expect(
-		await formatComponent(
-			rust,
-			file,
-			{ tabSize: 2, insertSpaces: true },
-			() => {},
-			rustServerBlock,
-		),
+		await formatComponent(rust, file, { tabSize: 2, insertSpaces: true }, () => {}, 'rust'),
 	).toBe(rust);
 });

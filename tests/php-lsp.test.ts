@@ -1,10 +1,11 @@
 import { it, expect } from 'vitest';
+import { LanguageServer, extractServerScript } from './fixtures/php.js';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { LanguageServer } from '../packages/language-server/src/index.js';
-import { extractServerScript, position } from '../packages/xph/src/source.js';
+import { position } from '../packages/xph/src/source.js';
+import { PHPClient } from '../packages/language-server/src/php.js';
 
 it('uses an editor-discovered PHP backend for formatting and diagnostics', async () => {
 	const messages: any[] = [];
@@ -21,7 +22,7 @@ it('uses an editor-discovered PHP backend for formatting and diagnostics', async
 				initializationOptions: { phpLanguageServerFallback: backend },
 			},
 		});
-		expect(server.config.phpLanguageServer).toEqual(backend);
+		expect(server.config.php?.languageServer).toEqual(backend);
 		await server.handle({
 			method: 'textDocument/didOpen',
 			params: {
@@ -54,7 +55,7 @@ it('tells the PHP backend about PHP files changed on disk', async () => {
 	const log = join(directory, 'changes.jsonl');
 	process.env.XPH_TEST_WATCHED_FILES = log;
 	const backend = { command: process.execPath, args: [resolve('tests/fixtures/php-lsp.mjs')] };
-	const server = new LanguageServer(() => {}, { phpLanguageServer: backend });
+	const server = new LanguageServer(() => {}, { php: { languageServer: backend } });
 	const uri = pathToFileURL(resolve('watched.xph')).href;
 	const generated = pathToFileURL(resolve('theme/acf.generated.php')).href;
 	try {
@@ -103,7 +104,7 @@ it('tells the PHP backend about PHP files changed on disk', async () => {
 
 it('keeps the project PHP backend ahead of editor discovery', async () => {
 	const backend = { command: 'project-php-server', args: ['--stdio'] };
-	const server = new LanguageServer(() => {}, { phpLanguageServer: backend });
+	const server = new LanguageServer(() => {}, { php: { languageServer: backend } });
 	await server.handle({
 		id: 1,
 		method: 'initialize',
@@ -111,14 +112,16 @@ it('keeps the project PHP backend ahead of editor discovery', async () => {
 			initializationOptions: { phpLanguageServerFallback: { command: 'editor-php-server' } },
 		},
 	});
-	expect(server.config.phpLanguageServer).toEqual(backend);
+	expect(server.config.php?.languageServer).toEqual(backend);
 });
 
 it('bridges PHP queries, edits, definitions and diagnostics through stdio', async () => {
 	const messages: any[] = [];
 	const server = new LanguageServer((message) => messages.push(message), {
 		srcDir: 'src',
-		phpLanguageServer: { command: process.execPath, args: [resolve('tests/fixtures/php-lsp.mjs')] },
+		php: {
+			languageServer: { command: process.execPath, args: [resolve('tests/fixtures/php-lsp.mjs')] },
+		},
 	});
 	const uri = pathToFileURL(resolve('editor.xph')).href;
 	const text =
@@ -214,7 +217,9 @@ it('bridges PHP queries, edits, definitions and diagnostics through stdio', asyn
 it('formats the PHP server script while preserving markup and CRLF', async () => {
 	const server = new LanguageServer(() => {}, {
 		srcDir: 'src',
-		phpLanguageServer: { command: process.execPath, args: [resolve('tests/fixtures/php-lsp.mjs')] },
+		php: {
+			languageServer: { command: process.execPath, args: [resolve('tests/fixtures/php-lsp.mjs')] },
+		},
 	});
 	const uri = pathToFileURL(resolve('format.xph')).href;
 	const text = '<p>😀 untouched</p>\r\n<script is:server>\r\n$local=1;\r\n$local=2;\r\n</script>';
@@ -240,7 +245,9 @@ it('formats the PHP server script while preserving markup and CRLF', async () =>
 it('delegates callback formatting to the PHP backend and preserves its indentation', async () => {
 	const server = new LanguageServer(() => {}, {
 		srcDir: 'src',
-		phpLanguageServer: { command: process.execPath, args: [resolve('tests/fixtures/php-lsp.mjs')] },
+		php: {
+			languageServer: { command: process.execPath, args: [resolve('tests/fixtures/php-lsp.mjs')] },
+		},
 	});
 	const uri = pathToFileURL(resolve('theme-format.xph')).href;
 	const text = `<script is:server>
@@ -275,7 +282,9 @@ it.each([
 	['\t\t', '\r\n'],
 ])('retains the PHP embedding margin %j with %j line endings', async (margin, eol) => {
 	const server = new LanguageServer(() => {}, {
-		phpLanguageServer: { command: process.execPath, args: [resolve('tests/fixtures/php-lsp.mjs')] },
+		php: {
+			languageServer: { command: process.execPath, args: [resolve('tests/fixtures/php-lsp.mjs')] },
+		},
 	});
 	const uri = pathToFileURL(resolve('embedded-format.xph')).href;
 	const code = [
@@ -310,7 +319,9 @@ it.each([
 
 it('preserves inline PHP padding without duplicating it', async () => {
 	const server = new LanguageServer(() => {}, {
-		phpLanguageServer: { command: process.execPath, args: [resolve('tests/fixtures/php-lsp.mjs')] },
+		php: {
+			languageServer: { command: process.execPath, args: [resolve('tests/fixtures/php-lsp.mjs')] },
+		},
 	});
 	const uri = pathToFileURL(resolve('inline-format.xph')).href;
 	const text = '<script is:server>  $local=1; </script>';
@@ -330,10 +341,12 @@ it('preserves inline PHP padding without duplicating it', async () => {
 it('keeps native and backend PHP diagnostics visible while newer checks are pending', async () => {
 	const messages: any[] = [];
 	const server = new LanguageServer((message) => messages.push(message), {
-		php: '/missing/xph-test-php',
-		phpLanguageServer: {
-			command: process.execPath,
-			args: [resolve('tests/fixtures/php-lsp.mjs'), '--delay-diagnostics'],
+		php: {
+			executable: '/missing/xph-test-php',
+			languageServer: {
+				command: process.execPath,
+				args: [resolve('tests/fixtures/php-lsp.mjs'), '--delay-diagnostics'],
+			},
 		},
 	});
 	const uri = pathToFileURL(resolve('stable-diagnostics.xph')).href;
@@ -383,5 +396,28 @@ it('keeps native and backend PHP diagnostics visible while newer checks are pend
 		expect(backendError(published(3).at(-1))).toBeUndefined();
 	} finally {
 		await server.handle({ id: 1, method: 'shutdown', params: {} });
+	}
+});
+
+it('gives the PHP backend its settings when it asks for them at startup', async () => {
+	const logged: string[] = [];
+	const intelephense = { environment: { includePaths: ['../runtime'] } };
+	const client = new PHPClient(
+		{
+			command: process.execPath,
+			args: [resolve('tests/fixtures/php-lsp.mjs'), '--log-settings'],
+			settings: { intelephense },
+		},
+		pathToFileURL(resolve('.')).href,
+		() => {},
+		(message) => logged.push(message),
+	);
+	try {
+		await client.start();
+		await expect
+			.poll(() => logged.join(''), { timeout: 5000 })
+			.toBe(JSON.stringify([intelephense]));
+	} finally {
+		client.dispose();
 	}
 });

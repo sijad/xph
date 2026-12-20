@@ -5,14 +5,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import {
-	build,
-	createBuilder,
-	outDirOf,
-	stylesOnly,
-	type BuildOptions,
-	type BuildResult,
-} from './build.js';
+import { build, createBuilder, outDirOf, stylesOnly, type BuildResult } from './build.js';
 import { check } from './check.js';
 import { findConfig, loadConfig } from './config.js';
 import { readDocs } from './docs.js';
@@ -26,14 +19,14 @@ import { devFile, liveDev, readDev, reportCargo, writeDev, writeDevSync } from '
 import { diagnosticLocation } from './source.js';
 import type { Config, Diagnostic } from './types.js';
 const USAGE = `Usage:
-  xph build [config.ts] [--format=json] [--skip-php-check] [--out-dir=<dir>] [--cargo]
-  xph dev [config.ts] [--skip-php-check] [--cargo]
-  xph check [config.ts] [file.xph…] [--format=json]
+  xph build [config.ts] [--format=json] [--out-dir=<dir>] [--cargo]
+  xph dev [config.ts] [--cargo]
+  xph check [config.ts] [file.xph…] [--lsp|--no-lsp] [--format=json]
   xph components [config.ts] [--format=json]
   xph render <component> [config.ts] [--props=<json|@file>] [--server=<json|@file>] [--slots=<json|@file>] [--format=json]
-  xph init [directory] [--template=<name>] [--yes]   templates: ${templateNames.join(', ')}
+  xph init [directory] --template=<name> [--yes]   templates: ${templateNames.join(', ')}
   xph agents [config.ts]   create or update the xph section of AGENTS.md
-  xph docs [reference|start|rust|go|all|<search>]
+  xph docs [reference|start|php|rust|go|js|all|<search>]
   xph lsp [config.ts]`;
 
 function usage(): never {
@@ -76,9 +69,9 @@ async function main() {
 		flags.set(name, value.length ? value.join('=') : true);
 	}
 	const allowed: Record<string, string[]> = {
-		build: ['skip-php-check', 'compact-php', 'no-compact-php', 'out-dir', 'cargo', 'format'],
-		dev: ['skip-php-check', 'compact-php', 'no-compact-php', 'cargo'],
-		check: ['format'],
+		build: ['out-dir', 'cargo', 'format'],
+		dev: ['cargo'],
+		check: ['format', 'lsp', 'no-lsp'],
 		components: ['format'],
 		render: ['props', 'server', 'slots', 'format'],
 		agents: [],
@@ -97,8 +90,12 @@ async function main() {
 		return;
 	}
 	if (command === 'init') {
-		const template = flags.get('template') ?? 'php';
-		if (paths.length > 1 || typeof template !== 'string') usage();
+		const template = flags.get('template');
+		if (paths.length > 1 || template === true) usage();
+		if (!template)
+			throw new Error(
+				`Choose a template: xph init ${paths[0] ?? '[directory]'} --template=<name>\nTemplates: ${templateNames.join(', ')}`,
+			);
 		const directory = resolve(paths[0] ?? '.');
 		let unasked = 0;
 		const result = await init(directory, {
@@ -123,13 +120,18 @@ async function main() {
 		if (paths.length > 1) usage();
 		const { start } = await import('./lsp.js');
 		const path = configPath(paths[0]);
-		let config: Config = { srcDir: 'src' };
+		let config: Partial<Config> = { srcDir: 'src' };
+		let problem: string | undefined;
 		try {
 			config = await loadConfig(path);
 		} catch (e) {
-			if ((e as NodeJS.ErrnoException).code !== 'ENOENT') console.error((e as Error).message);
+			problem = (e as Error).message;
+			if ((e as NodeJS.ErrnoException).code !== 'ENOENT') console.error(problem);
 		}
-		start(process.stdin, process.stdout, config);
+		start(process.stdin, process.stdout, config, problem, {
+			path,
+			load: () => loadConfig(path),
+		});
 		return;
 	}
 
@@ -140,20 +142,17 @@ async function main() {
 	if (configs.length > 1) usage();
 	const outDirArg = flags.get('out-dir');
 	if (outDirArg === true || outDirArg === '') usage();
-	const compactPHP = flags.has('compact-php')
-		? true
-		: flags.has('no-compact-php')
-			? false
-			: undefined;
-	const skipPhpCheck = flags.has('skip-php-check');
 	// Machine output for Cargo build scripts: rerun-if-changed lines and warnings on stdout.
 	const cargo = flags.has('cargo');
 	const path = configPath(configs[0]);
 
 	try {
-		const loaded = await loadConfig(path);
-		const config = outDirArg === undefined ? loaded : { ...loaded, outDir: resolve(outDirArg) };
-		if (command === 'dev') return await develop(config, path, { skipPhpCheck, compactPHP }, cargo);
+		const load = async () => ({
+			...(await loadConfig(path)),
+			...(outDirArg === undefined ? {} : { outDir: resolve(outDirArg) }),
+		});
+		const config = await load();
+		if (command === 'dev') return await develop(config, path, load, cargo);
 		if (command === 'agents') {
 			const directory = dirname(path);
 			const result = await updateAgents(directory, config);
@@ -206,12 +205,12 @@ async function main() {
 			return;
 		}
 		if (command === 'check') {
-			let diagnostics = await check(config);
-			if (files.length) {
-				const wanted = new Set(files.map((file) => resolve(file)));
-				// Project-level diagnostics have no file and always show.
-				diagnostics = diagnostics.filter((d) => !d.filename || wanted.has(d.filename));
-			}
+			const [lsp, noLsp] = [flags.get('lsp'), flags.get('no-lsp')];
+			if ([lsp, noLsp].some((flag) => typeof flag === 'string') || (lsp && noLsp)) usage();
+			const diagnostics = await check(config, {
+				files: files.length ? files.map((file) => resolve(file)) : undefined,
+				lsp: lsp ? 'required' : noLsp ? undefined : 'auto',
+			});
 			const failed = diagnostics.some((d) => d.severity === 'error');
 			if (json) process.stdout.write(jsonReport(diagnostics));
 			else {
@@ -224,7 +223,7 @@ async function main() {
 		// Debug builds load the live reload script of a running `xph dev --cargo`.
 		const dev = cargo ? await liveDev(path) : undefined;
 		const client = process.env.PROFILE === 'release' ? undefined : dev?.client;
-		const result = await build(config, { skipPhpCheck, compactPHP, client });
+		const result = await build(config, { client });
 		if (cargo) return reportCargo(config, path, result, xphFiles(), devFile(path));
 		const failed = result.diagnostics.some((d) => d.severity === 'error');
 		if (json)
@@ -322,7 +321,7 @@ function xphFiles(): string[] {
  * Rebuild on changes to srcDir or the config, and live reload open pages. With `cargo`, the crate's
  * build script compiles the components: only check them, and publish the live reload script to it.
  */
-async function develop(config: Config, path: string, options: BuildOptions, cargo: boolean) {
+async function develop(config: Config, path: string, load: () => Promise<Config>, cargo: boolean) {
 	const { createLogger, dev, inside } = await import('./dev.js');
 	const logger = createLogger('xph');
 	const root = resolve(config.root ?? '.');
@@ -340,7 +339,7 @@ async function develop(config: Config, path: string, options: BuildOptions, carg
 		ignore: (file) => inside(outDir, file) || file.startsWith(outDir + '.xph-'),
 		async build({ sourceOnly, changed, client, watch }) {
 			if (changed.includes(path)) {
-				const next = await loadConfig(path);
+				const next = await load();
 				const nextRoot = resolve(next.root ?? '.');
 				if (
 					resolve(nextRoot, outDirOf(next)) !== outDir ||
@@ -352,7 +351,6 @@ async function develop(config: Config, path: string, options: BuildOptions, carg
 			}
 			const started = performance.now();
 			const result = await rebuild({
-				...options,
 				sourceOnly,
 				changed,
 				...(cargo ? { write: false } : { client }),
@@ -375,7 +373,7 @@ async function develop(config: Config, path: string, options: BuildOptions, carg
 			if (cargo) await writeDev(path, { port: Number(new URL(client).port), client });
 			const before = previous;
 			previous = result;
-			// Editing a <style> block changes only the component's stylesheet, not its PHP.
+			// Editing a <style> block changes only the component's stylesheet, not its code.
 			const update: 'styles' | 'reload' =
 				before &&
 				changed.length > 0 &&

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { LanguageServer } from '../packages/language-server/src/index.js';
+import { LanguageServer } from './fixtures/php.js';
 import { position } from '../packages/xph/src/source.js';
 
 const uri = 'file:///styles.xph';

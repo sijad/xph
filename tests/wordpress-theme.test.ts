@@ -102,10 +102,9 @@ it('recompiles only the edited component and preserves unchanged output files', 
 	expect(updated.components).toEqual(clean.components);
 });
 
-it('can skip PHP validation', async () => {
+it('reports a configured PHP that is missing', async () => {
 	const f = await fixture();
-	const config = { root: f.root, outDir: 'theme', php: './missing-php' };
-	expect(errors(await themeBuild(config, { skipPhpCheck: true }))).toEqual([]);
+	const config = { root: f.root, outDir: 'theme', php: { executable: './missing-php' } };
 	const result = await themeBuild(config).catch((e: Error) => e);
 	expect(result instanceof Error ? result.message : JSON.stringify(errors(result))).toContain(
 		'Cannot run php',
@@ -371,7 +370,10 @@ it('swaps styles for <style> edits, reloads for markup, and ignores the WordPres
 	const theme = 'wp/wp-content/themes/test';
 	await mkdir(join(f.root, theme), { recursive: true });
 	await writeFile(join(f.root, 'wp/wp-load.php'), '<?php');
-	await writeFile(join(f.root, 'xph.config.ts'), `export default { outDir: '${theme}' };`);
+	await writeFile(
+		join(f.root, 'xph.config.ts'),
+		`export default { target: 'php', outDir: '${theme}' };`,
+	);
 	const child = spawn(
 		process.execPath,
 		[resolve('packages/xph-wordpress/dist/cli.js'), 'dev', join(f.root, 'xph.config.ts')],

@@ -1,9 +1,9 @@
 import { it, expect } from 'vitest';
+import { createBuilder } from './fixtures/php.js';
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { createBuilder } from '../packages/xph/src/build.js';
 
 it('shares dependency code and module identity across component scripts and rebuilds', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'xph-shared-'));
@@ -25,7 +25,7 @@ it('shares dependency code and module identity across component scripts and rebu
 				join(root, 'src/shared.js'),
 				`globalThis.loads = (globalThis.loads || 0) + 1; export const value = "${marker}";`,
 			);
-			const result = await build({ skipPhpCheck: true });
+			const result = await build();
 			expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
 			const files = await readdir(join(root, 'dist/assets'));
 			const contents = await Promise.all(

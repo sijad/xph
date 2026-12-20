@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { compile } from '../packages/xph/src/index.js';
+import { compile } from './fixtures/php.js';
 import { createRequire } from 'node:module';
 
 it('does not expose an Astro integration from the compiler package', () => {

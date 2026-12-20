@@ -155,6 +155,8 @@ function functionContract(
 		throw new Error('Server method arguments and results must be data contracts.');
 	return { kind: 'function', parameters, returns };
 }
+// A string in a PHPDoc type. `*/` would end the comment, so its slash is escaped.
+const phpDocString = (value: string) => JSON.stringify(value).replaceAll('*/', '*\\x2F');
 export function phpDoc(type: Contract): string {
 	switch (type.kind) {
 		case 'function':
@@ -166,7 +168,7 @@ export function phpDoc(type: Contract): string {
 		case 'null':
 			return type.kind === 'boolean' ? 'bool' : type.kind;
 		case 'literal':
-			return JSON.stringify(type.value);
+			return typeof type.value === 'string' ? phpDocString(type.value) : JSON.stringify(type.value);
 		case 'array':
 			return `list<${phpDoc(type.element)}>`;
 		case 'union':
@@ -175,7 +177,7 @@ export function phpDoc(type: Contract): string {
 			if (type.index && !Object.keys(type.fields).length)
 				return `array<${type.index.key === 'number' ? 'int' : 'string'}, ${phpDoc(type.index.value)}>`;
 			return `array{${Object.entries(type.fields)
-				.map(([k, v]) => `${JSON.stringify(k)}${v.optional ? '?' : ''}: ${phpDoc(v.type)}`)
+				.map(([k, v]) => `${phpDocString(k)}${v.optional ? '?' : ''}: ${phpDoc(v.type)}`)
 				.join(
 					', ',
 				)}${type.index ? `, ...<${type.index.key === 'number' ? 'int' : 'string'}, ${phpDoc(type.index.value)}>` : ''}}`;
@@ -212,7 +214,7 @@ export function typeScriptType(type: Contract): string {
 			return type.kind;
 		case 'literal':
 			return typeof type.value === 'string'
-				? `'${type.value.replaceAll("'", "\\'")}'`
+				? `'${JSON.stringify(type.value).slice(1, -1).replaceAll('\\"', '"').replaceAll("'", "\\'")}'`
 				: String(type.value);
 		case 'array':
 			return `${inner(type.element)}[]`;

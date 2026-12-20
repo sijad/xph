@@ -5,7 +5,7 @@ export { linkGo, type GoComponent, type GoLinkOptions } from './go/link.js';
 export { build, createBuilder, stylesOnly } from './build.js';
 export { componentImports, type ComponentBinding } from './components.js';
 export type { BuildOptions, BuildResult } from './build.js';
-export { check, analyzePHP } from './check.js';
+export { check, analyzePHP, type CheckOptions } from './check.js';
 export { configFiles, findConfig, loadConfig } from './config.js';
 export {
 	position,
@@ -48,9 +48,10 @@ export {
 	type TemplateStep,
 } from './templates.js';
 export { outDirOf } from './build.js';
-export { moduleName as rustModuleName } from './rust/types.js';
+export { fieldIdent as rustFieldName, moduleName as rustModuleName } from './rust/types.js';
 export { SERVER_BLOCK_END, SERVER_BLOCK_START } from './rust/emit.js';
-export { moduleName as goModuleName } from './go/types.js';
+export { exported as goFieldName, moduleName as goModuleName } from './go/types.js';
+export { packageName as goPackageName } from './go/build.js';
 export {
 	RUNTIME as GO_RUNTIME,
 	SERVER_BLOCK_END as GO_SERVER_BLOCK_END,
@@ -58,5 +59,6 @@ export {
 	isRuntimeImport as isGoRuntimeImport,
 	splitImports as splitGoImports,
 } from './go/emit.js';
+export { serverModuleOf, serverOptions, type ServerModule } from './js/check.js';
 export type { ServerBlockLanguage, TargetBackend, Manifest } from './target.js';
 export type * from './types.js';

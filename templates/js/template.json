@@ -1,0 +1,61 @@
+{
+  "description": "A Node.js server: components compile into JavaScript modules, and server.ts serves them with node:http.",
+  "files": [
+    ".prettierrc",
+    "components/Card.xph",
+    "components/Page.xph",
+    "lib/visits.ts",
+    "server.ts",
+    "tsconfig.json",
+    "xph.config.ts"
+  ],
+  "target": "js",
+  "srcDir": "components",
+  "output": "`views/`",
+  "skip": {
+    "tsconfig.json": ["tsconfig.json"]
+  },
+  "scripts": {
+    "dev": "xph build && concurrently --kill-others --names xph,node \"npm:watch\" \"npm:serve\"",
+    "watch": "xph dev",
+    "serve": "node --watch --enable-source-maps server.ts",
+    "start": "xph build && node --enable-source-maps server.ts",
+    "build": "xph build",
+    "check": "xph check",
+    "components": "xph components",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "concurrently": "^10.0.7",
+    "prettier": "^3.9.10",
+    "prettier-plugin-xph": "^0.2.0",
+    "typescript": "^6.0.0"
+  },
+  "gitignore": ["node_modules/", "views/"],
+  "agents": "### JavaScript\n\n- `npx xph build` compiles the components into ES modules in `views/`, with type declarations.\n- Render with typed props: `import Page from './views/components/Page.js'` and `await Page.render({…})`, or `await response.render(Page, {…})` with `const response = renderer()` from `./views/xph.js` to collect styles and scripts.\n- Server blocks import project files relative to the component, with their extension: `import { find } from '../lib/users.ts'`.",
+  "next": [
+    {
+      "unless": {
+        "files": ["package.json"],
+        "matches": "\"type\"\\s*:\\s*\"module\""
+      },
+      "say": ["# set \"type\": \"module\" in package.json: the components compile to ES modules"],
+      "edit": {
+        "insert": [
+          {
+            "replace": "\"type\"\\s*:\\s*\"commonjs\"",
+            "text": "\"type\": \"module\""
+          },
+          {
+            "replace": "^\\{(\\s*)",
+            "text": "{$1\"type\": \"module\",$1"
+          }
+        ]
+      }
+    },
+    "npm install",
+    "npm run dev   # http://localhost:8080"
+  ]
+}

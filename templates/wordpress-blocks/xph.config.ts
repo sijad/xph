@@ -1,1 +1,1 @@
-export default { srcDir: "src", outDir: "dist" };
+export default { target: "php", srcDir: "src", outDir: "dist" };

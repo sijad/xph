@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, readdir, stat, chmod } from 'n
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect, it } from 'vitest';
-import { build, createBuilder } from '../packages/xph/src/build.js';
+import { build, createBuilder } from './fixtures/php.js';
 
 it('reuses unchanged components and rechecks importers when child props change', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'xph-incremental-'));
@@ -111,8 +111,7 @@ it('reuses successful PHP checks and validates previously skipped components', a
 			'#!/bin/sh\nprintf x >> "$(dirname "$0")/checks"\nexec php "$@"\n',
 		);
 		await chmod(join(root, 'php-wrapper'), 0o755);
-		const rebuild = createBuilder({ root, php: './php-wrapper' });
-		await rebuild({ skipPhpCheck: true });
+		const rebuild = createBuilder({ root, php: { executable: './php-wrapper' } });
 		expect((await rebuild()).diagnostics).toEqual([]);
 		const initialChecks = await readFile(join(root, 'checks'), 'utf8');
 		expect(initialChecks).toMatch(/^x+$/);
