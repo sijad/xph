@@ -13,6 +13,8 @@ import { targetOf } from './targets.js';
 import type { CompileResult, Config, Diagnostic, Target } from './types.js';
 export interface BuildOptions {
 	write?: boolean;
+	/** Internal: false skips the target's own check of the generated code, such as `php -l`. */
+	check?: false;
 	/** Source-only watcher event; external CSS inputs are unchanged. */
 	sourceOnly?: boolean;
 	/** Files changed since the builder's previous build; cached components that read one are recompiled. */
@@ -104,6 +106,8 @@ async function buildProject(
 	const srcDir = resolve(root, config.srcDir ?? 'src');
 	const inside = (parent: string, file: string) => file === parent || file.startsWith(parent + sep);
 	if (!inside(root, srcDir)) throw new Error('srcDir must be inside the project root.');
+	// Sources there would be skipped as output, and could be overwritten.
+	if (inside(outDir, srcDir)) throw new Error('srcDir must not be inside outDir.');
 	const realRoot = await realpath(root);
 	let realSource: string;
 	try {
@@ -341,12 +345,13 @@ async function buildProject(
 		}
 		inputs.push(...browserInputs);
 	}
-	const unavailable = await target.check?.unavailable?.(config, [...components.values()]);
+	const targetCheck = options.check === false ? undefined : target.check;
+	const unavailable = await targetCheck?.unavailable?.(config, [...components.values()]);
 	if (unavailable) diagnostics.push(unavailable);
-	else if (target.check) {
+	else if (targetCheck) {
 		const entries = [...components];
 		const unchecked = entries.filter(([file]) => !nextCache.get(file)!.checked);
-		const checks = await target.check.all(
+		const checks = await targetCheck.all(
 			unchecked.map(([, component]) => component),
 			config,
 			inputs,

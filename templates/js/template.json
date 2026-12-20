@@ -35,5 +35,27 @@
   },
   "gitignore": ["node_modules/", "views/"],
   "agents": "### JavaScript\n\n- `npx xph build` compiles the components into ES modules in `views/`, with type declarations.\n- Render with typed props: `import Page from './views/components/Page.js'` and `await Page.render({…})`, or `await response.render(Page, {…})` with `const response = renderer()` from `./views/xph.js` to collect styles and scripts.\n- Server blocks import project files relative to the component, with their extension: `import { find } from '../lib/users.ts'`.",
-  "next": ["npm install", "npm run dev   # http://localhost:8080"]
+  "next": [
+    {
+      "unless": {
+        "files": ["package.json"],
+        "matches": "\"type\"\\s*:\\s*\"module\""
+      },
+      "say": ["# set \"type\": \"module\" in package.json: the components compile to ES modules"],
+      "edit": {
+        "insert": [
+          {
+            "replace": "\"type\"\\s*:\\s*\"commonjs\"",
+            "text": "\"type\": \"module\""
+          },
+          {
+            "replace": "^\\{(\\s*)",
+            "text": "{$1\"type\": \"module\",$1"
+          }
+        ]
+      }
+    },
+    "npm install",
+    "npm run dev   # http://localhost:8080"
+  ]
 }

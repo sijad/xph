@@ -30,8 +30,9 @@ The output directory contains:
 | `xph.js`               | The runtime: `renderer`, `Renderer` and `RenderError`            |
 | `assets/`              | Built CSS and JavaScript                                         |
 
-`components/` and `assets/` are owned by the build: don't edit them. Other files in outDir are
-kept. The output has no dependencies, so the `xph` package is only needed to build. The runtime
+Generated files are owned by the build: don't edit them. `.xph-files.json` lists those in
+`components/` and `assets/`, so that a later build removes the ones it no longer generates. Other
+files in outDir are kept. `srcDir` can't be inside `outDir`. The output has no dependencies, so the `xph` package is only needed to build. The runtime
 uses no Node.js APIs, so components also run in Deno, Bun and edge workers, as far as your
 server blocks do.
 

@@ -25,7 +25,8 @@ export interface ComponentInfo {
 export async function inspectComponents(
 	config: Config,
 ): Promise<{ components: ComponentInfo[]; diagnostics: Diagnostic[] }> {
-	const result = await build(config, { write: false });
+	// A listing needs the contracts, not the language's own tools.
+	const result = await build(config, { write: false, check: false });
 	const root = resolve(config.root ?? '.');
 	const srcDir = resolve(root, config.srcDir ?? 'src');
 	const name = (file: string) =>

@@ -42,7 +42,8 @@ export function emitModule(
 ): JsComponent {
 	const { result, source } = ctx;
 	const id = ctx.options.scopeId ?? ctx.filename;
-	if (!block && result.server.kind === 'object' && Object.keys(result.server.fields).length)
+	const { server } = result;
+	if (!block && server.kind === 'object' && (Object.keys(server.fields).length || server.index))
 		ctx.error('A Server contract requires a <script is:server> block that returns it.');
 	const uses = new Set<string>();
 	const render = emitRender(ctx, ir, lowering.markupHelpers, expressions, id, {
@@ -63,6 +64,20 @@ export function emitModule(
 	};
 }
 
+/** An import declaration without its line breaks and comments, so that it takes no lines. */
+function onOneLine(declaration: string): string {
+	if (!/[\r\n]/.test(declaration)) return declaration;
+	const scanner = ts.createScanner(
+		ts.ScriptTarget.Latest,
+		true,
+		ts.LanguageVariant.Standard,
+		declaration,
+	);
+	const tokens: string[] = [];
+	while (scanner.scan() !== ts.SyntaxKind.EndOfFileToken) tokens.push(scanner.getTokenText());
+	return tokens.join(' ');
+}
+
 /**
  * The server block as JavaScript. The TypeScript it is transpiled from has the block at its own
  * line and column in the component file, so the source map TypeScript writes maps to that file.
@@ -72,7 +87,11 @@ function emitServer(source: string, block: ServerBlock): { code: string; map: st
 	const at = position(source, block.contentStart);
 	const start = `async function ${SERVER_FUNCTION}(props) {`;
 	const { outputText, sourceMapText } = ts.transpileModule(
-		imports.join(' ') + '\n'.repeat(at.line) + start.padStart(at.character) + body + '\n}\n',
+		imports.map(onOneLine).join(' ') +
+			'\n'.repeat(at.line) +
+			start.padStart(at.character) +
+			body +
+			'\n}\n',
 		{
 			fileName: 'server.ts',
 			compilerOptions: {

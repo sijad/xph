@@ -88,15 +88,19 @@ export function serverModule(
 
 /**
  * Compiler options of a component's server block: the project's, from the nearest tsconfig.json.
- * Without one, `isReported` lets plain JavaScript pass.
+ * Without one, `isReported` lets plain JavaScript pass. The config files read are added to `inputs`.
  */
-export function serverOptions(directory: string): ts.CompilerOptions {
+export function serverOptions(directory: string, inputs?: Set<string>): ts.CompilerOptions {
 	const config = ts.findConfigFile(directory, ts.sys.fileExists);
+	const readFile = (path: string, encoding?: string) => {
+		inputs?.add(resolve(path));
+		return ts.sys.readFile(path, encoding);
+	};
 	const project: ts.CompilerOptions = config
 		? ts.parseJsonConfigFileContent(
-				ts.readConfigFile(config, ts.sys.readFile).config ?? {},
+				ts.readConfigFile(config, readFile).config ?? {},
 				// Only the options matter, not the files.
-				{ ...ts.sys, readDirectory: () => [] },
+				{ ...ts.sys, readFile, readDirectory: () => [] },
 				dirname(config),
 				undefined,
 				config,
@@ -154,6 +158,8 @@ const NODE_TYPES = new Set([2580, 2591]);
 
 /** Programs of the previous check by compiler options, whose unchanged files are reused. */
 const programs = new Map<string, ts.Program>();
+
+const inPackage = (path: string) => path.split(/[/\\]/).includes('node_modules');
 /** Parsed files, such as the type declarations of Node, reused while they are unchanged on disk. */
 const parsed = new Map<string, { version: string; file: ts.SourceFile }>();
 
@@ -161,7 +167,7 @@ function createProgram(
 	modules: ServerModule[],
 	directory: string,
 	options: ts.CompilerOptions,
-): ts.Program {
+): { program: ts.Program; missing: string[] } {
 	const virtual = new Map<string, string>();
 	for (const { file, code, types } of modules) virtual.set(file, code).set(types.file, types.code);
 	const key = JSON.stringify([directory, options]);
@@ -188,14 +194,44 @@ function createProgram(
 		parsed.set(id, { version: stamp, file });
 		return file;
 	};
+	const cache = ts.createModuleResolutionCache(
+		directory,
+		(name) => (host.useCaseSensitiveFileNames() ? name : name.toLowerCase()),
+		options,
+	);
+	let unresolved = false;
+	const missing = new Set<string>();
+	host.getModuleResolutionCache = () => cache;
+	host.resolveModuleNameLiterals = (literals, importer, redirected, options, file) =>
+		literals.map((literal) => {
+			const resolution = ts.resolveModuleName(
+				literal.text,
+				importer,
+				options,
+				host,
+				cache,
+				redirected,
+				ts.getModeForUsageLocation(file, literal, options),
+			);
+			if (!resolution.resolvedModule && !inPackage(importer)) {
+				unresolved = true;
+				// Not in TypeScript's public types.
+				const { failedLookupLocations = [] } = resolution as { failedLookupLocations?: string[] };
+				for (const path of failedLookupLocations) if (!inPackage(path)) missing.add(resolve(path));
+			}
+			return resolution;
+		});
 	const program = ts.createProgram([...virtual.keys()], options, host, programs.get(key));
-	programs.set(key, program);
-	return program;
+	// TypeScript would reuse a failed resolution even after the module is created.
+	if (unresolved) programs.delete(key);
+	else programs.set(key, program);
+	return { program, missing: [...missing] };
 }
 
 /**
  * Type-check the server blocks of compiled components: that they return their `Server`, with the
- * types of `Props` and of what they import. Project files read are added to `inputs`.
+ * types of `Props` and of what they import. Project files read are added to `inputs`, with the
+ * places where a missing import may be created.
  */
 export function checkServerBlocks(results: CompileResult[], inputs: string[] = []): Diagnostic[][] {
 	const diagnostics = results.map((): Diagnostic[] => []);
@@ -209,12 +245,14 @@ export function checkServerBlocks(results: CompileResult[], inputs: string[] = [
 	>();
 	/** Options by the component's directory. */
 	const directories = new Map<string, ts.CompilerOptions>();
+	const read = new Set<string>();
 	for (const [index, { js, virtual, server }] of results.entries()) {
 		if (!js?.server) continue;
 		const { filename } = js;
 		const { block } = js.server;
 		let options = directories.get(dirname(filename));
-		if (!options) directories.set(dirname(filename), (options = serverOptions(dirname(filename))));
+		if (!options)
+			directories.set(dirname(filename), (options = serverOptions(dirname(filename), read)));
 		const key = JSON.stringify(options);
 		let group = groups.get(key);
 		if (!group) groups.set(key, (group = { options, directory: dirname(filename), members: [] }));
@@ -225,22 +263,15 @@ export function checkServerBlocks(results: CompileResult[], inputs: string[] = [
 		});
 	}
 	for (const { options, directory, members } of groups.values()) {
-		const program = createProgram(
+		const { program, missing } = createProgram(
 			members.map(({ module }) => module),
 			directory,
 			options,
 		);
 		const virtual = new Set(members.flatMap(({ module }) => [module.file, module.types.file]));
-		for (const { fileName } of program.getSourceFiles()) {
-			const path = resolve(fileName);
-			if (
-				!virtual.has(fileName) &&
-				!isLibrary(path) &&
-				!path.split(/[/\\]/).includes('node_modules') &&
-				!inputs.includes(path)
-			)
-				inputs.push(path);
-		}
+		for (const { fileName } of program.getSourceFiles())
+			if (!virtual.has(fileName) && !isLibrary(resolve(fileName))) read.add(resolve(fileName));
+		for (const path of missing) read.add(path);
 		for (const { index, module, block } of members) {
 			const file = program.getSourceFile(module.file)!;
 			const syntax = program.getSyntacticDiagnostics(file);
@@ -248,6 +279,7 @@ export function checkServerBlocks(results: CompileResult[], inputs: string[] = [
 				if (isReported(d, options)) diagnostics[index].push(mapDiagnostic(d, module, block));
 		}
 	}
+	for (const path of read) if (!inPackage(path) && !inputs.includes(path)) inputs.push(path);
 	return diagnostics;
 }
 

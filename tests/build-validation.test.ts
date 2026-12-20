@@ -27,6 +27,23 @@ it('detects errors beyond the first file when PHP only supports single-file lint
 	}
 });
 
+it('keeps the end of a comment in a type from ending the PHPDoc', async () => {
+	const root = await mkdtemp(join(tmpdir(), 'xph-phpdoc-'));
+	try {
+		await mkdir(join(root, 'src'));
+		await writeFile(
+			join(root, 'src/A.xph'),
+			"---\nexport interface Props { accept: 'image/*' | '*/*'; 'a*/b'?: string }\nexport interface Server { b: '*/' }\n---\n<script is:server>return ['b' => '*/'];</script><input type=\"file\" accept={props.accept} />{server.b}",
+		);
+		expect((await build({ root })).diagnostics).toEqual([]);
+		expect(await readFile(join(root, 'dist/components/A.php'), 'utf8')).toContain(
+			'"image/*"|"*\\x2F*"',
+		);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
 it('preserves output on PHP errors and recovers, replaces owned output, and respects executable paths', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'xph-validation-'));
 	try {

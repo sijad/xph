@@ -465,6 +465,20 @@ describe('agents', () => {
 });
 
 describe('component listing', () => {
+	it("does not run the language's tools", async () => {
+		const root = await project({
+			'src/A.xph':
+				"---\nexport interface Server { a: string }\n---\n<script is:server>return ['a' => ''];</script>\n{server.a}",
+		});
+		const config = { target: 'php' as const, root, srcDir: 'src' };
+		const { components, diagnostics } = await inspectComponents({
+			...config,
+			php: { executable: '/nope/php' },
+		});
+		expect(diagnostics).toEqual([]);
+		expect(components).toHaveLength(1);
+	});
+
 	it('describes props, server data, slots and children', async () => {
 		const root = await project({
 			'src/Card.xph':
@@ -645,6 +659,23 @@ describe('init', () => {
 		await rm(join(root, 'views'), { recursive: true });
 		await expectFormatted(root);
 	});
+
+	it.each([['{\n\t"name": "ex",\n\t"dependencies": {}\n}\n'], ['{"name":"ex","type":"commonjs"}']])(
+		'makes an existing package an ES module once confirmed: %j',
+		async (manifest) => {
+			const root = await project({ 'package.json': manifest });
+			const declined = await init(root, { template: template('js') });
+			expect(declined.next[0]).toContain('"type": "module"');
+			const result = await init(root, { template: template('js'), confirm: () => true });
+			expect(result.next[0]).toBe('npm install');
+			expect(JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))).toMatchObject({
+				name: 'ex',
+				type: 'module',
+			});
+			const built = await build({ root, srcDir: 'components', target: 'js' });
+			expect(built.diagnostics).toEqual([]);
+		},
+	);
 
 	it('keeps an existing Go module', async () => {
 		const root = await project({ 'go.mod': 'module app\n', 'main.go': 'package main\n' });

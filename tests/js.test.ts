@@ -1,11 +1,12 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { build, compile, createBuilder } from './fixtures/php.js';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { dev } from '../packages/xph-dev/src/index.js';
 import { type Config } from '../packages/xph/src/index.js';
 import { cases, servers, shared, svg } from './fixtures/parity.js';
 
@@ -168,6 +169,70 @@ export interface Server { user: User; extra: Extra; greet(name: string): string;
 			}),
 		).toEqual([expect.objectContaining({ code: 'TS7006', at: 'text' })]);
 	});
+	const importing = server(
+		'{ a: string }',
+		"import { a } from '../lib/x.ts';\nreturn { a };",
+		'{server.a}',
+	);
+
+	it('recovers when a missing module is created', async () => {
+		const root = await project({ 'src/A.xph': importing });
+		const rebuild = createBuilder(configOf(root));
+		const failed = await rebuild();
+		expect(errors(failed)[0]).toContain("Cannot find module '../lib/x.ts'");
+		const file = join(root, 'lib/x.ts');
+		expect(failed.inputs).toContain(file);
+		await mkdir(dirname(file));
+		await writeFile(file, "export const a = 'x';");
+		const fixed = await rebuild({ changed: [file] });
+		expect(errors(fixed)).toEqual([]);
+		expect(fixed.inputs).toContain(file);
+	});
+
+	it.each(['lib/x.ts', 'tsconfig.base.json'])(
+		'rebuilds in development when %s is fixed',
+		async (fixed) => {
+			const missing = fixed === 'lib/x.ts';
+			const root = await realpath(
+				await project({
+					'src/A.xph': missing ? importing : importing.replace('../lib/x.ts', '#x'),
+					'lib/y.ts': "export const a = 'y';",
+					'tsconfig.json': '{"extends":"./tsconfig.base.json"}',
+					'tsconfig.base.json':
+						'{"compilerOptions":{"strict":true,"module":"esnext","moduleResolution":"bundler"}}',
+				}),
+			);
+			const rebuild = createBuilder(configOf(root));
+			const results: string[][] = [];
+			const development = await dev({
+				root,
+				paths: [join(root, 'src')],
+				logger: { info() {}, warn() {}, error() {}, dim: String, bold: String },
+				async build({ changed, watch }) {
+					const result = await rebuild({ changed, write: false });
+					watch(result.inputs);
+					results.push(errors(result));
+					if (errors(result).length) throw new Error('failed');
+				},
+			});
+			try {
+				await vi.waitFor(() => expect(results.at(-1)).toHaveLength(1), 10_000);
+				// Let the watcher settle on the files the build reported.
+				await new Promise((done) => setTimeout(done, 1500));
+				await writeFile(
+					join(root, fixed),
+					missing
+						? "export const a = 'x';"
+						: '{"compilerOptions":{"strict":true,"module":"esnext","moduleResolution":"bundler","paths":{"#x":["./lib/y.ts"]}}}',
+				);
+				await vi.waitFor(() => expect(results.at(-1)).toEqual([]), 10_000);
+			} finally {
+				await development.close();
+			}
+		},
+		30_000,
+	);
+
 	it('checks again when an imported module changes', async () => {
 		const root = await project({
 			'lib/a.ts': 'export const a = "a";',
@@ -196,6 +261,16 @@ export interface Server { user: User; extra: Extra; greet(name: string): string;
 			'A Server contract requires a <script is:server> block that returns it.',
 		);
 		expect(result.php).toBeUndefined();
+	});
+
+	it('requires a block for a Server contract with only an index signature', async () => {
+		const result = await compile(
+			'---\nexport interface Server { [k: string]: string }\n---\n<p>{server.k}</p>',
+			{ target: 'js', filename: 'A.xph' },
+		);
+		expect(errors(result)).toContain(
+			'A Server contract requires a <script is:server> block that returns it.',
+		);
 	});
 
 	it.each([
@@ -238,6 +313,21 @@ await Page.render().catch((e) => console.log(JSON.stringify([e instanceof Render
 		expect(message).toBe('Render failed for component Page.xph');
 		expect(details).toBe('secret (in ui/Bad.xph < Page.xph)');
 		expect(stack).toMatch(/src\/ui\/Bad\.xph:8:9/);
+	});
+
+	it('maps stack traces after imports on several lines', async () => {
+		const root = await project({
+			'src/Bad.xph':
+				"<script is:server>\nimport {\n\tsep, // the separator\n\tjoin as j,\n} from 'node:path'\nimport type {\n\tStats,\n} from 'node:fs';\nif (j(sep)) throw new Error('secret');\n</script>\n<p></p>",
+			'main.js':
+				"import Bad from './views/components/Bad.js';\nawait Bad.render().catch((e) => console.log(e.cause.stack));",
+		});
+		expect(errors(await build(configOf(root)))).toEqual([]);
+		const { stdout } = spawnSync(process.execPath, ['--enable-source-maps', 'main.js'], {
+			cwd: root,
+			encoding: 'utf8',
+		});
+		expect(stdout).toMatch(/src\/Bad\.xph:9:19/);
 	});
 });
 
@@ -360,9 +450,12 @@ export { html };
 			'src/A.xph': '<p>a</p>',
 			'src/ui/B.xph': '<p>b</p><style>p { color: red }</style>',
 			'views/mine.js': '',
+			'views/components/Own.js': 'own',
+			'views/assets/own.css': 'own',
 		});
 		await build(configOf(root));
 		expect((await readdir(join(root, 'views'))).sort()).toEqual([
+			'.xph-files.json',
 			'assets',
 			'components',
 			'mine.js',
@@ -373,11 +466,27 @@ export { html };
 		await rm(join(root, 'src/ui'), { recursive: true });
 		await build(configOf(root));
 		expect((await readdir(join(root, 'views'))).sort()).toEqual([
+			'.xph-files.json',
+			'assets',
 			'components',
 			'mine.js',
 			'xph.d.ts',
 			'xph.js',
 		]);
-		expect((await readdir(join(root, 'views/components'))).sort()).toEqual(['A.d.ts', 'A.js']);
+		expect((await readdir(join(root, 'views/components'))).sort()).toEqual([
+			'A.d.ts',
+			'A.js',
+			'Own.js',
+		]);
+		expect(await readdir(join(root, 'views/assets'))).toEqual(['own.css']);
+	});
+
+	it('rejects sources inside outDir and keeps them', async () => {
+		const root = await project({ 'web/components/A.xph': '<p>a</p>' });
+		for (const srcDir of ['web/components', 'web'])
+			await expect(build({ target: 'js', root, srcDir, outDir: 'web' })).rejects.toThrow(
+				'srcDir must not be inside outDir.',
+			);
+		expect(await readdir(join(root, 'web/components'))).toEqual(['A.xph']);
 	});
 });

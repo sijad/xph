@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build as bundle } from 'rolldown';
@@ -67,21 +67,44 @@ function link(
 	return { code: module, map: JSON.stringify(map) };
 }
 
-/** Make `directory` hold exactly `files`, by path, writing only those that changed. */
-async function publish(directory: string, files: Map<string, string>) {
-	const entries = await readdir(directory, { recursive: true, withFileTypes: true }).catch(
-		() => [],
-	);
-	const directories: string[] = [];
-	for (const entry of entries) {
-		const path = join(entry.parentPath, entry.name);
-		if (entry.isDirectory()) directories.push(path);
-		else if (!files.has(path)) await rm(path, { force: true });
+/** Lists the files the last build wrote to `components/` and `assets/`, relative to outDir. */
+const FILE_LIST = '.xph-files.json';
+
+/** The files in outDir that the last build wrote. Without its list, none are known to be xph's. */
+async function previousFiles(outDir: string): Promise<string[]> {
+	let names: unknown;
+	try {
+		names = JSON.parse(await readFile(join(outDir, FILE_LIST), 'utf8'));
+	} catch {
+		return [];
 	}
-	// Deepest first; directories that still hold files stay.
-	for (const path of [...directories.sort((a, b) => b.length - a.length), directory])
-		await rmdir(path).catch(() => {});
+	if (!Array.isArray(names)) return [];
+	const owned = ['components', 'assets'].map((name) => join(outDir, name) + sep);
+	return names
+		.filter((name) => typeof name === 'string')
+		.map((name) => join(outDir, name))
+		.filter((path) => owned.some((directory) => path.startsWith(directory)));
+}
+
+/**
+ * Write `files`, by path, where they changed, and remove those that only the previous build wrote.
+ * Files xph did not write are kept.
+ */
+async function publish(outDir: string, files: Map<string, string>) {
+	for (const path of await previousFiles(outDir)) {
+		if (files.has(path)) continue;
+		await rm(path, { force: true });
+		// Directories that still hold files stay.
+		for (let directory = dirname(path); directory !== outDir; directory = dirname(directory))
+			try {
+				await rmdir(directory);
+			} catch {
+				break;
+			}
+	}
 	for (const [path, content] of files) await write(path, content);
+	const names = [...files.keys()].map((path) => relative(outDir, path).split(sep).join('/'));
+	await write(join(outDir, FILE_LIST), JSON.stringify(names.sort(), null, '\t') + '\n');
 }
 
 async function write(path: string, content: string) {
@@ -92,7 +115,8 @@ async function write(path: string, content: string) {
 
 /**
  * Write the modules: `components/<id>.js` with its declarations (and a source map, with a server
- * block), `assets/` and the runtime, `xph.js`. Other files in outDir are kept.
+ * block), `assets/`, the runtime, `xph.js`, and the list of files a later build may remove. Other
+ * files in outDir are kept.
  */
 export async function writeJS({
 	config,
@@ -142,7 +166,6 @@ export async function writeJS({
 		join(outDir, 'xph.d.ts'),
 		await readFile(new URL('../../runtime/xph.d.ts', import.meta.url), 'utf8'),
 	);
-	await publish(join(outDir, 'assets'), assetFiles);
-	await publish(join(outDir, 'components'), modules);
+	await publish(outDir, new Map([...assetFiles, ...modules]));
 	return manifest;
 }
