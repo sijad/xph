@@ -14,7 +14,7 @@ import (
 
 	xph "github.com/sijad/xph/packages/xph-go"
 
-	"xph-example-go-basic/views"
+	"xph-example-basic-go/views"
 )
 
 // document wraps a page: its title, <link> tags, body and <script> tags.

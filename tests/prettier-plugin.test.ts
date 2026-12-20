@@ -102,7 +102,7 @@ it("formats in the editor with the project's prettier-plugin-xph", async () => {
 	await symlink(resolve('packages/prettier-plugin-xph'), join(modules, 'prettier-plugin-xph'));
 	await writeFile(join(root, '.prettierrc'), '{ "plugins": ["prettier-plugin-xph"] }');
 	const file = join(root, 'A.xph');
-	const source = await readFile(resolve('examples/basic/src/Page.xph'), 'utf8');
+	const source = await readFile(resolve('examples/basic-php/src/Page.xph'), 'utf8');
 	const log: string[] = [];
 	const formatted = await formatComponent(
 		source.replace('<main>', '<main   >'),

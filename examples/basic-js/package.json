@@ -1,0 +1,19 @@
+{
+	"name": "xph-example-basic-js",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "xph build",
+		"dev": "xph dev",
+		"check": "xph build && tsc",
+		"start": "xph build && node --enable-source-maps server.ts",
+		"print": "xph build && node --enable-source-maps server.ts --print"
+	},
+	"dependencies": {
+		"xph": "workspace:^"
+	},
+	"devDependencies": {
+		"@types/node": "^26.6.5",
+		"typescript": "^7.0.2"
+	}
+}

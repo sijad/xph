@@ -41,8 +41,8 @@ try {
 	);
 	if ((await readdir(join(project, 'node_modules/xph'))).includes('neovim'))
 		throw new Error('The xph package must not include the Neovim runtime.');
-	await cp(join(root, 'examples/basic/src'), join(project, 'src'), { recursive: true });
-	await cp(join(root, 'examples/basic/xph.config.ts'), join(project, 'xph.config.ts'));
+	await cp(join(root, 'examples/basic-php/src'), join(project, 'src'), { recursive: true });
+	await cp(join(root, 'examples/basic-php/xph.config.ts'), join(project, 'xph.config.ts'));
 	run(['exec', 'xph', 'build'], project);
 	// The packed docs, and init with the repository's template (it downloads the published one).
 	const docs = execFileSync(pnpm, ['exec', 'xph', 'docs', 'all'], {

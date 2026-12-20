@@ -11,7 +11,9 @@ import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 const uri = pathToFileURL(join(process.cwd(), 'editor.xph')).href;
 const waitFor = async (test: () => boolean) => {
-	for (let i = 0; i < 100; i++) {
+	// Each server starts its own TypeScript worker, which takes seconds on a busy CI runner.
+	const deadline = Date.now() + 12000;
+	while (Date.now() < deadline) {
 		if (test()) return;
 		await new Promise((r) => setTimeout(r, 30));
 	}

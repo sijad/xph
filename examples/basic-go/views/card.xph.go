@@ -19,7 +19,7 @@ func (v *CardProps) UnmarshalJSON(data []byte) error { return xph.DecodeJSON(dat
 func renderCard(out *xph.Out, props *CardProps, slots xph.Slots) {
 	defer xph.InComponent("Card")
 	out.Raw("<section class=\"card\" data-xph-be3702e3f1af=\"\"> <h1 data-xph-be3702e3f1af=\"\">")
-	out.Text(props.Title)
+	out.TextString(props.Title)
 	out.Raw("</h1> ")
 	slots.Render(out, "default", nil)
 	out.Raw(" </section>  ")

@@ -63,19 +63,32 @@ importers:
         specifier: ^9.3.2
         version: 9.3.2
 
-  examples/basic:
+  examples/basic-go:
     dependencies:
       xph:
         specifier: workspace:^
         version: link:../../packages/xph
 
-  examples/go-basic:
+  examples/basic-js:
+    dependencies:
+      xph:
+        specifier: workspace:^
+        version: link:../../packages/xph
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.5
+        version: 26.6.5
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+
+  examples/basic-php:
     dependencies:
       xph:
         specifier: workspace:^
         version: link:../../packages/xph
 
-  examples/rust-basic:
+  examples/basic-rust:
     dependencies:
       xph:
         specifier: workspace:^

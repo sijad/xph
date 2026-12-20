@@ -4,6 +4,7 @@ package views
 
 import (
 	xph "github.com/sijad/xph/packages/xph-go"
+	"time"
 )
 
 type PageProps struct {
@@ -18,7 +19,7 @@ func (v PageProps) MarshalJSON() ([]byte, error) { return xph.EncodeJSON(v) }
 func (v *PageProps) UnmarshalJSON(data []byte) error { return xph.DecodeJSON(data, v) }
 
 type PageServer struct {
-	ItemCount float64 `json:"itemCount"`
+	CurrentYear float64 `json:"currentYear"`
 }
 
 func serverPage(props *PageProps) PageServer {
@@ -27,11 +28,13 @@ func serverPage(props *PageProps) PageServer {
 	// <xph:server>
 //line ../components/Page.xph:16:19
 
-	return Server{
-		ItemCount: float64(len(props.Items)),
-	}
+               
 
-//line page.xph.go:35
+  return Server{
+    CurrentYear: float64(time.Now().Year()),
+  }
+
+//line page.xph.go:38
 	// </xph:server>
 }
 
@@ -43,18 +46,18 @@ func renderPage(out *xph.Out, props *PageProps, slots xph.Slots) {
 	{
 		__xph_slot_0 := func(out *xph.Out, __xph_args []xph.Data) {
 			out.Raw(" <p> A typed component rendered by Go, with ")
-			out.Text(server.ItemCount)
+			out.Text(xph.Len(props.Items))
 			out.Raw(" features to explore. </p> <h2>Features</h2> ")
 			{
 				__xph_slot_1 := func(out *xph.Out, __xph_args []xph.Data) {
-					__xph_local_1223 := xph.Arg[string](__xph_args, 0)
-					_ = __xph_local_1223
-					__xph_local_1237 := xph.Arg[float64](__xph_args, 1)
-					_ = __xph_local_1237
+					__xph_local_1227 := xph.Arg[string](__xph_args, 0)
+					_ = __xph_local_1227
+					__xph_local_1241 := xph.Arg[float64](__xph_args, 1)
+					_ = __xph_local_1241
 					out.Raw("<strong> ")
-					out.Text((__xph_local_1237 + float64(1.0)))
+					out.Text((__xph_local_1241 + float64(1.0)))
 					out.Raw(". ")
-					out.Text(__xph_local_1223)
+					out.TextString(__xph_local_1227)
 					out.Raw(" </strong>")
 				}
 				renderList(out, &ListProps{Items: props.Items}, xph.Slots{"default": __xph_slot_1})
@@ -63,7 +66,9 @@ func renderPage(out *xph.Out, props *PageProps, slots xph.Slots) {
 			{
 				renderCountdown(out, &CountdownProps{Count: float64(3.0)}, nil)
 			}
-			out.Raw(" </ul> <h2>Browser countdown</h2> <div data-countdown=\"true\"> <p> Seconds remaining: <output data-countdown-value=\"true\">5</output> </p> <button type=\"button\" data-countdown-start=\"true\"> Start countdown </button> </div> ")
+			out.Raw(" </ul> <h2>Browser countdown</h2> <div data-countdown=\"true\"> <p>Seconds remaining: <output data-countdown-value=\"true\">5</output></p> <button type=\"button\" data-countdown-start=\"true\">Start countdown</button> </div> <footer>&copy; ")
+			out.Text(server.CurrentYear)
+			out.Raw(" xph</footer> ")
 		}
 		renderCard(out, &CardProps{Title: props.Title}, xph.Slots{"default": __xph_slot_0})
 	}

@@ -1,0 +1,15 @@
+{
+	"name": "xph-example-basic-php",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "xph build",
+		"dev": "xph dev",
+		"check": "xph check",
+		"start": "xph build && php -S localhost:8080 -t app",
+		"print": "xph build && php app/index.php"
+	},
+	"dependencies": {
+		"xph": "workspace:^"
+	}
+}

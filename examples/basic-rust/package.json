@@ -1,8 +1,11 @@
 {
-	"name": "xph-example-rust-basic",
+	"name": "xph-example-basic-rust",
 	"private": true,
 	"type": "module",
 	"scripts": {
+		"build": "cargo build",
+		"dev": "cargo watch -x run",
+		"check": "xph check",
 		"start": "cargo run",
 		"print": "cargo run -- --print"
 	},

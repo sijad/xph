@@ -1,4 +1,4 @@
-module xph-example-go-basic
+module xph-example-basic-go
 
 go 1.24
 
