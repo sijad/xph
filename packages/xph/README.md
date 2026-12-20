@@ -17,8 +17,8 @@ Pick the starter for your server: `js`, `php`, `rust`, `go`, `laravel`, `laravel
 `laravel-go`, `wordpress-theme` or `wordpress-blocks`. Run it inside an existing project to
 add xph to it; it asks before changing any of your files.
 
-The website's [Getting started](https://xph.js.org/#get-started) section shows the full
-commands for each starter, and a manual setup for JavaScript, PHP, Rust and Go.
+See [Getting started](https://xph.js.org/#get-started) for each starter's commands and for
+manual setup.
 
 ## A component
 
@@ -48,12 +48,8 @@ export interface Server {
 ```
 
 `Props` are the component's inputs. The `<script is:server>` block runs on each request, in
-your server's language (TypeScript here), and returns the `Server` data. Templates, styles and browser scripts
-are the same on every target. See the [syntax reference](https://github.com/sijad/xph/blob/main/docs/reference.md),
-and the [JavaScript](https://github.com/sijad/xph/blob/main/docs/js.md),
-[PHP](https://github.com/sijad/xph/blob/main/docs/php.md),
-[Rust](https://github.com/sijad/xph/blob/main/docs/rust.md) and
-[Go](https://github.com/sijad/xph/blob/main/docs/go.md) guides for their server blocks.
+your server's language (TypeScript here), and returns the `Server` data. Templates, styles and
+browser scripts are the same on every target.
 
 ## Coding agents
 

@@ -19,9 +19,7 @@ It formats frontmatter, templates, styles and browser scripts. `<script is:serve
 hold your server's language, so they are kept exactly as written; the xph editor extensions
 format PHP, Rust and Go blocks with a language server.
 
-The plugin reads the server blocks' language from `target`, and which whitespace is
-significant from `compressHTML`, in the nearest `xph.config.ts`. Set the `xphTarget` option
-to `js`, `php`, `rust` or `go` to choose the language instead. Components with a server block
-need one of the two.
+The server blocks' language comes from `target` in the nearest `xph.config.ts`. Without a
+config, set the `xphTarget` option to `js`, `php`, `rust` or `go`.
 
 `npx xph init` sets this up in new projects.

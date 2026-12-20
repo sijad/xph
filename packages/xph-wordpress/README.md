@@ -62,7 +62,7 @@ See the [theme example](https://github.com/sijad/xph/tree/main/examples/wordpres
 
 ## Development
 
-`xph-wordpress dev` watches `srcDir`, the config file and the files components import, rebuilds after each change and keeps the last good output when a build fails. Browse WordPress at its usual URL: in development, pages load a live reload script that reloads them after a rebuild, applies stylesheet-only changes without a reload, and shows build errors in an overlay. Block previews in the editor refresh on their own. Where PHP is not installed, builds warn that PHP syntax was not checked.
+`xph-wordpress dev` rebuilds after each change. Browse WordPress at its usual URL: pages and block previews reload on their own, and build errors show in an overlay. Run `xph-wordpress build` before deploying, as it leaves out the live reload script.
 
 ## ACF fields
 
@@ -120,4 +120,4 @@ export interface Props {
 <h1>{props.hero.title}</h1>
 ```
 
-`xph_acf_group()` takes a post ID as its second argument, such as `'options'` or `$props['post']`. It is defined in the generated `acf.generated.php`, so the PHP language server knows it and completes group keys once you have built with `outDir` inside your workspace. Add copies of a field with `heroField.withSuffix('2')`.
+`xph_acf_group()` takes a post ID as its second argument, such as `'options'` or `$props['post']`. Add copies of a field with `heroField.withSuffix('2')`.

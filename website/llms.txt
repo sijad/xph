@@ -2,39 +2,35 @@
 
 > xph is a fast, typesafe template engine built for both humans and LLMs. It compiles typed Astro-like components to JavaScript, PHP, Rust or Go, scoped CSS, and bundled JavaScript.
 
-Install with `npm install --save-dev xph`. Write `.xph` components in `src/`,
-set the output language as `target` in `xph.config.ts` (it has no default), and run
-`npx xph build`. Run `npx xph dev` to rebuild on changes. With `target: 'js'`,
-components compile to ES modules with type declarations, rendered with
-`await Page.render(props)`. With `target: 'php'`, they compile to PHP files loaded
-through `xph.php` and rendered with the `\Xph\renderer()` API. With `target: 'rust'`, components compile to a Rust module with typed `Props` and
-`Server` structs, rendered with the `xph` crate's `xph::Renderer`; a `build.rs` using
-the crate's `build` feature compiles them on `cargo build`. With `target: 'go'`, they
-compile to one Go package with typed props structs such as `PageProps`, rendered with
-`views.Page.Render(props)` and the `xph-go` module's `xph.Renderer`.
+Start a project with `npx xph init --template=<js|php|rust|go|laravel|laravel-rust|laravel-go|wordpress-theme|wordpress-blocks>`,
+or install with `npm install --save-dev xph` and set `target` in `xph.config.ts` (it has no
+default). Write `.xph` components in `srcDir`, run `npx xph build`, or `npx xph dev` to rebuild
+on changes. Rendering depends on the target:
 
-Component frontmatter runs at build time. `Props` defines component inputs;
-`Server` describes data returned by a `<script is:server>` block at render time, written
-in the target's language: TypeScript, PHP, Rust or Go. `npx xph check` type-checks
-TypeScript blocks and checks only the syntax of PHP, Rust and Go ones.
-Templates support slots, scoped styles, and bundled browser scripts. In the project's
-benchmarks, xph renders faster than Blade, Twig, and MiniJinja. Output is
-escaped by default. Register page components before calling the renderer's
-`styles()` method so dependency styles are included.
+- `js`: `await Page.render(props)`, on ES modules with type declarations.
+- `php`: `\Xph\renderer(['Page'])->render('Page', $props)`, after requiring `xph.php`.
+- `rust`: `views::page::render(&props)`, with the `xph` crate.
+- `go`: `views.Page.Render(props)`, with the `xph-go` module.
 
-The syntax reference is the authoritative guide to supported syntax and behavior.
+xph looks like Astro but is not Astro:
 
-xph looks like Astro but is not Astro. Frontmatter runs once at build time and cannot
-read props or the request; there is no `Astro` global, so templates read `props.name`;
-request-time data comes from `<script is:server>` as `server.name`; templates support a
-fixed set of expressions (no `.filter()` or `.join()`); and there is no
-hydration or `client:*` directive. In a project, `npx xph docs` prints the docs for the
-installed version, `npx xph check --format=json` reports diagnostics with codes and fix
-hints, `npx xph components` lists each component's props, server data and slots,
-`npx xph render <component> --props=<json>` prints a component's HTML (`--server=<json>` supplies
-server data instead of running server blocks), `npx xph docs <search>`
-prints matching doc sections, `npx xph agents` writes an AGENTS.md with these rules, and
-`npx xph init --template=<js|php|rust|go|laravel|laravel-rust|laravel-go|wordpress-theme|wordpress-blocks>` starts a project.
+- Frontmatter runs once at build time and cannot read props or the request.
+- There is no `Astro` global: templates read `props.name`, declared in `Props`.
+- Request-time data comes from a `<script is:server>` block in the target's language, which
+  returns the data declared in `Server`; templates read it as `server.name`.
+- Templates support a fixed set of expressions: `.map()`, but no `.filter()` or `.join()`.
+- Output is escaped by default; `set:html` inserts trusted HTML.
+- There is no hydration or `client:*` directive. Plain `<script>` blocks run in the browser.
+
+Commands for agents:
+
+- `npx xph check --format=json`: diagnostics with codes and fix hints. It type-checks templates
+  and TypeScript server blocks, and only the syntax of PHP, Rust and Go ones.
+- `npx xph components`: each component's props, server data and slots.
+- `npx xph render <component> --props=<json>`: a component's HTML; `--server=<json>` supplies
+  server data instead of running server blocks.
+- `npx xph docs [<search>]`: the docs for the installed version, or the matching sections.
+- `npx xph agents`: writes an `AGENTS.md` with these rules.
 
 ## Documentation
 

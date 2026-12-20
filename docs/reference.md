@@ -41,8 +41,6 @@ function upper(value: string) {
 <h1 id={slugify(name)}>{upper(name)}</h1>
 ```
 
-Components whose frontmatter is only read run no JavaScript when they compile.
-
 ### Typed props
 
 Declare inputs with `Props` and read them through `props`.
@@ -67,8 +65,7 @@ export interface Props {
 
 One `<script is:server>` block runs before each render, for request-time work.
 It is written in the language of the project's `target`, reads the props and returns
-data matching `Server`, which the template reads through `server`. The next sections
-show it in each language.
+data matching `Server`, which the template reads through `server`.
 
 ```astro js
 ---
@@ -109,8 +106,7 @@ export interface Server {
 
 With `target: 'js'`, the server script is the body of an async TypeScript
 function that receives `props` and returns `Server`. Imports are relative to
-the component, and `xph check` type-checks the block. The JavaScript guide in
-`docs/js.md` covers setup and rendering.
+the component, and `xph check` type-checks the block. See the JavaScript guide.
 
 ```astro js
 ---
@@ -138,8 +134,8 @@ export interface Server {
 
 With `target: 'php'`, the server script is the body of a PHP function that
 receives `$props` and returns an array. Omit the `<?php` tag. Server methods are
-closures; their numeric parameters should accept `float` or `int|float`. The
-PHP guide in `docs/php.md` covers setup and rendering.
+closures; their numeric parameters should accept `float` or `int|float`. See the
+PHP guide.
 
 ```astro php
 ---
@@ -168,8 +164,7 @@ export interface Server {
 With `target: 'rust'`, the server script is the body of a Rust function
 that receives `props: &Props` and returns a `Server` struct. Field names
 are snake case (`itemCount` becomes `item_count`), and server methods are
-boxed closures with annotated parameter types. The Rust guide in
-`docs/rust.md` covers setup and type mapping.
+boxed closures with annotated parameter types. See the Rust guide.
 
 ```astro rust
 ---
@@ -198,7 +193,7 @@ export interface Server {
 With `target: 'go'`, the server script is the body of a Go function that
 receives `props *Props` and returns a `Server` struct. Field names are exported
 PascalCase (`itemCount` becomes `ItemCount`), and server methods are `func`
-fields. The Go guide in `docs/go.md` covers setup and type mapping.
+fields. See the Go guide.
 
 ```astro go
 ---
@@ -531,19 +526,16 @@ import Logo from './logo.svg';
 <Logo width={48} height={48} class="logo" aria-label="Site logo" />
 ```
 
-Attributes on the component override attributes on the SVG root. The original
-`viewBox` and SVG contents are preserved, and scoped styles can target the root.
-SVG files are inlined at build time; their contents must be trusted static markup.
+Attributes on the component override those on the SVG root, and scoped styles can
+target the root. SVG files are inlined as they are, so use only trusted ones.
 
 ### Scoped & global CSS
 
 `<style>` scopes selectors and keyframe names to the component.
 `is:global` disables scoping for the entire style block. Use `:global(...)`
 to leave only part of a selector unscoped: `article :global(h1)` scopes
-`article` while allowing it to target any descendant `h1`. Nested selectors
-such as `:global(&.is-in)` are unwrapped to `&.is-in`; other nested rules
-remain scoped. CSS is bundled into external assets;
-your target's renderer writes the tags that include them, as its guide shows.
+`article` while allowing it to target any descendant `h1`. CSS is bundled into
+external assets; your target's renderer writes the tags that include them.
 
 ```astro
 ---
@@ -559,20 +551,15 @@ import './styles.css';
 </style>
 ```
 
-Parent style scopes are passed to child components through props, as in Astro.
-With `scopedStyleStrategy: 'class'` or `'where'`, forwarding `class={props.class}`
-onto the child's HTML element also forwards the parent's scope class. With the
-default `'attribute'` strategy, forwarding only `class` does not allow the parent's
-scoped selector to match; spread `{...props}` onto the element to also forward
-the parent's `data-xph-*` scope attribute. Neither strategy applies props to the
-child's HTML automatically.
+To let a parent's scoped styles match an element in a child component, spread
+`{...props}` onto that element. With `scopedStyleStrategy: 'class'` or `'where'`,
+`class={props.class}` is enough.
 
 ### PostCSS
 
-XPH automatically discovers project PostCSS configuration, including
-`postcss.config.cjs`, `postcss.config.mjs`, and the `postcss` field in
-`package.json`. Configuration is searched from the component directory upwards.
-Install the plugins you use in your project, for example `pnpm add -D autoprefixer`:
+xph uses your project's PostCSS configuration, such as `postcss.config.mjs` or the
+`postcss` field in `package.json`, searching from the component's directory upwards.
+Install the plugins you use in your project:
 
 ```js
 // postcss.config.cjs
@@ -581,11 +568,9 @@ module.exports = {
 };
 ```
 
-Plugins run on `<style>` and `<style is:global>` before component scoping and
-minification, including in WordPress builds. Async plugins are supported.
-`<style is:inline>` bypasses PostCSS. Plugin warnings and configuration errors
-appear in compiler diagnostics. TypeScript and YAML configurations require the
-optional loaders supported by `postcss-load-config`.
+Plugins run before scoping and minification, and skip `<style is:inline>`.
+TypeScript and YAML configurations need the loaders that `postcss-load-config`
+supports.
 
 ### CSS scoping strategies
 
@@ -620,10 +605,9 @@ external assets, which your target's renderer includes.
 ### Inline scripts & styles
 
 Add `is:inline` to render a script or style in place. Content and
-static attributes stay as written; imports and URLs are left unchanged. Inline
-assets skip bundling, type checking, CSS scoping, and deduplication, and are
-excluded from what the renderer collects. Use plain JavaScript; dynamic
-attributes are unsupported.
+static attributes stay as written: inline assets skip bundling, type checking,
+CSS scoping, and deduplication. Use plain JavaScript; dynamic attributes are
+unsupported.
 
 ```astro
 <script is:inline>
@@ -734,8 +718,7 @@ code in a plain `<script>` and pass it data through `data-*` attributes.
 ### Pages and routing
 
 xph has no routing, `getStaticPaths`, `Astro.glob`, or content collections.
-Your application picks a component for each request and renders it
-with props. The guide for your target covers rendering and including assets.
+Your application picks a component for each request and renders it with props.
 
 ```javascript
 import Post from './views/components/Post.js';

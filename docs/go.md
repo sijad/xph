@@ -1,14 +1,13 @@
 # Go target
 
-xph compiles components to Go. All components become one Go package with a
-typed props struct per component, so the Go compiler checks the props you pass and the data
-your server block returns. Templates, scoped CSS and browser scripts work the same as on the
-other targets and render the same HTML.
+xph compiles components to one Go package with a typed props struct per component, so the Go
+compiler checks the props you pass and the data your server block returns.
 
 ## Setup
 
-Set `target: 'go'` in `xph.config.ts`. `outDir` is the package directory, and its name is
-the package name:
+`npx xph init --template=go` creates a Go server. To add xph to an existing project, set
+`target: 'go'` in `xph.config.ts`. `outDir` is the package directory, and its name is the
+package name:
 
 ```ts
 export default {
@@ -33,8 +32,7 @@ Then run `npx xph build` (or `npx xph dev`, which rebuilds on changes). To build
 ```
 
 From another directory, pass the config's path: `//go:generate npx xph build ../../xph.config.ts`.
-Node.js and the `xph` npm package are needed to compile components, but not to build or run
-the program. Commit the generated package, so `go build` and `go install` work without Node.
+Commit the generated package, so `go build` and `go install` work without Node.js.
 
 The generated package contains:
 
@@ -46,10 +44,8 @@ The generated package contains:
 | `views.Manifest`                      | Every component with its assets, and the asset files embedded with `go:embed`  |
 | `assets/`                             | Built CSS and JavaScript, embedded in `Manifest.Files`                         |
 
-Generated files end in `.xph.go` and are owned by the build: don't edit them. Other files in
-outDir, such as one holding the `go:generate` directive, are kept. Components with the same
-file name in different directories are named after their paths, such as `UIButton` for
-`ui/Button.xph`.
+Don't edit the `.xph.go` files; other files in `outDir` are kept. Components with the same file
+name in different directories are named after their paths, such as `UIButton` for `ui/Button.xph`.
 
 ## Rendering
 
@@ -98,22 +94,19 @@ if err := json.Unmarshal(body, &props); err != nil {
 ```
 
 Decoding checks what Go's types can't express: required fields, the allowed values of string
-literal unions, and union tags. Dictionaries keep their key order. `xph.ToData`, `xph.FromData`
-and `xph.Cast` convert values to and from `xph.Data` the same way.
-
-The runtime has no web-framework dependencies. Integrations, such as a view engine for a web
-framework, build on `xph.Component`, `xph.Manifest` (`AssetsOf`, `File`, `IDs`) and
-`xph.Renderer`. A view engine that picks a component by name matches the name to a component
-value itself.
+literal unions, and union tags.
 
 ### Laravel Go
 
-`npx xph init --template=laravel-go` adds xph to a Laravel Go app (`laravel new --go`):
+`npx xph init --template=laravel-go` adds xph to a Laravel Go app (`laravel new --go`), with an
+example page, its routes, and `xph dev` as part of `laravel dev`.
 
-- A `handlers/xphpages` package that renders `resources/xph/Welcome.xph` with `web.HTML`.
-- Routes for the page and its assets in `routes/web.go`.
-- An `xph dev` process in `npm run dev`, so `laravel dev` regenerates the views package, which
-  air then rebuilds.
+### Errors
+
+A render error's message names only the outermost component, such as
+`Render failed for component Page.xph`, so that details don't leak into pages.
+`(*xph.Error).Details()` has the original message and the components it passed through, and
+`errors.Unwrap` returns an error a server block panicked with.
 
 ## Server blocks
 
@@ -153,25 +146,20 @@ are exported PascalCase, with common initialisms in capitals: `itemCount` become
 `id` becomes `ID` and `aria-label` becomes `AriaLabel`. Server methods are `func` fields.
 Shared types and the `xph` runtime package are in scope.
 
-The generated file has `//line` directives around the block, so `go build` and `go vet` report
-errors in it at the `.xph` file's lines.
-
 ### Checks
 
 `xph build`, `xph check` and the editor check the syntax of server blocks with `gofmt`, and
 report errors at their line in the `.xph` file. Where `gofmt` is not installed, they warn and
-skip this check. They check syntax only: `go build` reports type errors.
+skip this check. They check syntax only: `go build` reports type errors, also at the `.xph`
+file's lines.
 
 ### Editor support
 
 `xph lsp` can proxy gopls for server blocks: completion, hover, go-to-definition,
-diagnostics and formatting, with the module's packages. It runs its own gopls process beside your editor's.
+diagnostics and formatting. Build the components once first.
 
-In VS Code, the xph extension uses the gopls of the Go extension (its `go.alternateTools`
-setting, else `gopls` in `GOPATH/bin` or on `PATH`). Set `xph.go.autoDetect` to `false` to turn
-this off. In Neovim, the plugin uses the `gopls` config of nvim-lspconfig, else `gopls` on
-`PATH`. Elsewhere, or to choose the executable, configure it in the project, which takes
-precedence:
+The VS Code extension and the Neovim plugin find gopls themselves. Elsewhere, or to choose the
+executable, configure it in the project:
 
 ```ts
 export default {
@@ -179,12 +167,6 @@ export default {
 	go: { languageServer: { command: 'gopls' } },
 };
 ```
-
-The client overlays the component's generated file with the block you are editing, so build
-the components once first.
-
-Formatting a component also formats its server block, with its imports, through gopls. The block
-is indented like the rest of the component, not always with tabs. This needs no build. A block with a syntax error is left as it is.
 
 ## Types
 
@@ -215,24 +197,15 @@ Templates use these types as TypeScript allows: `block.kind === 'image' ? block.
 reads `Src` and `Body` from the variants that have them. Reading a property that a variant
 lacks, which TypeScript's narrowing rules out, is a render error rather than a panic.
 
-Structurally identical types share one Go type across components; colliding names are numbered.
-Like the other targets, the Go target does not support tuples or recursive types.
+Structurally identical types share one Go type across components. Tuples and recursive types are
+not supported.
 
 ## Differences from other targets
 
-Templates accept the same expressions and render the same HTML on all targets: `null` and
-`undefined` compare equal, spreads put declared properties first, numbers print the same way
-(including `NaN` and `1e+21`), and build-time values are checked against their types. A render
-error's `Error()` is `Render failed for component Page.xph`, naming the outermost component;
-`(*xph.Error).Details()` has the original message and the
-components it passed through, and `errors.Unwrap` returns an error a server block panicked
-with. The differences that remain:
+Templates render the same HTML on all targets. The differences:
 
-- Props are typed structs, so they can only hold what `Props` declares. Undeclared keys can't be passed, so spreading `props` does not
-  forward them.
+- Props only hold what `Props` declares, so spreading `props` can't forward undeclared keys.
 - Go can't require struct fields: a required prop left out of a struct literal is its zero
   value, such as `""`. Decoding JSON does report missing fields.
-- Slot callback arguments pass through `xph.Data`: `xph.slots.render('row', [item])` converts
-  `item`, and the callback converts it into its parameter type, so a missing non-optional
-  argument is an error.
+- A missing non-optional slot callback argument is a render error.
 - The `debug` option has no effect, so render errors carry no source locations.

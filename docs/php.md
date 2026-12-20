@@ -1,8 +1,7 @@
 # PHP target
 
 xph compiles components to PHP files that your application loads through one entry point,
-`xph.php`. Server blocks are written in PHP. Templates, scoped CSS and browser scripts work the
-same as on the other targets and render the same HTML. It needs PHP 8.0 or newer.
+`xph.php`. Server blocks are written in PHP. It needs PHP 8.0 or newer.
 
 ## Setup
 
@@ -30,8 +29,8 @@ The output directory contains:
 | `runtime.php`         | The runtime: `\Xph\renderer()` and what it needs    |
 | `assets/`             | Built CSS and JavaScript                            |
 
-These files are owned by the build: don't edit them. Other files in outDir are kept. Deploy the
-directory as it is: rendering needs neither Node.js nor a Composer package.
+Don't edit these files; other files in `outDir` are kept. Deploy the directory as it is:
+rendering needs neither Node.js nor a Composer package.
 
 ### Options
 
@@ -63,8 +62,8 @@ echo $renderer->scripts(); // <script type="module" …>
 ```
 
 Components are named by their path from `srcDir` without `.xph`, such as `ui/Nav`. Pass every
-page component to `renderer()`, or to `$renderer->prepare()`, before calling `styles()`, so its
-CSS and that of the components it uses are included. Serve `assets/` under `assetBase`.
+page component to `renderer()`, or to `$renderer->prepare()`, before calling `styles()`, so that
+all their CSS is included. Serve `assets/` under `assetBase`.
 
 The third argument of `render` fills slots, each with a function that returns trusted HTML:
 
@@ -137,19 +136,16 @@ export interface Server {
 
 `xph build`, `xph check` and the editor check the syntax of generated code with `php -l`, and
 report errors in server blocks at their line in the `.xph` file. Where PHP is not
-installed, such as in a Node.js build image, they warn and skip this check. They check syntax
-only, not types.
+installed, they warn and skip this check. They check syntax only, not types.
 
 ### Editor support
 
 `xph lsp` can proxy a PHP language server for server blocks: completion, hover,
-go-to-definition, diagnostics, code actions and formatting. It runs its own process beside your
-editor's.
+go-to-definition, diagnostics, code actions and formatting.
 
-In VS Code, the xph extension uses the Intelephense extension when it is installed. Set
-`xph.php.autoDetect` to `false` to turn this off. In Neovim, the plugin uses your `intelephense`
-or `phpactor` config, else `intelephense` on `PATH`. Elsewhere, or to choose the executable,
-configure it in the project, which takes precedence:
+The VS Code extension uses the Intelephense extension when it is installed. The Neovim plugin
+uses your `intelephense` or `phpactor` config, else `intelephense` on `PATH`. Elsewhere, or to
+choose the executable, configure it in the project:
 
 ```ts
 export default {
@@ -160,8 +156,7 @@ export default {
 
 ## Types
 
-Props and Server contracts map to PHP values, which generated PHPDoc describes to static
-analyzers:
+Props and Server contracts map to PHP values:
 
 | TypeScript                        | PHP                                            |
 | --------------------------------- | ---------------------------------------------- |
@@ -175,9 +170,8 @@ analyzers:
 
 ## Differences from other targets
 
-Templates accept the same expressions and render the same HTML on all targets. The differences:
+Templates render the same HTML on all targets. The differences:
 
 - Components are looked up by name at run time, so a misspelled name is an exception rather than
   a build error.
-- Nothing checks props at run time, and PHP does not know their types where you call `render`.
-  It renders what it can from any array, so validate data from requests first.
+- Nothing checks the props you pass to `render`, so validate data from requests first.

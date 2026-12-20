@@ -1,8 +1,7 @@
 # JavaScript target
 
-xph compiles components to JavaScript. Each component becomes an ES module
-with type declarations, and server blocks are written in TypeScript or JavaScript. Templates,
-scoped CSS and browser scripts work the same as on the other targets and render the same HTML.
+xph compiles each component to an ES module with type declarations. Server blocks are written
+in TypeScript or JavaScript.
 
 ## Setup
 
@@ -30,11 +29,9 @@ The output directory contains:
 | `xph.js`               | The runtime: `renderer`, `Renderer` and `RenderError`            |
 | `assets/`              | Built CSS and JavaScript                                         |
 
-Generated files are owned by the build: don't edit them. `.xph-files.json` lists those in
-`components/` and `assets/`, so that a later build removes the ones it no longer generates. Other
-files in outDir are kept. `srcDir` can't be inside `outDir`. The output has no dependencies, so the `xph` package is only needed to build. The runtime
-uses no Node.js APIs, so components also run in Deno, Bun and edge workers, as far as your
-server blocks do.
+Don't edit these files; other files in `outDir` are kept. `srcDir` can't be inside `outDir`.
+The output has no dependencies and uses no Node.js APIs, so it also runs in Deno, Bun and edge
+workers, as far as your server blocks do.
 
 ## Rendering
 
@@ -69,7 +66,7 @@ const tail = response.scripts(); // <script type="module" …>
 Create one renderer per response. Serve `assets/` under `assetBase` with your framework's
 static file handler, such as `app.use('/assets', express.static('views/assets'))`.
 
-Components have no web-framework code. In Express, for example:
+In Express, for example:
 
 ```ts
 app.get('/', async (req, res) => {
@@ -121,10 +118,8 @@ export interface Server {
 <ul>{server.posts.map((post) => <li>{post.title}</li>)}</ul>
 ```
 
-- Code is TypeScript. Plain JavaScript works as it is.
-- Relative imports start from the `.xph` file. The build rewrites them for the output, keeping
-  the extension. Node.js needs the extension, and runs `.ts` files from version 22.18; older
-  versions need a tool such as `tsx`, or a bundler.
+- Relative imports start from the `.xph` file. Write the file extension, which Node.js needs.
+  Node.js runs `.ts` files from version 22.18; older versions need `tsx` or a bundler.
 - `Props`, `Server` and the frontmatter's other types are in scope. Its constants and functions
   are not: they are build-time values. Import what you need in the block instead.
 - `Server` methods are called while the template renders, so they can't be async. Load the data
@@ -144,12 +139,12 @@ Install `@types/node` to use Node.js modules. Without it, xph warns and leaves t
 
 ### Editor support
 
-`xph lsp` completes, describes and navigates code in server blocks, reports its type errors
-and offers quick fixes. It needs no other language server. Server blocks are not formatted.
+`xph lsp` supports server blocks without another language server: completion, hover,
+go-to-definition, type errors and quick fixes. Server blocks are not formatted.
 
 ## Differences from other targets
 
-Templates accept the same expressions and render the same HTML on all targets. The differences:
+Templates render the same HTML on all targets. The differences:
 
 - Rendering is asynchronous.
 - A `Server` contract needs a server block that returns it.
