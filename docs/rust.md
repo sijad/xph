@@ -182,8 +182,8 @@ skip this check. They check syntax only: `cargo build` reports type errors.
 
 ### Editor support
 
-`xph lsp` can proxy rust-analyzer for server blocks: completion, hover, go-to-definition and
-diagnostics, with the crate's types, imports and dependencies. It runs its own rust-analyzer
+`xph lsp` can proxy rust-analyzer for server blocks: completion, hover, go-to-definition,
+diagnostics and formatting, with the crate's types, imports and dependencies. It runs its own rust-analyzer
 process beside your editor's.
 
 In VS Code, the xph extension uses the rust-analyzer of the installed rust-analyzer extension
@@ -202,7 +202,10 @@ The client overlays the component's generated module with the block you are edit
 the crate once first. It finds the module in `outDir` or, with `xph::build`, in cargo's
 `OUT_DIR`. rust-analyzer does not report diagnostics for files under `target/`, so with
 `xph::build` you get completion, hover and definitions; `cargo build` still reports errors.
-Server blocks are not formatted.
+Formatting a component also formats its server block with rustfmt, through rust-analyzer. It
+follows the `rustfmt.toml` that applies to the component's directory, except that the block is
+indented like the rest of the component. It needs no build, and starts once rust-analyzer has
+loaded the crate. A block with a syntax error is left as it is.
 
 ## Types
 

@@ -164,8 +164,8 @@ skip this check. They check syntax only: `go build` reports type errors.
 
 ### Editor support
 
-`xph lsp` can proxy gopls for server blocks: completion, hover, go-to-definition and
-diagnostics, with the module's packages. It runs its own gopls process beside your editor's.
+`xph lsp` can proxy gopls for server blocks: completion, hover, go-to-definition,
+diagnostics and formatting, with the module's packages. It runs its own gopls process beside your editor's.
 
 In VS Code, the xph extension uses the gopls of the Go extension (its `go.alternateTools`
 setting, else `gopls` in `GOPATH/bin` or on `PATH`). Set `xph.go.autoDetect` to `false` to turn
@@ -181,7 +181,10 @@ export default {
 ```
 
 The client overlays the component's generated file with the block you are editing, so build
-the components once first. Server blocks are not formatted.
+the components once first.
+
+Formatting a component also formats its server block, with its imports, through gopls. The block
+is indented like the rest of the component, not always with tabs. This needs no build. A block with a syntax error is left as it is.
 
 ## Types
 

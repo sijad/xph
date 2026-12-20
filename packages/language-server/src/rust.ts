@@ -15,7 +15,7 @@ import {
 	type LanguageServerOptions,
 	type Mapping,
 } from 'xph';
-import { ProxyClient, type Range, type VirtualDocument } from './proxy.js';
+import { indentationUnit, ProxyClient, type Range, type VirtualDocument } from './proxy.js';
 
 /** How long to wait for rust-analyzer to load the crate before the first request. */
 const LOAD_TIMEOUT = 120_000;
@@ -40,6 +40,9 @@ export class RustClient extends ProxyClient {
 	/** Module file name → the generated file rust-analyzer loaded. */
 	private modules = new Map<string, string>();
 	private warned = new Set<string>();
+	private crateLoaded = false;
+	/** One level of rustfmt's indentation, as last seen. */
+	private indentation = '    ';
 
 	constructor(
 		private project: Config,
@@ -61,6 +64,7 @@ export class RustClient extends ProxyClient {
 	}
 	protected override async initialized() {
 		await Promise.race([this.loading, new Promise((resolve) => setTimeout(resolve, LOAD_TIMEOUT))]);
+		this.crateLoaded = true;
 	}
 	protected override notification(method: string, params: any) {
 		if (method === 'experimental/serverStatus' && params?.quiescent) this.loaded?.();
@@ -116,9 +120,50 @@ export class RustClient extends ProxyClient {
 		return !!block && offset(doc.code, range.end) <= block.generatedStart;
 	}
 
-	/** Rust blocks keep their formatting: rustfmt formats whole files, not embedded blocks. */
-	async format() {
-		return [];
+	/**
+	 * Before the crate is loaded, rust-analyzer does not know its edition and would format as Rust
+	 * 2015. Loading can take minutes, so a save does not wait for it.
+	 */
+	override async format(...args: Parameters<ProxyClient['format']>) {
+		if (!this.crateLoaded) {
+			void this.start().catch(() => {});
+			this.log('Rust language server: still loading the crate; server blocks are not formatted.');
+			return [];
+		}
+		return super.format(...args);
+	}
+
+	/**
+	 * rustfmt keeps statements it cannot format, such as ones with long strings, as they are. So
+	 * the block is given the indentation that rustfmt uses inside a function, which the project's
+	 * rustfmt.toml decides; then converting it back restores those statements exactly.
+	 */
+	protected async formatBlock(code: string, file: string, options: any) {
+		for (let attempt = 0; ; attempt++) {
+			const body = this.reindent(code, this.indentation, {
+				width: options.tabSize,
+				unit: this.indentation,
+			});
+			const formatted = await this.formatFile(
+				`${file}-${attempt}.rs`,
+				`fn  __xph_block() {\n${body}\n}\n`,
+				options,
+			);
+			const block = /^fn __xph_block\(\)\s*\{([\s\S]*)\}\s*$/.exec(formatted ?? '')?.[1];
+			const indentation = /^\s*\n([ \t]+)\S/.exec(block ?? '')?.[1];
+			if (!block || !indentation || indentation === this.indentation || attempt)
+				return (
+					block &&
+					this.reindent(block, '', {
+						width: (indentation ?? this.indentation).length,
+						unit: indentationUnit(options),
+					})
+				);
+			this.indentation = indentation;
+		}
+	}
+	protected literalLines(lines: string[]) {
+		return rustLiteralLines(lines.join('\n'));
 	}
 
 	private root() {
@@ -157,6 +202,37 @@ export class RustClient extends ProxyClient {
 		});
 		return Array.isArray(parents) ? parents.length > 0 : !!parents;
 	}
+}
+
+/** Lines that start inside a string. Comments and character literals can contain quotes. */
+export function rustLiteralLines(code: string) {
+	const literal = new Set<number>();
+	const token =
+		/\/\/[^\n]*|\/\*|\b(?:b|c)?r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|'(?:\\(?:u\{[^}]*\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'/gu;
+	let line = 0;
+	let counted = 0;
+	const lineAt = (index: number) => {
+		for (; counted < index; counted++) if (code[counted] === '\n') line++;
+		return line;
+	};
+	for (let match; (match = token.exec(code));) {
+		if (match[0] === '/*') {
+			// Block comments nest.
+			const delimiter = /\/\*|\*\//g;
+			delimiter.lastIndex = token.lastIndex;
+			for (let depth = 1; depth;) {
+				const next = delimiter.exec(code);
+				if (!next) return literal;
+				depth += next[0] === '/*' ? 1 : -1;
+			}
+			token.lastIndex = delimiter.lastIndex;
+		} else if (!match[0].startsWith('//')) {
+			const first = lineAt(match.index);
+			const last = lineAt(token.lastIndex);
+			for (let i = first + 1; i <= last; i++) literal.add(i);
+		}
+	}
+	return literal;
 }
 
 /**

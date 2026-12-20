@@ -45,7 +45,7 @@ export default {
 
 Restart the xph extension host after configuration changes or installing Intelephense. Set `xph.php.autoDetect` to `false` to disable automatic discovery. For an explicit backend, the configured command must be available on the extension host's PATH (or use an absolute path). The bridge maps PHP results to `.xph` and preserves completion snippets and edits within server blocks. Rename, signature help and completion resolution are not supported yet.
 
-For Rust projects (`target: 'rust'`), Rust completion, hover, go-to-definition and diagnostics inside server blocks use rust-analyzer. If the rust-analyzer VS Code extension is installed, xph uses the same executable it does (its bundled server, or `rust-analyzer.server.path`) and your `rust-analyzer` settings. xph runs it as a second process for the generated Rust modules, so build the crate once first. Set `xph.rust.autoDetect` to `false` to disable this, or configure `rust.languageServer` in `xph.config.ts`, which takes precedence.
+For Rust projects (`target: 'rust'`), Rust completion, hover, go-to-definition, diagnostics and formatting inside server blocks use rust-analyzer. If the rust-analyzer VS Code extension is installed, xph uses the same executable it does (its bundled server, or `rust-analyzer.server.path`) and your `rust-analyzer` settings. xph runs it as a second process for the generated Rust modules, so build the crate once first. Set `xph.rust.autoDetect` to `false` to disable this, or configure `rust.languageServer` in `xph.config.ts`, which takes precedence.
 
 For JavaScript projects (`target: 'js'`), completion, hover, go-to-definition, diagnostics and quick fixes in server blocks need no other extension: xph runs TypeScript itself, with your `tsconfig.json`. Server blocks keep their formatting.
 
@@ -57,13 +57,13 @@ The xph Output panel shows the selected configuration, discovery of the installe
 
 PHP code actions are available from the lightbulb or **Quick Fix…** inside a server block. Backend-provided Fix All actions also support VS Code's `editor.codeActionsOnSave` with `"source.fixAll": "explicit"`. Available fixes depend on the PHP server and its enabled features. The bridge supports edit-based actions and resolves deferred edits; all edits must stay within the current component's PHP blocks. Actions requiring backend commands, generated-wrapper edits, or changes to other files are omitted.
 
-Use **Format Document** to format the full component. Prettier with the Astro plugin formats frontmatter, markup, expressions, browser scripts and styles; the configured PHP backend formats server blocks. The language server loads your project's own Prettier and Astro plugin versions. These are optional dependencies: install them in the project to enable Astro formatting:
+Use **Format Document** to format the full component. Prettier with the Astro plugin formats frontmatter, markup, expressions, browser scripts and styles; the PHP, Rust or Go language server formats server blocks. The language server loads your project's own Prettier and Astro plugin versions. These are optional dependencies: install them in the project to enable Astro formatting:
 
 ```sh
 pnpm add -D prettier prettier-plugin-xph
 ```
 
-[`prettier-plugin-xph`](https://github.com/sijad/xph/tree/main/packages/prettier-plugin-xph) brings the Astro plugin and also formats components from the command line (`prettier --write .`); installing `prettier-plugin-astro` directly works too. Prettier 3+ is required. If either package is absent, the rest of the component is preserved and PHP formatting still runs. Neither the Astro nor Prettier VS Code extension is required. To format on save:
+[`prettier-plugin-xph`](https://github.com/sijad/xph/tree/main/packages/prettier-plugin-xph) brings the Astro plugin and also formats components from the command line (`prettier --write .`); installing `prettier-plugin-astro` directly works too. Prettier 3+ is required. If either package is absent, the rest of the component is preserved and server blocks are still formatted. Neither the Astro nor Prettier VS Code extension is required. To format on save:
 
 ```json
 {
@@ -74,4 +74,4 @@ pnpm add -D prettier prettier-plugin-xph
 }
 ```
 
-Formatting uses project Prettier settings (including EditorConfig), with the editor's tab size and spaces setting as defaults. Each PHP block is formatted independently to preserve its scope and keep PHP out of Astro's JavaScript parser. The Astro formatting pass preserves each PHP block exactly, including whitespace and line endings. Without a PHP backend, PHP contents remain unchanged while the rest of the component is formatted. PHP formatting is separate from code actions and does not require `source.fixAll` on save.
+Formatting uses project Prettier settings (including EditorConfig), with the editor's tab size and spaces setting as defaults. Each server block is formatted independently to preserve its scope and keep it out of Astro's JavaScript parser. It is indented like the rest of the component, whatever the language's formatter uses. The Astro formatting pass preserves each server block exactly, including whitespace and line endings. Without a language server, or before rust-analyzer has loaded the crate, server blocks remain unchanged while the rest of the component is formatted. Server block formatting is separate from code actions and does not require `source.fixAll` on save.

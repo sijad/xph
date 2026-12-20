@@ -16,7 +16,7 @@ import {
 	type Mapping,
 	offsetAt as offset,
 } from 'xph';
-import { ProxyClient, type Range, type VirtualDocument } from './proxy.js';
+import { indentationUnit, ProxyClient, type Range, type VirtualDocument } from './proxy.js';
 
 /**
  * gopls for Go server blocks. A component's server block runs inside its generated file in the
@@ -105,9 +105,33 @@ export class GoClient extends ProxyClient {
 		);
 	}
 
-	/** Go blocks keep their formatting: gofmt formats whole files, not embedded blocks. */
-	async format() {
-		return [];
+	/** The block's imports go at the top of the file and the rest in a function. */
+	protected async formatBlock(code: string, file: string, options: any) {
+		code = code.replace(/\r\n/g, '\n');
+		let split = importsEnd(code, splitGoImports(code).code);
+		// A comment after the last import belongs to it.
+		if (split) split += /^[ \t]*(?:\/\/[^\n]*)?/.exec(code.slice(split))![0].length;
+		const body = this.reindent(code.slice(split), '\t', { width: options.tabSize, unit: '\t' });
+		const formatted = await this.formatFile(
+			file + '.go',
+			`package xph\n${code.slice(0, split)}\n\nfunc  __xph_block() {\n${body}\n}\n`,
+			options,
+		);
+		const parts = /^package xph\n([\s\S]*?)\nfunc __xph_block\(\) \{\n([\s\S]*)\}\s*$/.exec(
+			formatted ?? '',
+		);
+		if (!parts) return undefined;
+		// gofmt indents with tabs; the component may not.
+		const style = { width: options.tabSize, unit: indentationUnit(options) };
+		return [
+			this.reindent(parts[1].trim(), '', style),
+			this.reindent(parts[2].replace(/^\n+/, ''), '', { ...style, margin: '\t' }),
+		]
+			.filter(Boolean)
+			.join('\n\n');
+	}
+	protected literalLines(lines: string[]) {
+		return goLiteralLines(lines.join('\n'));
 	}
 
 	private root() {
@@ -160,8 +184,29 @@ export function goOverlay(
 	let to = text.lastIndexOf('\n', text.lastIndexOf(GO_SERVER_BLOCK_END));
 	const restore = text.lastIndexOf('\n', to - 1);
 	if (text.startsWith('//line ', restore + 1)) to = restore;
-	// The blanked imports are the only difference between the block and its code.
-	let offset = 0;
-	for (let i = 0; i < block.length; i++) if (block[i] !== split.code[i]) offset = i + 1;
-	return { code: text.slice(0, from) + split.code + text.slice(to), start: from, offset };
+	return {
+		code: text.slice(0, from) + split.code + text.slice(to),
+		start: from,
+		offset: importsEnd(block, split.code),
+	};
+}
+
+/** Where a block's leading imports end: blanking them is the only change to its code. */
+function importsEnd(block: string, code: string) {
+	let end = 0;
+	for (let i = 0; i < block.length; i++) if (block[i] !== code[i]) end = i + 1;
+	return end;
+}
+
+/** Lines that start inside a raw string, the only literal that spans lines. */
+export function goLiteralLines(code: string) {
+	const literal = new Set<number>();
+	const token = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`[^`]*`|\n/g;
+	let line = 0;
+	for (const [text] of code.matchAll(token)) {
+		const first = line;
+		line += text.split('\n').length - 1;
+		if (text[0] === '`') for (let i = first + 1; i <= line; i++) literal.add(i);
+	}
+	return literal;
 }

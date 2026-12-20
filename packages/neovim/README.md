@@ -109,7 +109,7 @@ require('xph').setup({
 })
 ```
 
-For a project with `target: 'rust'` in `xph.config.ts`, hover, completion, and diagnostics in server blocks come from rust-analyzer. The plugin reuses the `rust_analyzer` command your Neovim LSP config runs (for example, from Mason), otherwise the `rust-analyzer` on PATH, unless `rust.languageServer` is set in `xph.config.ts`. It runs as a second rust-analyzer process; pass `rust = false` to disable it.
+For a project with `target: 'rust'` in `xph.config.ts`, hover, completion, diagnostics, and formatting in server blocks come from rust-analyzer. The plugin reuses the `rust_analyzer` command your Neovim LSP config runs (for example, from Mason), otherwise the `rust-analyzer` on PATH, unless `rust.languageServer` is set in `xph.config.ts`. It runs as a second rust-analyzer process; pass `rust = false` to disable it.
 
 For `target: 'js'`, they need no other language server.
 

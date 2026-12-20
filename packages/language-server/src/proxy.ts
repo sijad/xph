@@ -27,6 +27,26 @@ export interface VirtualDocument {
 	mappings: Mapping[];
 }
 
+/** The indentation of the first line with code. */
+export const indentationOf = (code: string) => /^(?:[ \t]*\r?\n)*([ \t]*)/.exec(code)![1];
+
+/** One level of indentation in LSP formatting options. */
+export const indentationUnit = (options: { tabSize: number; insertSpaces: boolean }) =>
+	options.insertSpaces ? ' '.repeat(options.tabSize) : '\t';
+
+/** Write each level, a tab or `width` spaces, as `unit`. Spaces short of a level align code. */
+function convertIndentation(space: string, width: number, unit: string) {
+	let levels = 0;
+	let rest = 0;
+	for (const c of space) {
+		if (c === '\t' || ++rest === width) {
+			levels++;
+			rest = 0;
+		}
+	}
+	return unit.repeat(levels) + ' '.repeat(rest);
+}
+
 /**
  * A language server for server blocks, run by xph lsp over stdio. Each component's server
  * block is presented inside generated code; requests, results, edits and diagnostics map
@@ -62,12 +82,17 @@ export abstract class ProxyClient implements ServerLanguageClient {
 	): Promise<VirtualDocument | undefined>;
 	/** Whether a file changed on disk concerns the server. */
 	protected abstract watches(uri: string): boolean;
-	abstract format(
-		uri: string,
-		source: string,
-		blocks: { code: string; contentStart: number }[],
+	/**
+	 * A server block's code as the server formats it, at any margin but with the indentation in
+	 * `options`, or undefined to keep the block. Wrap it in a whole file for {@link formatFile}.
+	 */
+	protected abstract formatBlock(
+		code: string,
+		file: string,
 		options: any,
-	): Promise<{ range: Range; newText: string }[]>;
+	): Promise<string | undefined>;
+	/** Lines that start inside a multiline literal, whose indentation is part of its value. */
+	protected abstract literalLines(lines: string[]): Set<number>;
 	/** Arguments when the config gives none. */
 	protected readonly defaultArgs: string[] = ['--stdio'];
 	/** Extra client capabilities for initialize. */
@@ -256,6 +281,114 @@ export abstract class ProxyClient implements ServerLanguageClient {
 					},
 		);
 		void this.pullDiagnostics(target);
+	}
+	async format(
+		uri: string,
+		source: string,
+		blocks: { code: string; contentStart: number }[],
+		options: any,
+	) {
+		try {
+			await this.start();
+		} catch (error) {
+			// The rest of the component can still be formatted.
+			this.log(String(error));
+			return [];
+		}
+		const edits: { range: Range; newText: string }[] = [];
+		const eol = source.includes('\r\n') ? '\r\n' : '\n';
+		for (const block of blocks) {
+			if (!block.code.trim()) continue;
+			// Format each block independently so compiler wrapper indentation cannot leak into source.
+			const formatted = await this.formatBlock(
+				block.code,
+				uri + `.format-${++this.sequence}`,
+				options,
+			);
+			const body = formatted?.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
+			if (!body) continue;
+			const leading = /^[ \t]*\r?\n/.exec(block.code)?.[0] ?? /^[ \t]*/.exec(block.code)?.[0] ?? '';
+			const trailing =
+				/\r?\n[ \t]*$/.exec(block.code)?.[0] ?? /[ \t]*$/.exec(block.code)?.[0] ?? '';
+			// Restore the embedding margin after external formatting.
+			const style = { width: options.tabSize, unit: indentationUnit(options) };
+			const margin = indentationOf(block.code);
+			const indentation = convertIndentation(margin, style.width, style.unit);
+			const embedded = this.reindent(body, indentation, style);
+			const content = leading.includes('\n') ? embedded : embedded.slice(indentation.length);
+			const newText = leading + content.replace(/\r?\n/g, eol) + trailing;
+			if (newText !== block.code)
+				edits.push({
+					range: {
+						start: position(source, block.contentStart),
+						end: position(source, block.contentStart + block.code.length),
+					},
+					newText,
+				});
+		}
+		return edits;
+	}
+	/**
+	 * Have the server format a whole file that only exists in the editor. It is next to the
+	 * component, so the formatter finds the project's settings. Undefined when the server gives
+	 * no edits. That can mean a syntax error or code that is already formatted, so a wrapper
+	 * that needs an edit of its own, such as a double space, tells them apart.
+	 */
+	protected async formatFile(uri: string, code: string, options: any): Promise<string | undefined> {
+		this.send('textDocument/didOpen', {
+			textDocument: { uri, languageId: this.languageId, version: 1, text: code },
+		});
+		try {
+			const response = await this.request('textDocument/formatting', {
+				textDocument: { uri },
+				options,
+			});
+			if (!response?.length) return undefined;
+			// Last edit first; edits at the same position apply in the order given.
+			const changes = (response as any[])
+				.map((edit, index) => ({
+					start: offset(code, edit.range.start),
+					end: offset(code, edit.range.end),
+					text: edit.newText,
+					index,
+				}))
+				.sort((a, b) => b.start - a.start || b.index - a.index);
+			let formatted = code,
+				boundary = code.length;
+			for (const change of changes) {
+				if (change.start < 0 || change.end < change.start || change.end > boundary)
+					return undefined;
+				formatted = formatted.slice(0, change.start) + change.text + formatted.slice(change.end);
+				boundary = change.start;
+			}
+			return formatted;
+		} finally {
+			this.send('textDocument/didClose', { textDocument: { uri } });
+		}
+	}
+	/**
+	 * Replace the code's margin, its first line's indentation, and write each level inside it as
+	 * `unit`. `width` is how many spaces are a level now. Literal contents are never reindented.
+	 */
+	protected reindent(
+		code: string,
+		indentation: string,
+		{ width, unit, margin = indentationOf(code) }: { width: number; unit: string; margin?: string },
+	) {
+		const lines = code.split(/\r?\n/);
+		const literal = this.literalLines(lines);
+		return lines
+			.map((line, i) => {
+				if (literal.has(i) || !line.trim()) return line;
+				const space = /^[ \t]*/.exec(line)![0];
+				const inner = space.startsWith(margin)
+					? convertIndentation(space.slice(margin.length), width, unit)
+					: convertIndentation(space, width, unit).slice(
+							convertIndentation(margin, width, unit).length,
+						);
+				return indentation + inner + line.slice(space.length);
+			})
+			.join('\n');
 	}
 	private mapRange(doc: Virtual, range: Range): Range | null {
 		const start = offset(doc.code, range.start),

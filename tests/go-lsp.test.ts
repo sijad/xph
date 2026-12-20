@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { LanguageServer, build } from './fixtures/php.js';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { goOverlay } from '../packages/language-server/src/go.js';
-import { position } from '../packages/xph/src/source.js';
+import { goLiteralLines, goOverlay } from '../packages/language-server/src/go.js';
+import { goServerBlock } from '../packages/xph/src/go/server-block.js';
+import { extractServerScript, position } from '../packages/xph/src/source.js';
 
 const hasGo = spawnSync('go', ['version']).status === 0;
 const gopath = hasGo ? execFileSync('go', ['env', 'GOPATH'], { encoding: 'utf8' }).trim() : '';
@@ -153,6 +154,78 @@ describe.skipIf(!hasGopls)('Go language server', () => {
 			await rm(root, { recursive: true, force: true });
 		}
 	}, 200_000);
+});
+
+describe.skipIf(!hasGopls)('Go server block formatting', () => {
+	it('formats the imports and the code through gopls', async () => {
+		const previousPath = process.env.PATH;
+		process.env.PATH = PATH;
+		const root = await mkdtemp(join(tmpdir(), 'xph-go-format-'));
+		const server = new LanguageServer(() => {}, {
+			target: 'go',
+			root,
+			srcDir: 'components',
+			go: { languageServer: { command: 'gopls' } },
+		});
+		try {
+			await writeFile(join(root, 'go.mod'), 'module app\n\ngo 1.24\n');
+			await mkdir(join(root, 'components'));
+			const uri = pathToFileURL(join(root, 'components', 'Page.xph')).href;
+			let version = 0;
+			const run = async (code: string) => {
+				const text = `<script is:server>${code}</script>\n<p>hi</p>\n`;
+				server.documents.set(uri, { text, version: ++version });
+				const edits: any = await server.query('textDocument/formatting', {
+					textDocument: { uri },
+					options: { tabSize: 2, insertSpaces: true },
+				});
+				return extractServerScript(edits[0]?.newText ?? text, goServerBlock).blocks[0].code;
+			};
+			const cases = [
+				[
+					'\n  // Why\n  import (\n"strings"\n  "fmt"\n)\n  // Code\n  x:=1\n  if x==1 {\n  x=2\n }\n  return Server{X:x}\n',
+					'\n  // Why\n  import (\n    "fmt"\n    "strings"\n  )\n\n  // Code\n  x := 1\n  if x == 1 {\n    x = 2\n  }\n  return Server{X: x}\n',
+				],
+				[
+					'\n  import "fmt" // used\n  return Server{X:fmt.Sprint(1)}\n',
+					'\n  import "fmt" // used\n\n  return Server{X: fmt.Sprint(1)}\n',
+				],
+				[
+					'\n  x:=`a\n    b\nc`\nouter:\n  for { break outer }\n',
+					'\n  x := `a\n    b\nc`\n  outer:\n  for {\n    break outer\n  }\n',
+				],
+				['\r\n  x:=1\r\n  return x\r\n', '\r\n  x := 1\r\n  return x\r\n'],
+				['\n  x := 1\nreturn x\n', '\n  x := 1\n  return x\n'],
+				['\n  x := := 1\n', '\n  x := := 1\n'],
+				[' return Server{X:1} ', ' return Server{X: 1} '],
+			];
+			for (const [code, expected] of cases) {
+				expect(await run(code)).toBe(expected);
+				// Formatting again changes nothing.
+				expect(await run(expected)).toBe(expected);
+			}
+			// The project's settings win over the editor's two spaces.
+			await mkdir(join(root, 'node_modules'));
+			await symlink(
+				resolve('node_modules', 'prettier'),
+				join(root, 'node_modules', 'prettier'),
+				'dir',
+			);
+			await writeFile(join(root, '.prettierrc.json'), '{ "useTabs": true, "tabWidth": 2 }');
+			const tabs = '\n\tif a {\n\t\tb()\n\t}\n\treturn c\n';
+			expect(await run('\n  if a {\n  \tb()\n  }\n  return c\n')).toBe(tabs);
+			expect(await run(tabs)).toBe(tabs);
+		} finally {
+			await server.handle({ id: 1, method: 'shutdown', params: {} });
+			process.env.PATH = previousPath;
+			await rm(root, { recursive: true, force: true });
+		}
+	}, 90_000);
+});
+
+it('finds the lines inside Go raw strings', () => {
+	const code = 'q := \'`\' // `\n/* `\n*/ s := "`"\na := `x\n\ny`\nend';
+	expect([...goLiteralLines(code)]).toEqual([4, 5]);
 });
 
 it('uses an editor-discovered gopls unless the project configures one', async () => {

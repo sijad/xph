@@ -10,6 +10,23 @@ export class FormattingSyntaxError extends SyntaxError {}
 
 type Prettier = typeof import('prettier');
 
+/** The editor's options, with the indentation that the project's Prettier gives the component. */
+export async function projectFormatOptions<T extends { tabSize: number; insertSpaces: boolean }>(
+	filename: string,
+	options: T,
+): Promise<T> {
+	const path = resolveProjectPackage('prettier', filename);
+	if (!path) return options;
+	const module = await import(pathToFileURL(path).href);
+	const prettier: Prettier = module.default ?? module;
+	const config = await prettier.resolveConfig(filename, { editorconfig: true });
+	return {
+		...options,
+		tabSize: config?.tabWidth ?? options.tabSize,
+		insertSpaces: config?.useTabs === undefined ? options.insertSpaces : !config.useTabs,
+	};
+}
+
 /**
  * Format a component with the project's Prettier, keeping server blocks as written. The
  * project's prettier-plugin-xph does the formatting; projects without it fall back to

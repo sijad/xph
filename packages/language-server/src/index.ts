@@ -11,7 +11,7 @@ import {
 	nativeTagDefinition,
 	nativeAttributeDefinition,
 } from './html.js';
-import { formatComponent, FormattingSyntaxError } from './format.js';
+import { formatComponent, FormattingSyntaxError, projectFormatOptions } from './format.js';
 import { DiagnosticsWorker, type DiagnosticsRequest } from './diagnostics.js';
 import { StylesheetLanguageService } from './css.js';
 import { cssPropertyDeclarations, VirtualTypeScript } from './typescript.js';
@@ -580,7 +580,14 @@ export class LanguageServer {
 						method: 'window/logMessage',
 						params: { type: 3, message: unavailable },
 					});
-				const edits = client ? await client.format(uri, source, blocks, params.options) : [];
+				const edits = client
+					? await client.format(
+							uri,
+							source,
+							blocks,
+							await projectFormatOptions(fileURLToPath(uri), params.options),
+						)
+					: [];
 				let text = source;
 				for (const edit of [...edits].reverse()) {
 					text =
