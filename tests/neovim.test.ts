@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, realpath, writeFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { it } from 'vitest';
@@ -46,6 +46,39 @@ it.skipIf(!hasNeovim)(
 			await rm(root, { recursive: true, force: true });
 		}
 	},
+);
+// Neovim only watches files for servers on macOS and Windows.
+it.skipIf(!hasNeovim).each(process.platform === 'linux' ? ['0'] : ['0', '1'])(
+	'applies a saved config in Neovim (file watching: %s)',
+	async (watch) => {
+		const root = await realpath(await mkdtemp(join(tmpdir(), 'xph-neovim-reload-')));
+		try {
+			await writeFile(join(root, 'xph.config.ts'), "export default { target: 'js', srcDir: '.' };");
+			await writeFile(join(root, 'Page.xph'), '<script is:server>\nreturn [];\n</script>');
+			execFileSync(
+				'nvim',
+				['--headless', '-u', 'NONE', '-i', 'NONE', '-n', '-l', resolve('tests/neovim/reload.lua')],
+				{
+					encoding: 'utf8',
+					timeout: 18000,
+					stdio: 'pipe',
+					env: {
+						...process.env,
+						XPH_NVIM_RUNTIME: resolve('packages/neovim'),
+						XPH_NVIM_PROJECT: root,
+						XPH_NVIM_CLI: resolve('packages/xph/dist/cli.js'),
+						XPH_NVIM_NODE: process.execPath,
+						XPH_NVIM_WATCH: watch,
+						XDG_STATE_HOME: root,
+						NVIM_LOG_FILE: join(root, 'nvim.log'),
+					},
+				},
+			);
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	},
+	20_000,
 );
 it.skipIf(!hasNeovim)('matches JSX tags with percent in Neovim', () => {
 	execFileSync(
