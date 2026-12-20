@@ -262,6 +262,65 @@ describe('language server', () => {
 	});
 });
 
+describe('config changes', () => {
+	it('reloads the config, keeping the last one that loads', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'xph-reload-'));
+		const path = join(root, 'xph.config.ts');
+		const page = pathToFileURL(join(root, 'Page.xph')).href;
+		const messages: any[] = [];
+		let load: () => Promise<any> = async () => ({});
+		const server = new Server((m) => messages.push(m), { srcDir: '.' }, 'No target.', {
+			path,
+			load: () => load(),
+		});
+		const change = (file: string) =>
+			server.handle({
+				method: 'workspace/didChangeWatchedFiles',
+				params: { changes: [{ uri: pathToFileURL(join(root, file)).href, type: 2 }] },
+			});
+		const published = () =>
+			messages.filter((m) => m.method === 'textDocument/publishDiagnostics').at(-1)?.params;
+		try {
+			await server.handle({
+				id: 1,
+				method: 'initialize',
+				params: {
+					rootUri: pathToFileURL(root).href,
+					initializationOptions: { phpLanguageServerFallback: { command: 'xph-editor-php' } },
+				},
+			});
+			await server.handle({
+				method: 'textDocument/didOpen',
+				params: { textDocument: { uri: page, version: 1, text: '<p>Hi</p>' } },
+			});
+			expect(published().diagnostics[0].message).toBe('No target.');
+
+			load = async () => ({ root, srcDir: '.', target: 'php' });
+			await change('other.ts');
+			expect(server.config.target).toBeUndefined();
+			await change('xph.config.ts');
+			expect(server.config.target).toBe('php');
+			// The editor's language server still applies.
+			expect(server.config.php?.languageServer?.command).toBe('xph-editor-php');
+			await waitFor(() => published().diagnostics.length === 0);
+
+			load = async () => {
+				throw new Error('Unexpected token');
+			};
+			await change('xph.config.ts');
+			expect(server.config.target).toBe('php');
+			expect(messages.at(-1).params.message).toContain('Unexpected token');
+
+			load = async () => ({ root, srcDir: '.', target: 'js' });
+			await change('xph.config.ts');
+			expect(server.config.target).toBe('js');
+		} finally {
+			await server.handle({ id: 2, method: 'shutdown' });
+			await rm(root, { recursive: true, force: true });
+		}
+	});
+});
+
 describe('Go to Definition', () => {
 	const definition = async (
 		server: LanguageServer,

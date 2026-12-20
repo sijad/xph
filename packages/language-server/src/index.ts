@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
@@ -79,11 +79,19 @@ function moveDiagnostics(items: any[], before: string, after: string) {
 const WATCHED_FILES =
 	'**/{*.xph,*.php,*.rs,*.go,*.ts,*.mts,*.cts,*.tsx,*.js,*.mjs,*.cjs,go.mod,go.sum,Cargo.toml,Cargo.lock,tsconfig.json}';
 
+/** The project's config file, to load again when it changes. */
+export interface ConfigSource {
+	path: string;
+	load(): Promise<Partial<Config>>;
+}
+
 export class LanguageServer {
 	documents = new Map<string, Document>();
 	config: Partial<Config> = { srcDir: 'src' };
 	private serverClient?: ServerLanguageClient;
 	private rootUri?: string;
+	private initializationOptions: any = {};
+	private reloads = 0;
 	private watchFiles = false;
 	private formatting = 0;
 	private stylesheets = new StylesheetLanguageService();
@@ -163,22 +171,75 @@ export class LanguageServer {
 	/** The target's server-block language server, started on first use; undefined without one. */
 	private languageClient() {
 		const config = { ...this.config, target: targetOf(this.config.target).name };
-		return (this.serverClient ??= serverLanguage(config).client(config, {
+		if (this.serverClient) return this.serverClient;
+		const client = serverLanguage(config).client(config, {
 			rootUri: this.rootUri ?? pathToFileURL(this.config.root ?? process.cwd()).href,
 			diagnostics: (uri, version, items) => {
 				const doc = this.documents.get(uri);
-				if (!doc || doc.version !== version) return;
+				// A client that a config change replaced may still publish.
+				if (this.serverClient !== client || !doc || doc.version !== version) return;
 				doc.serverDiagnostics = items;
 				if (doc.result) this.publish(uri, doc, doc.result);
 			},
 			log: (message) =>
 				this.send({ jsonrpc: '2.0', method: 'window/logMessage', params: { type: 1, message } }),
-		}));
+		});
+		return (this.serverClient = client);
+	}
+	/** A project config with the editor's options and the language servers it found. */
+	private withEditorOptions(project: Partial<Config>): Partial<Config> {
+		const {
+			phpLanguageServerFallback,
+			rustLanguageServerFallback,
+			goLanguageServerFallback,
+			...options
+		} = this.initializationOptions;
+		const config: Partial<Config> = { ...project, ...options };
+		// Only a project of its target starts each one: the server-language table picks by target.
+		if (phpLanguageServerFallback && !config.php?.languageServer)
+			config.php = { ...config.php, languageServer: phpLanguageServerFallback };
+		if (rustLanguageServerFallback && !config.rust?.languageServer)
+			config.rust = { ...config.rust, languageServer: rustLanguageServerFallback };
+		if (goLanguageServerFallback && !config.go?.languageServer)
+			config.go = { ...config.go, languageServer: goLanguageServerFallback };
+		return config;
+	}
+	private async isConfig(uri: string) {
+		if (!this.source || !uri.startsWith('file:')) return false;
+		// The editor may name the project through a symlink.
+		const real = (path: string) => realpath(path).catch(() => path);
+		return (await real(fileURLToPath(uri))) === (await real(this.source.path));
+	}
+	/** Use the config file as it is now. One that does not load, as while editing it, changes nothing. */
+	private async reloadConfig() {
+		const reload = ++this.reloads;
+		const log = (type: number, message: string) =>
+			this.send({ jsonrpc: '2.0', method: 'window/logMessage', params: { type, message } });
+		let project: Partial<Config>;
+		try {
+			project = await this.source!.load();
+		} catch (error) {
+			if (reload === this.reloads)
+				log(1, `Config not reloaded: ${error instanceof Error ? error.message : error}`);
+			return;
+		}
+		if (reload !== this.reloads) return;
+		this.config = this.withEditorOptions(project);
+		this.serverClient?.dispose();
+		this.serverClient = undefined;
+		for (const [uri, doc] of this.documents) {
+			doc.serverDiagnostics = undefined;
+			doc.result = undefined;
+			this.schedule(uri);
+		}
+		this.diagnosticsWorker.dispose();
+		log(3, 'Config reloaded.');
 	}
 	constructor(
 		readonly send: (message: unknown) => void,
 		config: Partial<Config> = { srcDir: 'src' },
 		private readonly problem = "Set `target` in xph.config.ts to 'js', 'php', 'rust' or 'go'.",
+		private readonly source?: ConfigSource,
 	) {
 		this.config = config;
 	}
@@ -419,25 +480,8 @@ export class LanguageServer {
 					this.rootUri = params.rootUri;
 					this.watchFiles =
 						!!params.capabilities?.workspace?.didChangeWatchedFiles?.dynamicRegistration;
-					{
-						const {
-							phpLanguageServerFallback,
-							rustLanguageServerFallback,
-							goLanguageServerFallback,
-							...options
-						} = params.initializationOptions ?? {};
-						this.config = { ...this.config, ...options };
-						// Only a project of its target starts each one: the server-language table picks by target.
-						if (phpLanguageServerFallback && !this.config.php?.languageServer)
-							this.config.php = { ...this.config.php, languageServer: phpLanguageServerFallback };
-						if (rustLanguageServerFallback && !this.config.rust?.languageServer)
-							this.config.rust = {
-								...this.config.rust,
-								languageServer: rustLanguageServerFallback,
-							};
-						if (goLanguageServerFallback && !this.config.go?.languageServer)
-							this.config.go = { ...this.config.go, languageServer: goLanguageServerFallback };
-					}
+					this.initializationOptions = params.initializationOptions ?? {};
+					this.config = this.withEditorOptions(this.config);
 					value = {
 						capabilities: {
 							textDocumentSync: 1,
@@ -533,6 +577,11 @@ export class LanguageServer {
 					return;
 				}
 				case 'workspace/didChangeWatchedFiles':
+					for (const { uri } of params.changes)
+						if (await this.isConfig(uri)) {
+							await this.reloadConfig();
+							break;
+						}
 					if (!this.config.target) return;
 					// The server-block language server runs under xph, so it only hears of file changes from here.
 					this.serverClient?.filesChanged(params.changes);
@@ -972,6 +1021,7 @@ export function start(
 	output: NodeJS.WritableStream = process.stdout,
 	config: Partial<Config> = { srcDir: 'src' },
 	problem?: string,
+	source?: ConfigSource,
 ) {
 	const server = new LanguageServer(
 		(message) => {
@@ -980,6 +1030,7 @@ export function start(
 		},
 		config,
 		problem,
+		source,
 	);
 	let buffer = Buffer.alloc(0);
 	input.on('data', (chunk: Buffer) => {

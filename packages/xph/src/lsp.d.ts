@@ -7,6 +7,8 @@ export declare function start(
 	config?: Partial<Config>,
 	/** Why `config` has no target, shown in components. */
 	problem?: string,
+	/** The config file, loaded again when the editor reports a change to it. */
+	source?: { path: string; load(): Promise<Partial<Config>> },
 ): void;
 /** The target's language server's errors and warnings in the server blocks of a build's components. */
 export declare function checkServerBlocks(

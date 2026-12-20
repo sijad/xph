@@ -128,7 +128,10 @@ async function main() {
 			problem = (e as Error).message;
 			if ((e as NodeJS.ErrnoException).code !== 'ENOENT') console.error(problem);
 		}
-		start(process.stdin, process.stdout, config, problem);
+		start(process.stdin, process.stdout, config, problem, {
+			path,
+			load: () => loadConfig(path),
+		});
 		return;
 	}
 
