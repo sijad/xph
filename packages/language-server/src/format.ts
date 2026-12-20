@@ -27,6 +27,38 @@ export async function projectFormatOptions<T extends { tabSize: number; insertSp
 	};
 }
 
+/** Format a JavaScript server block with the project's Prettier; undefined without one, or when it does not parse. */
+export async function formatScript(
+	code: string,
+	filename: string,
+	options: { tabSize: number; insertSpaces: boolean },
+): Promise<string | undefined> {
+	const path = resolveProjectPackage('prettier', filename);
+	if (!path) return;
+	const module = await import(pathToFileURL(path).href);
+	const prettier: Prettier = module.default ?? module;
+	const config = await prettier.resolveConfig(filename, { editorconfig: true });
+	const margin = /^(?:[ \t]*\r?\n)*([ \t]*)/
+		.exec(code)![1]
+		.replaceAll('\t', ' '.repeat(options.tabSize));
+	try {
+		return await prettier.format(code.replace(/\r\n/g, '\n'), {
+			...config,
+			tabWidth: options.tabSize,
+			useTabs: !options.insertSpaces,
+			endOfLine: 'lf',
+			// Lines are as long in the component as the project has them elsewhere.
+			printWidth: Math.max(20, (config?.printWidth ?? 80) - margin.length),
+			// Unlike the `typescript` parser, this one allows `return` outside a function.
+			parser: 'babel-ts',
+			plugins: [],
+		});
+	} catch (error) {
+		if (error instanceof SyntaxError) return;
+		throw error;
+	}
+}
+
 /**
  * Format a component with the project's Prettier, keeping server blocks as written. The
  * project's prettier-plugin-xph does the formatting; projects without it fall back to

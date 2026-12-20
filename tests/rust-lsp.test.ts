@@ -86,12 +86,15 @@ describe.skipIf(!available('cargo') || !available('rust-analyzer'))('Rust langua
 				)
 				.toContain('fn count');
 			expect(hover.range.start).toEqual(position(text, text.indexOf('count()')));
-			// `props.title` is a field of the generated Props struct, before the block.
+			// `props.title` is a field of the generated Props struct, which stands for the frontmatter's.
 			const definition: any = await server.query('textDocument/definition', {
 				textDocument: { uri },
 				position: position(text, text.indexOf('title.chars') + 1),
 			});
-			expect(definition?.[0]?.uri).toMatch(/\/src\/views\/title\.rs$/);
+			expect(definition?.[0]).toMatchObject({
+				uri,
+				range: { start: position(text, text.indexOf('title: string')) },
+			});
 
 			await expect
 				.poll(

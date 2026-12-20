@@ -3,6 +3,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import ts from 'typescript';
+import { CODE_ACTION_KINDS, wantsWholeBlock } from './edits.js';
+import { componentId, projectRoot } from './project.js';
 import { serverLanguage, type ServerLanguageClient } from './server-language.js';
 import {
 	htmlContext,
@@ -73,11 +75,16 @@ function moveDiagnostics(items: any[], before: string, after: string) {
 		}));
 }
 
+/** Files that the analysis of components and their server blocks depends on. */
+const WATCHED_FILES =
+	'**/{*.xph,*.php,*.rs,*.go,*.ts,*.mts,*.cts,*.tsx,*.js,*.mjs,*.cjs,go.mod,go.sum,Cargo.toml,Cargo.lock,tsconfig.json}';
+
 export class LanguageServer {
 	documents = new Map<string, Document>();
 	config: Partial<Config> = { srcDir: 'src' };
 	private serverClient?: ServerLanguageClient;
 	private rootUri?: string;
+	private watchFiles = false;
 	private formatting = 0;
 	private stylesheets = new StylesheetLanguageService();
 	private typescript = new VirtualTypeScript((file) =>
@@ -95,7 +102,8 @@ export class LanguageServer {
 			{
 				uri,
 				config: {
-					root: this.config.root,
+					root: this.config.root ?? projectRoot(this.config, this.rootUri),
+					srcDir: this.config.srcDir,
 					php: this.config.php,
 					debug: this.config.debug,
 					target: targetOf(this.config.target).name,
@@ -195,6 +203,8 @@ export class LanguageServer {
 	private async component(uri: string, source: string, recover = false): Promise<CompileResult> {
 		const filename = fileURLToPath(uri);
 		const target = targetOf(this.config.target).name;
+		const root = projectRoot(this.config, this.rootUri);
+		const id = (file: string) => componentId(this.config, root, file);
 		const first = await compile(source, { filename, contractsOnly: true, recover, target });
 		// Usage is checked against each import's contract, which a contracts-only compile
 		// provides; the import's own template and imports are irrelevant here.
@@ -207,7 +217,7 @@ export class LanguageServer {
 				const text =
 					this.documents.get(pathToFileURL(file).href)?.text ?? (await readFile(file, 'utf8'));
 				const result = await compile(text, { filename: file, contractsOnly: true, target });
-				components[name] = { id: file, props: result.props };
+				components[name] = { id: id(file), props: result.props };
 			} catch (e) {
 				importErrors.push({
 					message: (e as Error).message,
@@ -222,6 +232,9 @@ export class LanguageServer {
 			components,
 			recover,
 			target,
+			scopeId: id(filename),
+			rust: this.config.rust,
+			go: this.config.go,
 			debug: this.config.debug,
 		});
 		const native = htmlVirtual(source, result.ir, result.virtual);
@@ -397,11 +410,15 @@ export class LanguageServer {
 	}
 	async handle(message: any): Promise<void> {
 		const { id, method, params } = message;
+		// The editor's response to a request of ours.
+		if (method === undefined) return;
 		let value: unknown = null;
 		try {
 			switch (method) {
 				case 'initialize':
 					this.rootUri = params.rootUri;
+					this.watchFiles =
+						!!params.capabilities?.workspace?.didChangeWatchedFiles?.dynamicRegistration;
 					{
 						const {
 							phpLanguageServerFallback,
@@ -425,6 +442,7 @@ export class LanguageServer {
 						capabilities: {
 							textDocumentSync: 1,
 							completionProvider: {
+								resolveProvider: true,
 								triggerCharacters: [
 									'.',
 									'$',
@@ -445,12 +463,28 @@ export class LanguageServer {
 							hoverProvider: true,
 							documentFormattingProvider: true,
 							definitionProvider: true,
-							codeActionProvider: { codeActionKinds: ['quickfix', 'source.fixAll'] },
+							codeActionProvider: { codeActionKinds: CODE_ACTION_KINDS },
 						},
 						serverInfo: { name: 'xph', version: '0.1.0' },
 					};
 					break;
 				case 'initialized':
+					// Editors that watch files themselves, such as VS Code's extension, do not ask for this.
+					if (this.watchFiles)
+						this.send({
+							jsonrpc: '2.0',
+							id: 'xph-watch',
+							method: 'client/registerCapability',
+							params: {
+								registrations: [
+									{
+										id: 'xph-watch',
+										method: 'workspace/didChangeWatchedFiles',
+										registerOptions: { watchers: [{ globPattern: WATCHED_FILES }] },
+									},
+								],
+							},
+						});
 					return;
 				case 'textDocument/didOpen': {
 					const d = params.textDocument;
@@ -548,6 +582,10 @@ export class LanguageServer {
 				case 'textDocument/definition':
 					value = await this.query(method, params);
 					break;
+				case 'completionItem/resolve':
+					value =
+						params.data && this.serverClient ? await this.serverClient.resolve(params) : params;
+					break;
 				case '$/cancelRequest':
 					return;
 				default:
@@ -630,13 +668,8 @@ export class LanguageServer {
 		const block = extractServerScript(doc.text, this.serverBlock).blocks.find(
 			(block) => offset >= block.contentStart && offset <= block.contentStart + block.code.length,
 		);
-		const fixAll =
-			method === 'textDocument/codeAction' &&
-			params.context?.only?.some(
-				(kind: string) =>
-					kind === 'source' || kind === 'source.fixAll' || kind.startsWith('source.fixAll.'),
-			);
-		if (block || fixAll) {
+		const wholeBlock = method === 'textDocument/codeAction' && wantsWholeBlock(params.context);
+		if (block || wholeBlock) {
 			const client = this.languageClient();
 			if (!client) return null;
 			const version = doc.version,
@@ -932,6 +965,7 @@ export class LanguageServer {
 		}
 	}
 }
+export { checkServerBlocks } from './check.js';
 if (workerData?.xphDiagnostics) LanguageServer.runDiagnosticsWorker();
 export function start(
 	input: NodeJS.ReadableStream = process.stdin,

@@ -77,8 +77,8 @@ export interface RustOptions {
 /** Options of the Go target. */
 export interface GoOptions {
 	/**
-	 * Proxy gopls for server blocks in xph lsp, for example `{ command: 'gopls' }`. It overlays
-	 * each component's generated file in outDir, so the components must have been built once.
+	 * Proxy gopls for server blocks in xph lsp, for example `{ command: 'gopls' }`. It
+	 * analyzes each component's generated file in outDir, whether or not it was built.
 	 */
 	languageServer?: LanguageServerOptions;
 }

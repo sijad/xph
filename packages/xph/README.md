@@ -73,4 +73,4 @@ All the docs are also at <https://xph.js.org/llms-full.txt>.
 - [`prettier-plugin-xph`](https://github.com/sijad/xph/tree/main/packages/prettier-plugin-xph)
   formats `.xph` files.
 - `xph check` type-checks templates and JavaScript server blocks, and checks the syntax of PHP,
-  Rust and Go ones with `php`, `rustfmt` and `gofmt`.
+  Rust and Go ones. It includes your language server's errors, such as those of gopls.

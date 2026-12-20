@@ -34,11 +34,13 @@ export class VirtualTypeScript {
 		document: (file: string) => { text: string; version: number } | undefined,
 		/** The options to check the focused file with. */
 		options: (root: string | undefined) => ts.CompilerOptions = () => virtualOptions,
+		/** Other files of the project, which auto-imports can come from. */
+		files: () => string[] = () => [],
 	) {
 		const read = (file: string) =>
 			this.virtual.get(file)?.code ?? document(file)?.text ?? ts.sys.readFile(file);
 		const host: ts.LanguageServiceHost = {
-			getScriptFileNames: () => (this.root ? [this.root] : []),
+			getScriptFileNames: () => (this.root ? [this.root, ...files()] : []),
 			getScriptVersion: (file) => {
 				const virtual = this.virtual.get(file);
 				if (virtual) return 'virtual:' + virtual.version;

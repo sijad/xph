@@ -31,6 +31,9 @@ interface LspCompletionItem {
 	insertTextFormat?: number;
 	textEdit?: { newText: string; range?: LspRange; insert?: LspRange; replace?: LspRange };
 	additionalTextEdits?: LspTextEdit[];
+	labelDetails?: { detail?: string; description?: string };
+	/** Set when the server has more to say about the item. */
+	data?: unknown;
 }
 interface LspCodeAction {
 	title: string;
@@ -50,6 +53,11 @@ interface LspDiagnostic {
 const toRange = (r: LspRange) =>
 	new vscode.Range(r.start.line, r.start.character, r.end.line, r.end.character);
 const toEdit = (edit: LspTextEdit) => new vscode.TextEdit(toRange(edit.range), edit.newText);
+
+const toDocumentation = (documentation: LspCompletionItem['documentation']) =>
+	typeof documentation === 'string'
+		? documentation
+		: documentation && new vscode.MarkdownString(documentation.value);
 
 export async function activate(context: vscode.ExtensionContext) {
 	const output = vscode.window.createOutputChannel('xph'),
@@ -241,6 +249,8 @@ export async function activate(context: vscode.ExtensionContext) {
 		textDocument: { uri: doc.uri.toString() },
 		position: { line: pos.line, character: pos.character },
 	});
+	/** What the server sent for each item, to resolve it. */
+	const completions = new WeakMap<vscode.CompletionItem, LspCompletionItem>();
 	context.subscriptions.push(
 		output,
 		diagnostics,
@@ -263,24 +273,30 @@ export async function activate(context: vscode.ExtensionContext) {
 		vscode.languages.registerCompletionItemProvider(
 			languageIds,
 			{
+				async resolveCompletionItem(item) {
+					const unresolved = completions.get(item);
+					if (!unresolved?.data) return item;
+					const resolved = await request<LspCompletionItem>('completionItem/resolve', unresolved);
+					if (!resolved) return item;
+					item.detail = resolved.detail ?? item.detail;
+					item.documentation = toDocumentation(resolved.documentation) ?? item.documentation;
+					item.additionalTextEdits =
+						resolved.additionalTextEdits?.map(toEdit) ?? item.additionalTextEdits;
+					return item;
+				},
 				async provideCompletionItems(d, p) {
 					await ready;
-					const r = await request<{ items?: LspCompletionItem[] }>(
+					const r = await request<{ isIncomplete?: boolean; items?: LspCompletionItem[] }>(
 						'textDocument/completion',
 						params(d, p),
 					);
-					return r?.items?.map((i) => {
+					const items = r?.items?.map((i) => {
 						const item = new vscode.CompletionItem(
-							i.label,
+							i.labelDetails ? { label: i.label, ...i.labelDetails } : i.label,
 							i.kind ? i.kind - 1 : vscode.CompletionItemKind.Property,
 						);
 						item.detail = i.detail;
-						item.documentation =
-							typeof i.documentation === 'string'
-								? i.documentation
-								: i.documentation
-									? new vscode.MarkdownString(i.documentation.value)
-									: undefined;
+						item.documentation = toDocumentation(i.documentation);
 						item.sortText = i.sortText;
 						item.filterText = i.filterText;
 						const text = i.textEdit?.newText ?? i.insertText ?? i.label;
@@ -293,8 +309,10 @@ export async function activate(context: vscode.ExtensionContext) {
 										replacing: toRange(i.textEdit.replace!),
 									};
 						item.additionalTextEdits = i.additionalTextEdits?.map(toEdit);
+						completions.set(item, i);
 						return item;
 					});
+					return items && new vscode.CompletionList(items, r?.isIncomplete);
 				},
 			},
 			'.',
@@ -356,7 +374,9 @@ export async function activate(context: vscode.ExtensionContext) {
 			{
 				providedCodeActionKinds: [
 					vscode.CodeActionKind.QuickFix,
+					vscode.CodeActionKind.Refactor,
 					vscode.CodeActionKind.SourceFixAll,
+					vscode.CodeActionKind.SourceOrganizeImports,
 				],
 			},
 		),
@@ -398,10 +418,11 @@ export async function activate(context: vscode.ExtensionContext) {
 			},
 		}),
 	);
-	// PHP files reach the PHP language server xph runs, such as a regenerated acf.generated.php;
+	// PHP, Rust and Go files reach the language server xph runs, such as a regenerated
+	// acf.generated.php or a rebuilt view;
 	// TypeScript files can declare types components import, such as ACF groups.
 	const watcher = vscode.workspace.createFileSystemWatcher(
-		'**/*.{xph,php,ts,mts,cts,tsx,js,mjs,cjs}',
+		'**/{*.xph,*.php,*.rs,*.go,*.ts,*.mts,*.cts,*.tsx,*.js,*.mjs,*.cjs,go.mod,go.sum,Cargo.toml,Cargo.lock,tsconfig.json}',
 	);
 	const changed = (type: number) => (uri: vscode.Uri) => {
 		send('workspace/didChangeWatchedFiles', { changes: [{ uri: uri.toString(), type }] });

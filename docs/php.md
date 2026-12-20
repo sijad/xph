@@ -138,6 +138,9 @@ export interface Server {
 report errors in server blocks at their line in the `.xph` file. Where PHP is not
 installed, they warn and skip this check. They check syntax only, not types.
 
+`xph check` also reports the errors and warnings of a PHP language server in server blocks, when
+there is one. `--no-lsp` skips this.
+
 ### Editor support
 
 `xph lsp` can proxy a PHP language server for server blocks: completion, hover,

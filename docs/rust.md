@@ -172,11 +172,14 @@ parameter types. Shared types are available as `types::Name` inside the block.
 report errors at their line in the `.xph` file. Where `rustfmt` is not installed, they warn and
 skip this check. They check syntax only: `cargo build` reports type errors.
 
+`xph check` also reports the errors and warnings of rust-analyzer in server blocks, when it is
+installed and the crate was built once. It misses some that `cargo build` finds, such as those of
+the borrow checker. `--no-lsp` skips this.
+
 ### Editor support
 
 `xph lsp` can proxy rust-analyzer for server blocks: completion, hover, go-to-definition,
-diagnostics and formatting. Build the crate once first. With `build.rs`, the editor shows no
-type errors in server blocks; `cargo build` still reports them.
+diagnostics, code actions and formatting. Build the crate once first.
 
 The VS Code extension and the Neovim plugin find rust-analyzer themselves. Elsewhere, or to
 choose the executable, configure it in the project:

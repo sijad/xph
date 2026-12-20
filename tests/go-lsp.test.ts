@@ -125,12 +125,15 @@ describe.skipIf(!hasGopls)('Go language server', () => {
 				)
 				.toContain('func strings.Count');
 			expect(hover.range.start).toEqual(position(text, text.indexOf('Count(')));
-			// `props.Title` is a field of the generated props struct, outside the block.
+			// `props.Title` is a field of the generated props struct, which stands for the frontmatter's.
 			const definition: any = await server.query('textDocument/definition', {
 				textDocument: { uri },
 				position: position(text, text.indexOf('Title, "a"') + 1),
 			});
-			expect(JSON.stringify(definition)).toMatch(/views\/title\.xph\.go/);
+			expect(definition?.[0]).toMatchObject({
+				uri,
+				range: { start: position(text, text.indexOf('title: string')) },
+			});
 
 			await expect
 				.poll(

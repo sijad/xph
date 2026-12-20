@@ -17,7 +17,7 @@ npx prettier --write .
 
 It formats frontmatter, templates, styles and browser scripts. `<script is:server>` blocks
 hold your server's language, so they are kept exactly as written; the xph editor extensions
-format PHP, Rust and Go blocks with a language server.
+format them.
 
 The server blocks' language comes from `target` in the nearest `xph.config.ts`. Without a
 config, set the `xphTarget` option to `js`, `php`, `rust` or `go`.

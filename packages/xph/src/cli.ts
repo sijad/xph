@@ -21,7 +21,7 @@ import type { Config, Diagnostic } from './types.js';
 const USAGE = `Usage:
   xph build [config.ts] [--format=json] [--out-dir=<dir>] [--cargo]
   xph dev [config.ts] [--cargo]
-  xph check [config.ts] [file.xph…] [--format=json]
+  xph check [config.ts] [file.xph…] [--lsp|--no-lsp] [--format=json]
   xph components [config.ts] [--format=json]
   xph render <component> [config.ts] [--props=<json|@file>] [--server=<json|@file>] [--slots=<json|@file>] [--format=json]
   xph init [directory] --template=<name> [--yes]   templates: ${templateNames.join(', ')}
@@ -71,7 +71,7 @@ async function main() {
 	const allowed: Record<string, string[]> = {
 		build: ['out-dir', 'cargo', 'format'],
 		dev: ['cargo'],
-		check: ['format'],
+		check: ['format', 'lsp', 'no-lsp'],
 		components: ['format'],
 		render: ['props', 'server', 'slots', 'format'],
 		agents: [],
@@ -202,12 +202,12 @@ async function main() {
 			return;
 		}
 		if (command === 'check') {
-			let diagnostics = await check(config);
-			if (files.length) {
-				const wanted = new Set(files.map((file) => resolve(file)));
-				// Project-level diagnostics have no file and always show.
-				diagnostics = diagnostics.filter((d) => !d.filename || wanted.has(d.filename));
-			}
+			const [lsp, noLsp] = [flags.get('lsp'), flags.get('no-lsp')];
+			if ([lsp, noLsp].some((flag) => typeof flag === 'string') || (lsp && noLsp)) usage();
+			const diagnostics = await check(config, {
+				files: files.length ? files.map((file) => resolve(file)) : undefined,
+				lsp: lsp ? 'required' : noLsp ? undefined : 'auto',
+			});
 			const failed = diagnostics.some((d) => d.severity === 'error');
 			if (json) process.stdout.write(jsonReport(diagnostics));
 			else {

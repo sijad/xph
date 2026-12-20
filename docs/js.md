@@ -140,7 +140,7 @@ Install `@types/node` to use Node.js modules. Without it, xph warns and leaves t
 ### Editor support
 
 `xph lsp` supports server blocks without another language server: completion, hover,
-go-to-definition, type errors and quick fixes. Server blocks are not formatted.
+go-to-definition, type errors, code actions and formatting.
 
 ## Differences from other targets
 

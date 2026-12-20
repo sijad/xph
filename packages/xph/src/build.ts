@@ -15,6 +15,8 @@ export interface BuildOptions {
 	write?: boolean;
 	/** Internal: false skips the target's own check of the generated code, such as `php -l`. */
 	check?: false;
+	/** Internal: false leaves browser scripts unbundled, for a build that is not written. */
+	bundle?: false;
 	/** Source-only watcher event; external CSS inputs are unchanged. */
 	sourceOnly?: boolean;
 	/** Files changed since the builder's previous build; cached components that read one are recompiled. */
@@ -284,7 +286,11 @@ async function buildProject(
 		for (const asset of result.assets)
 			if (asset.type === 'js')
 				entries.set(`entry-${entries.size}`, { file, content: asset.content });
-	if (entries.size && !diagnostics.some((d) => d.severity === 'error')) {
+	if (
+		options.bundle !== false &&
+		entries.size &&
+		!diagnostics.some((d) => d.severity === 'error')
+	) {
 		const browserInputs = new Set<string>();
 		try {
 			const output = await bundle({

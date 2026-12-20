@@ -1,6 +1,6 @@
 # xph for VS Code
 
-Language support for [xph](https://xph.js.org/) components: highlighting, diagnostics, completion, hover, go-to-definition and formatting, including `<script is:server>` blocks in TypeScript, PHP, Rust or Go.
+Language support for [xph](https://xph.js.org/) components: highlighting, diagnostics, completion, hover, go-to-definition, code actions and formatting, including `<script is:server>` blocks in TypeScript, PHP, Rust or Go.
 
 ## Setup
 
@@ -16,7 +16,7 @@ It uses the `xph.config.ts` nearest to the open `.xph` file. If a workspace has 
 
 ## Server blocks
 
-The language comes from `target` in `xph.config.ts`, which must be a literal such as `target: 'js'`. Completion, hover, go-to-definition and diagnostics then come from:
+The language comes from `target` in `xph.config.ts`, which must be a literal such as `target: 'js'`. Completion, hover, go-to-definition, diagnostics and code actions then come from:
 
 | Target | Language server                                                 | Turn off with                  |
 | ------ | --------------------------------------------------------------- | ------------------------------ |
@@ -25,7 +25,7 @@ The language comes from `target` in `xph.config.ts`, which must be a literal suc
 | `rust` | The rust-analyzer extension                                     | `"xph.rust.autoDetect": false` |
 | `go`   | `gopls`, from the Go extension's settings, `GOPATH/bin` or PATH | `"xph.go.autoDetect": false`   |
 
-Your settings for those extensions apply. Build Rust and Go components once first. To use another language server, set it in `xph.config.ts`, which takes precedence:
+Your settings for those extensions apply. Build Rust components once first. To use another language server, set it in `xph.config.ts`, which takes precedence:
 
 ```ts
 export default {
@@ -38,7 +38,7 @@ Syntax errors in PHP, Rust and Go blocks come from `php` (8.0+), `rustfmt` and `
 
 ## Formatting
 
-**Format Document** formats server blocks with the language server; JavaScript ones are left as they are. To format the rest of the component, install Prettier 3+ and the plugin in your project:
+**Format Document** formats server blocks. To format the rest of the component, install Prettier 3+ and the plugin in your project:
 
 ```sh
 npm install --save-dev prettier prettier-plugin-xph

@@ -114,7 +114,27 @@ describe('JavaScript server blocks in the editor', () => {
 		]);
 	});
 
-	it('formats the component around the block', async () => {
+	it('formats the block', async () => {
+		const format = async (block: string) => {
+			const { server } = open(
+				source.replace(/(<script is:server>)[\s\S]*(<\/script>)/, `$1${block}$2`),
+			);
+			const edits = (await server.query('textDocument/formatting', {
+				textDocument: { uri },
+				options: { tabSize: 2, insertSpaces: true },
+			})) as any[];
+			return /<script is:server>([\s\S]*)<\/script>/.exec(edits[0]?.newText ?? '')?.[1];
+		};
+		const block =
+			"\n  import { shout } from '../lib/shout.ts';\n  const a=`x\n y`;\n    if (a) { return { loud: shout(a) } }\n  return {loud:a};\n";
+		// Without Prettier, TypeScript's formatter adjusts white space.
+		expect(await format(block)).toBe(
+			"\n  import { shout } from '../lib/shout.ts';\n  const a = `x\n y`;\n  if (a) { return { loud: shout(a) } }\n  return { loud: a };\n",
+		);
+		expect(await format('\n  return { loud: ;\n')).toBeUndefined();
+	});
+
+	it('formats the component and the block with Prettier', async () => {
 		const modules = join(root, 'node_modules');
 		await mkdir(modules, { recursive: true });
 		for (const [name, path] of [
@@ -122,7 +142,10 @@ describe('JavaScript server blocks in the editor', () => {
 			['prettier-plugin-xph', 'packages/prettier-plugin-xph'],
 		])
 			await symlink(resolve(path), join(modules, name), 'dir');
-		const { server } = open(source.replace('<p>', '<p   class="a">'));
+		await writeFile(join(root, '.prettierrc'), '{ "singleQuote": true }');
+		const { server } = open(
+			source.replace('<p>', '<p   class="a">').replace('{ loud: text }', '{loud:text}'),
+		);
 		const edits = (await server.query('textDocument/formatting', {
 			textDocument: { uri },
 			options: { tabSize: 2, insertSpaces: true },

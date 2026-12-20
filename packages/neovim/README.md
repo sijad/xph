@@ -51,7 +51,7 @@ The language comes from `target` in `xph.config.ts`. JavaScript needs no other l
 | `rust` | `rust_analyzer`            | `rust = false` |
 | `go`   | `gopls`                    | `go = false`   |
 
-Configure that server before opening a component, and build Rust and Go components once first. A `languageServer` set in `xph.config.ts` takes precedence.
+Configure that server before opening a component, and build Rust components once first. A `languageServer` set in `xph.config.ts` takes precedence.
 
 Syntax errors in PHP, Rust and Go blocks come from `php` (8.0+), `rustfmt` and `gofmt` on PATH.
 

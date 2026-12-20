@@ -153,10 +153,13 @@ report errors at their line in the `.xph` file. Where `gofmt` is not installed, 
 skip this check. They check syntax only: `go build` reports type errors, also at the `.xph`
 file's lines.
 
+`xph check` also reports the errors and warnings of gopls in server blocks, such as type errors,
+when it is installed. `--no-lsp` skips this.
+
 ### Editor support
 
 `xph lsp` can proxy gopls for server blocks: completion, hover, go-to-definition,
-diagnostics and formatting. Build the components once first.
+diagnostics, code actions and formatting.
 
 The VS Code extension and the Neovim plugin find gopls themselves. Elsewhere, or to choose the
 executable, configure it in the project:
