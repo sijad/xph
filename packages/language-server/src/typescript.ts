@@ -65,8 +65,13 @@ export class VirtualTypeScript {
 			readDirectory: ts.sys.readDirectory,
 			getDirectories: ts.sys.getDirectories,
 			realpath: ts.sys.realpath,
+			// Without this, TypeScript lowercases paths, which then don't exist on Linux.
+			useCaseSensitiveFileNames: () => ts.sys.useCaseSensitiveFileNames,
 		};
-		this.service = ts.createLanguageService(host, ts.createDocumentRegistry());
+		this.service = ts.createLanguageService(
+			host,
+			ts.createDocumentRegistry(ts.sys.useCaseSensitiveFileNames),
+		);
 	}
 
 	/**
