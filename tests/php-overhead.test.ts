@@ -1,51 +1,10 @@
 import { expect, it } from 'vitest';
+import { compile, createBuilder } from './fixtures/php.js';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { phpLiteral } from '../packages/xph/src/contracts.js';
-import { compile } from '../packages/xph/src/compiler.js';
-import { build as wordpressBuild } from '../packages/xph-wordpress/src/build.js';
-import { createBuilder } from '../packages/xph/src/build.js';
-
-it('omits generated annotations while retaining user comments and accurate mappings', async () => {
-	const source =
-		'---\ninterface Server { title: string }\n---\n<script is:server>\n/** user comment */\nreturn ["title" => "Hello"];\n</script><p>{server.title}</p>';
-	const normal = await compile(source);
-	const compact = await compile(source, { compactPHP: true });
-	expect(normal.diagnostics).toEqual([]);
-	expect(compact.diagnostics).toEqual([]);
-	expect(compact.php).toContain('/** user comment */');
-	expect(compact.php).not.toContain('/** @param');
-	expect(compact.php.length).toBeLessThan(normal.php.length);
-	for (const mapping of compact.mappings) {
-		expect(compact.php.slice(mapping.generatedStart, mapping.generatedEnd).length).toBeGreaterThan(
-			0,
-		);
-		expect(mapping.generatedEnd).toBeLessThanOrEqual(compact.php.length);
-	}
-});
-
-it('invalidates cached PHP for explicit compact overrides', async () => {
-	const root = await mkdtemp(join(tmpdir(), 'xph-compact-'));
-	try {
-		await mkdir(join(root, 'src'));
-		await writeFile(join(root, 'src/Page.xph'), '<p>Hello</p>');
-		const rebuild = createBuilder({ root, compactPHP: true });
-		const compact = await rebuild({ write: false });
-		expect([...compact.components.values()][0].php).not.toContain('/** @param');
-		expect((await rebuild({ write: false })).compiled).toBe(0);
-		const wp = await wordpressBuild({ root }, { write: false });
-		expect([...wp.components.values()][0].php).not.toContain('/** @param');
-		const wpAnnotated = await wordpressBuild({ root, compactPHP: false }, { write: false });
-		expect([...wpAnnotated.components.values()][0].php).toContain('/** @param');
-		const annotated = await rebuild({ write: false, compactPHP: false });
-		expect(annotated.compiled).toBe(1);
-		expect([...annotated.components.values()][0].php).toContain('/** @param');
-	} finally {
-		await rm(root, { recursive: true, force: true });
-	}
-});
 
 it('marks only inert output as renderless', async () => {
 	expect((await compile('')).renderless).toBe(true);

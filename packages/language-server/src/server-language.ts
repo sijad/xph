@@ -50,10 +50,10 @@ interface ServerLanguage {
 const languages: Record<Target, ServerLanguage> = {
 	php: {
 		client: (config, host) =>
-			config.phpLanguageServer &&
-			new PHPClient(config.phpLanguageServer, host.rootUri, host.diagnostics, host.log),
+			config.php?.languageServer &&
+			new PHPClient(config.php.languageServer, host.rootUri, host.diagnostics, host.log),
 		unavailable:
-			'No PHP language server is configured or detected by the editor. Configure phpLanguageServer in xph.config.ts or install an editor-supported PHP backend. PHP contents are preserved exactly.',
+			'No PHP language server is configured or detected by the editor. Configure php.languageServer in xph.config.ts or install an editor-supported PHP backend. PHP contents are preserved exactly.',
 	},
 	rust: {
 		// Opt-in: it runs a second rust-analyzer beside the editor's.

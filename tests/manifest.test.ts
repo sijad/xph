@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { expect, it } from 'vitest';
-import { build } from '../packages/xph/src/build.js';
+import { build } from './fixtures/php.js';
 
 it('loads PHP metadata without JSON and matches dependency asset ordering across a diamond graph', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'xph-manifest-'));

@@ -11,15 +11,15 @@ import type { Target } from './types.js';
  * each, so the download does not grow with the repository.
  */
 export const templateNames = [
+	'js',
 	'php',
 	'rust',
-	'wordpress-theme',
-	'wordpress-blocks',
+	'go',
 	'laravel',
 	'laravel-rust',
-	'go',
 	'laravel-go',
-	'js',
+	'wordpress-theme',
+	'wordpress-blocks',
 ] as const;
 
 const REPOSITORY = 'sijad/xph';

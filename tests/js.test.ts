@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { build, compile, createBuilder } from './fixtures/php.js';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { build, compile, createBuilder, type Config } from '../packages/xph/src/index.js';
+import { type Config } from '../packages/xph/src/index.js';
 import { cases, servers, shared, svg } from './fixtures/parity.js';
 
 const roots: string[] = [];
@@ -194,7 +195,7 @@ export interface Server { user: User; extra: Extra; greet(name: string): string;
 		expect(errors(result)).toContain(
 			'A Server contract requires a <script is:server> block that returns it.',
 		);
-		expect(result.php).toBe('');
+		expect(result.php).toBeUndefined();
 	});
 
 	it.each([

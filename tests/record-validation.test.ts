@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { compile } from '../packages/xph/src/index.js';
+import { compile } from './fixtures/php.js';
 import { matches } from '../packages/xph-wordpress/src/validation.js';
 
 it('validates record metadata keys and values', async () => {

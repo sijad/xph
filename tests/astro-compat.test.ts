@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { build, compile } from '../packages/xph/src/index.js';
+import { build, compile } from './fixtures/php.js';
 
 // Independently authored cases for the shared behavior covered by Astro's suites:
 // https://github.com/withastro/compiler/tree/main/packages/compiler/test/basic
@@ -342,7 +342,7 @@ describe('Astro-style syntax diagnostics', () => {
 				expect(diagnostic.end).toBeGreaterThanOrEqual(diagnostic.start);
 				expect(diagnostic.end).toBeLessThanOrEqual(source.length);
 			}
-			expect(result.php).toBe('');
+			expect(result.php).toBeUndefined();
 		},
 	);
 });

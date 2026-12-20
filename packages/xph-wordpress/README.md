@@ -19,7 +19,7 @@ npm install --save-dev xph xph-wordpress
 Create `xph.config.ts`:
 
 ```ts
-export default { srcDir: 'src', outDir: 'dist' };
+export default { target: 'php', srcDir: 'src', outDir: 'dist' };
 ```
 
 Create `src/Card.xph`:
@@ -47,7 +47,7 @@ Run `npx xph-wordpress dev` while developing and `npx xph-wordpress build` to de
 Use the same `xph.config.ts`, with `outDir` pointing at a theme directory WordPress loads:
 
 ```ts
-export default { srcDir: 'src', outDir: '../wp-content/themes/my-theme' };
+export default { target: 'php', srcDir: 'src', outDir: '../wp-content/themes/my-theme' };
 ```
 
 Put templates such as `index.xph` in `src/theme`, next to `style.css` with your theme header and an optional `functions.php`. Keep components outside `src/theme`. When `src/theme` exists the output is a theme; otherwise it is a set of blocks. Run `npx xph-wordpress dev` while developing and `npx xph-wordpress build` to deploy.
@@ -62,7 +62,7 @@ See the [theme example](https://github.com/sijad/xph/tree/main/examples/wordpres
 
 ## Development
 
-`xph-wordpress dev` watches `srcDir`, the config file and the files components import, rebuilds after each change and keeps the last good output when a build fails. Browse WordPress at its usual URL: in development, pages load a live reload script that reloads them after a rebuild, applies stylesheet-only changes without a reload, and shows build errors in an overlay. Block previews in the editor refresh on their own. Pass `--skip-php-check` to `build` or `dev` to skip PHP syntax validation.
+`xph-wordpress dev` watches `srcDir`, the config file and the files components import, rebuilds after each change and keeps the last good output when a build fails. Browse WordPress at its usual URL: in development, pages load a live reload script that reloads them after a rebuild, applies stylesheet-only changes without a reload, and shows build errors in an overlay. Block previews in the editor refresh on their own. Where PHP is not installed, builds warn that PHP syntax was not checked.
 
 ## ACF fields
 

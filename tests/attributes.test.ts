@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest';
+import { compile } from './fixtures/php.js';
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { attributeKind, staticAttribute } from '../packages/xph/src/static-html.js';
-import { compile } from '../packages/xph/src/compiler.js';
 
 it('keeps specialized attributes equivalent to generic validation for scalars and hostile values', () => {
 	const attributes = [

@@ -8,9 +8,9 @@ import type { Target } from './types.js';
 /** Every output language. Adding one means implementing TargetBackend and listing it here. */
 const targets: Record<Target, TargetBackend> = { php, rust, go, js };
 
-/** The backend of a configured target; PHP when none is set. */
-export function targetOf(name: Target | undefined = 'php'): TargetBackend {
-	if (!Object.hasOwn(targets, name))
+/** The backend of a configured target. No language is the default, so a missing one is an error. */
+export function targetOf(name: Target | undefined): TargetBackend {
+	if (name === undefined || !Object.hasOwn(targets, name))
 		throw new Error(
 			'target must be ' +
 				Object.keys(targets)

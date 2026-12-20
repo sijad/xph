@@ -1,9 +1,8 @@
 import { it, expect } from 'vitest';
+import { compile, createBuilder } from './fixtures/php.js';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { compile } from '../packages/xph/src/compiler.js';
-import { createBuilder } from '../packages/xph/src/build.js';
 
 it('bundles global frontmatter CSS imports and refreshes nested styles on rebuild', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'xph-css-import-'));
@@ -20,7 +19,7 @@ it('bundles global frontmatter CSS imports and refreshes nested styles on rebuil
 		const build = createBuilder({ root });
 		for (const color of ['purple', 'green']) {
 			await writeFile(join(root, 'src/nested.css'), `h1 { color: ${color} }`);
-			const result = await build({ skipPhpCheck: true });
+			const result = await build();
 			expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
 			const component = result.components.get(join(root, 'src/Page.xph'))!;
 			expect(component.imports).toEqual({});
@@ -67,7 +66,7 @@ it('bundles CSS that component scripts reach only through dynamic imports', asyn
 			`import './modal.css';\nexport function open() { document.body.dataset.modal = '1'; }`,
 		);
 		await writeFile(join(root, 'src/modal.css'), '.modal { color: red }');
-		const result = await createBuilder({ root })({ skipPhpCheck: true });
+		const result = await createBuilder({ root })();
 		expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
 		const css = [...result.components.values()]
 			.flatMap((c) => c.assets)
@@ -94,7 +93,7 @@ it('bundles stylesheets that scripts import dynamically', async () => {
 		);
 		await writeFile(join(root, 'src/modal.css'), '.modal { color: red }');
 		await writeFile(join(root, 'src/page.css'), '.page { color: blue }');
-		const result = await createBuilder({ root })({ skipPhpCheck: true });
+		const result = await createBuilder({ root })();
 		expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
 		const css = [...result.components.values()]
 			.flatMap((c) => c.assets)

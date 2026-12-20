@@ -1,20 +1,22 @@
 # xph
 
-> xph is a fast, typesafe template engine built for both humans and LLMs. It compiles typed Astro-like components to PHP, Rust, Go or JavaScript, scoped CSS, and bundled JavaScript.
+> xph is a fast, typesafe template engine built for both humans and LLMs. It compiles typed Astro-like components to JavaScript, PHP, Rust or Go, scoped CSS, and bundled JavaScript.
 
 Install with `npm install --save-dev xph`. Write `.xph` components in `src/`,
-configure `xph.config.ts`, and run `npx xph build`. Run `npx xph dev` to rebuild
-on changes. Generated PHP is loaded through `xph.php` and the `\Xph\renderer()` API.
-With `target: 'rust'`, components compile to a Rust module with typed `Props` and
+set the output language as `target` in `xph.config.ts` (it has no default), and run
+`npx xph build`. Run `npx xph dev` to rebuild on changes. With `target: 'js'`,
+components compile to ES modules with type declarations, rendered with
+`await Page.render(props)`. With `target: 'php'`, they compile to PHP files loaded
+through `xph.php` and rendered with the `\Xph\renderer()` API. With `target: 'rust'`, components compile to a Rust module with typed `Props` and
 `Server` structs, rendered with the `xph` crate's `xph::Renderer`; a `build.rs` using
 the crate's `build` feature compiles them on `cargo build`. With `target: 'go'`, they
 compile to one Go package with typed props structs such as `PageProps`, rendered with
-`views.Page.Render(props)` and the `xph-go` module's `xph.Renderer`. With `target: 'js'`,
-they compile to ES modules with type declarations, rendered with `await Page.render(props)`.
+`views.Page.Render(props)` and the `xph-go` module's `xph.Renderer`.
 
 Component frontmatter runs at build time. `Props` defines component inputs;
 `Server` describes data returned by a `<script is:server>` block at render time, written
-in PHP or, on the other targets, in Rust, Go or TypeScript.
+in the target's language: TypeScript, PHP, Rust or Go. `npx xph check` type-checks
+TypeScript blocks and checks only the syntax of PHP, Rust and Go ones.
 Templates support slots, scoped styles, and bundled browser scripts. In the project's
 benchmarks, xph renders faster than Blade, Twig, and MiniJinja. Output is
 escaped by default. Register page components before calling the renderer's
@@ -32,16 +34,17 @@ hints, `npx xph components` lists each component's props, server data and slots,
 `npx xph render <component> --props=<json>` prints a component's HTML (`--server=<json>` supplies
 server data instead of running server blocks), `npx xph docs <search>`
 prints matching doc sections, `npx xph agents` writes an AGENTS.md with these rules, and
-`npx xph init --template=<php|rust|go|js|laravel|laravel-rust|laravel-go|wordpress-theme|wordpress-blocks>` starts a project.
+`npx xph init --template=<js|php|rust|go|laravel|laravel-rust|laravel-go|wordpress-theme|wordpress-blocks>` starts a project.
 
 ## Documentation
 
-- [Full documentation](https://xph.js.org/llms-full.txt): Getting started, the syntax reference, the Rust, Go and JavaScript guides and the WordPress guide in one file.
-- [Getting started](https://raw.githubusercontent.com/sijad/xph/main/packages/xph/README.md): Installation, component example, build configuration, and PHP rendering.
+- [Full documentation](https://xph.js.org/llms-full.txt): Getting started, the syntax reference, the JavaScript, PHP, Rust and Go guides and the WordPress guide in one file.
+- [Getting started](https://raw.githubusercontent.com/sijad/xph/main/packages/xph/README.md): Installation, component example, and tooling.
 - [Syntax reference](https://raw.githubusercontent.com/sijad/xph/main/docs/reference.md): Component data, expressions, control flow, composition, styles, and scripts.
+- [JavaScript guide](https://raw.githubusercontent.com/sijad/xph/main/docs/js.md): JavaScript target setup, rendering, and server blocks in TypeScript.
+- [PHP guide](https://raw.githubusercontent.com/sijad/xph/main/docs/php.md): PHP target setup, rendering, server blocks, type mapping, and language server options.
 - [Rust guide](https://raw.githubusercontent.com/sijad/xph/main/docs/rust.md): Rust target setup, `build.rs`, rendering, server blocks, and type mapping.
 - [Go guide](https://raw.githubusercontent.com/sijad/xph/main/docs/go.md): Go target setup, `go generate`, rendering, server blocks, type mapping, and Laravel Go.
-- [JavaScript guide](https://raw.githubusercontent.com/sijad/xph/main/docs/js.md): JavaScript target setup, rendering, and server blocks in TypeScript.
 - [Website](https://xph.js.org/): Project overview, getting started, syntax reference, and integrations.
 
 ## Integrations

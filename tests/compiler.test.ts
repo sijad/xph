@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { compile, build, position, byteOffset, analyzePHP } from '../packages/xph/src/index.js';
+import { compile, build, extractServerScript } from './fixtures/php.js';
+import { position, byteOffset, analyzePHP } from '../packages/xph/src/index.js';
 import type { ScopedStyleStrategy } from '../packages/xph/src/types.js';
-import { extractServerScript } from '../packages/xph/src/source.js';
 import { phpLiteral } from '../packages/xph/src/contracts.js';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -452,7 +452,7 @@ import { fields } from './fields';
 	});
 	it('reports a missing PHP executable', async () => {
 		const r = await compile('<p/>');
-		const d = await analyzePHP(r, { php: '/nonexistent/php' });
+		const d = await analyzePHP(r, { php: { executable: '/nonexistent/php' } });
 		expect(d).toHaveLength(1);
 		expect(d[0].source).toBe('php');
 		expect(d[0].message).toContain('Install PHP 8.0+');
@@ -720,7 +720,7 @@ it('rejects additional server scripts at their opening tags', async () => {
 			end: source.indexOf('>', start) + 1,
 		})),
 	);
-	expect(result.php).toBe('');
+	expect(result.php).toBeUndefined();
 });
 
 it('uses the Server result without runtime validation', async () => {

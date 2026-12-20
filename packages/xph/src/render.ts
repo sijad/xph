@@ -48,9 +48,9 @@ async function runNative(
 	try {
 		const outDir = join(directory, basename(projectOutDir));
 		// Debug output locates runtime errors in the component.
-		const built = await build({ ...config, outDir, debug: true }, { skipPhpCheck: true });
+		const built = await build({ ...config, outDir, debug: true });
 		signal?.throwIfAborted();
-		const diagnostics = built.diagnostics.filter((d) => d.code !== 'php-check-skipped');
+		const { diagnostics } = built;
 		if (diagnostics.some((d) => d.severity === 'error')) return { diagnostics };
 		const output = await runner.run({
 			config,

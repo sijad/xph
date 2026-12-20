@@ -1,9 +1,10 @@
 import { expect, it } from 'vitest';
+import { build, compile } from './fixtures/php.js';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { build, compile, position } from '../packages/xph/src/index.js';
+import { position } from '../packages/xph/src/index.js';
 
 async function failure(source: string, expression: string, inline = false) {
 	const result = await compile(source, { filename: '/private/app/UserCard.xph', debug: true });

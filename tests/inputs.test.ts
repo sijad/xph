@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, writeFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { createBuilder } from '../packages/xph/src/build.js';
+import { createBuilder } from './fixtures/php.js';
 
 it('reports imported files and recompiles cached components when one changes', async () => {
 	const root = await realpath(await mkdtemp(join(tmpdir(), 'xph-inputs-')));
@@ -35,7 +35,7 @@ const heading = title + suffix;
 <script>import { greet } from '../client.ts'; greet();</script>`,
 		);
 		const build = createBuilder({ root });
-		const first = await build({ skipPhpCheck: true, write: false });
+		const first = await build({ write: false });
 		expect(first.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
 		expect(first.inputs.sort()).toEqual(
 			['client.ts', 'labels.ts', 'types.ts'].map((file) => join(root, file)),
@@ -43,13 +43,12 @@ const heading = title + suffix;
 		expect(first.components.get(join(root, 'src/Page.xph'))!.php).toContain('First!');
 		await writeFile(join(root, 'labels.ts'), "export const title = 'Second';");
 		const second = await build({
-			skipPhpCheck: true,
 			write: false,
 			changed: [join(root, 'labels.ts')],
 		});
 		expect(second.compiled).toBe(1);
 		expect(second.components.get(join(root, 'src/Page.xph'))!.php).toContain('Second!');
-		const third = await build({ skipPhpCheck: true, write: false, changed: [] });
+		const third = await build({ write: false, changed: [] });
 		expect(third.compiled).toBe(0);
 	} finally {
 		await rm(root, { recursive: true, force: true });

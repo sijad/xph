@@ -10,7 +10,7 @@ export class PHPClient extends ProxyClient {
 		_source: string,
 		result: CompileResult,
 	): Promise<VirtualDocument> {
-		return { uri: uri + '.php', code: result.php, mappings: result.mappings };
+		return { uri: uri + '.php', code: result.php ?? '', mappings: result.mappings };
 	}
 	protected watches(uri: string) {
 		return uri.endsWith('.php');

@@ -158,6 +158,7 @@ try {
 	const jsCompilation = {};
 	for (const fixture of fixtures) {
 		const options = {
+			target: 'php',
 			debug: false,
 			filename: resolve(directory, `${fixture.name}.xph`),
 		};

@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { LanguageServer, build } from './fixtures/php.js';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { goOverlay } from '../packages/language-server/src/go.js';
-import { LanguageServer } from '../packages/language-server/src/index.js';
-import { build } from '../packages/xph/src/index.js';
 import { position } from '../packages/xph/src/source.js';
 
 const hasGo = spawnSync('go', ['version']).status === 0;

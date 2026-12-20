@@ -1,9 +1,10 @@
 import { expect, it } from 'vitest';
+import { build, compile } from './fixtures/php.js';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { build, compile, type CompileOptions } from '../packages/xph/src/index.js';
+import { type CompileOptions } from '../packages/xph/src/index.js';
 import { staticAttribute } from '../packages/xph/src/static-html.js';
 
 function php(code: string): any {

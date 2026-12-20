@@ -22,20 +22,23 @@ The extension launches `xph lsp`. Set `xph.executable` to your local CLI when xp
 }
 ```
 
-Node.js must be available on the extension host's PATH. For native PHP diagnostics, install PHP 8.0+ and configure its executable in `xph.config.ts`.
+Node.js must be available on the extension host's PATH. Syntax errors in PHP, Rust and Go server blocks come from `php` (8.0+), `rustfmt` and `gofmt` on that PATH; without the tool, xph shows a warning instead. To use another PHP, set `php.executable` in `xph.config.ts`.
 
 Startup errors appear in **View → Output → xph**.
 
 PHP formatting, completion, hover, go-to-definition and semantic diagnostics inside server blocks use an optional PHP language server. If the PHP Intelephense VS Code extension is installed, xph automatically uses its bundled server and your `intelephense` settings. No separate global installation is needed. xph starts its own stdio process for virtual PHP documents; it does not attach to the other extension’s running client.
 
-For another backend or an explicit executable, configure `phpLanguageServer` in `xph.config.ts`. Project configuration takes precedence over automatic detection:
+For another backend or an explicit executable, configure `php.languageServer` in `xph.config.ts`. Project configuration takes precedence over automatic detection:
 
 ```ts
 export default {
+	target: 'php',
 	srcDir: 'src',
-	phpLanguageServer: {
-		command: 'intelephense',
-		args: ['--stdio'],
+	php: {
+		languageServer: {
+			command: 'intelephense',
+			args: ['--stdio'],
+		},
 	},
 };
 ```

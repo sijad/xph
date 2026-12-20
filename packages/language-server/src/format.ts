@@ -20,7 +20,7 @@ export async function formatComponent(
 	filename: string,
 	options: { tabSize: number; insertSpaces: boolean },
 	log: (message: string) => void = () => {},
-	target?: Target,
+	target: Target,
 ) {
 	const prettierPath = resolveProjectPackage('prettier', filename);
 	const xphPlugin = xphPluginEntry(filename);
@@ -29,7 +29,7 @@ export async function formatComponent(
 		: resolveProjectPackage('prettier-plugin-astro', filename);
 	if (!prettierPath || (!xphPlugin && !astroPath)) {
 		log(
-			'Component formatting requires project dependencies: prettier (3+) and prettier-plugin-xph. PHP formatting remains available.',
+			'Component formatting requires project dependencies: prettier (3+) and prettier-plugin-xph. Server blocks can still be formatted.',
 		);
 		return source;
 	}
@@ -68,12 +68,12 @@ export async function formatComponent(
 			parser: 'xph',
 			plugins: [...base.plugins!, pathToFileURL(xphPlugin).href],
 			// The editor knows the project's target; the plugin would read the config.
-			...(target ? { xphTarget: target } : {}),
+			xphTarget: target,
 		} as Options);
 
 	const astroModule = await import(pathToFileURL(astroPath!).href);
 	const astro: Plugin = astroModule.default ?? astroModule;
-	let prefix = 'xph-php-format';
+	let prefix = 'xph-server-format';
 	while (source.includes(prefix)) prefix += 'x';
 	let masked = source;
 	for (let i = blocks.length - 1; i >= 0; i--) {
@@ -93,11 +93,11 @@ export async function formatComponent(
 			},
 		],
 	});
-	// Restore every PHP block exactly once; never risk emitting a placeholder into source.
+	// Restore every server block exactly once; never risk emitting a placeholder into source.
 	for (let i = 0; i < blocks.length; i++) {
 		const marker = `<div data-${prefix}="${i}"></div>`;
 		if (formatted.split(marker).length !== 2)
-			throw new Error('Astro formatter did not preserve a PHP block.');
+			throw new Error('Astro formatter did not preserve a server block.');
 		const block = blocks[i];
 		formatted = formatted.replace(marker, () => source.slice(block.start, block.end));
 	}

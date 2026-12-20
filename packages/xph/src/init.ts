@@ -201,7 +201,7 @@ export async function updateAgents(directory: string, config: Config): Promise<S
 	const current = existsSync(file) ? agentsBlock(readFileSync(file, 'utf8'))?.content : undefined;
 	const { guide } = targetOf(config.target);
 	const options: AgentsGuideOptions = {
-		target: config.target ?? 'php',
+		target: config.target,
 		cli: current && /`npx (\S+) check`/.exec(current)?.[1],
 		srcDir: config.srcDir ?? 'src',
 		output:
@@ -219,8 +219,8 @@ export async function updateAgents(directory: string, config: Config): Promise<S
 }
 
 export interface InitOptions {
-	/** A template name, a local directory, or `github:owner/repo/path#ref`. Defaults to php. */
-	template?: string;
+	/** A template name, a local directory, or `github:owner/repo/path#ref`. */
+	template: string;
 	/**
 	 * Asked before init changes files that already exist, such as adding routes; resolve true to
 	 * make the changes. Without it, or when it resolves false, init prints them as next steps.
@@ -245,8 +245,8 @@ export interface InitResult extends ScaffoldResult {
 }
 
 /** Create a project from a template, or add xph to an existing one, in `directory`. */
-export async function init(directory: string, options: InitOptions = {}): Promise<InitResult> {
-	const { manifest, files, source } = await loadTemplate(options.template ?? 'php', xphVersion());
+export async function init(directory: string, options: InitOptions): Promise<InitResult> {
+	const { manifest, files, source } = await loadTemplate(options.template, xphVersion());
 	const name = packageName(directory);
 	const title = name.replace(/[-_.]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 	const project: Record<string, string> = {};

@@ -10,9 +10,15 @@ const { compile, build } = await import(pathToFileURL(entry).href);
 const result =
 	operation === 'compile'
 		? await compile(await readFile(`${root}/src/Label.xph`, 'utf8'), {
+				target: 'php',
 				filename: `${root}/src/Label.xph`,
 			})
-		: await build({ root, debug: false, php: process.env.PHP ?? 'php' });
+		: await build({
+				root,
+				target: 'php',
+				debug: false,
+				php: { executable: process.env.PHP ?? 'php' },
+			});
 if (result.diagnostics.some((d) => d.severity === 'error'))
 	throw new Error(JSON.stringify(result.diagnostics));
 console.log(JSON.stringify({ php: process.env.PHP ?? 'php', node: process.version }));

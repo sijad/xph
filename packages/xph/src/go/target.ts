@@ -1,6 +1,8 @@
 import { basename } from 'node:path';
+import { mapServerBlock } from '../syntax.js';
 import type { TargetBackend } from '../target.js';
 import { writeGo } from './build.js';
+import { goCheck } from './check.js';
 import { emitGo } from './emit.js';
 import { GoExpressions } from './expressions.js';
 import { GoLowering } from './lower.js';
@@ -8,8 +10,8 @@ import { goRunner } from './runner.js';
 import { goServerBlock } from './server-block.js';
 
 /**
- * Components as one Go package, by default `views`. Generated code is checked by the Go
- * compiler when the application builds, so this target has no check of its own.
+ * Components as one Go package, by default `views`. Generated code is compiled with
+ * the application, so xph only checks the syntax of server blocks.
  */
 export const go: TargetBackend<GoExpressions, GoLowering> = {
 	name: 'go',
@@ -26,9 +28,11 @@ export const go: TargetBackend<GoExpressions, GoLowering> = {
 	emit(ctx, ir, lowering, expressions, block) {
 		const id = ctx.options.scopeId ?? basename(ctx.filename).replace(/\.xph$/, '');
 		const code = emitGo(ctx, ir, lowering, expressions, block, id);
+		mapServerBlock(ctx.result, code, block, '//line ');
 		ctx.result.go = { code, types: [...expressions.types.defs.values()] };
 	},
 	output: (result) => result.go?.code ?? '',
+	check: goCheck,
 	runner: goRunner,
 	write: writeGo,
 };

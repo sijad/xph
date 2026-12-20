@@ -4,5 +4,7 @@ import type { Config } from './types.js';
 export declare function start(
 	input?: NodeJS.ReadableStream,
 	output?: NodeJS.WritableStream,
-	config?: Config,
+	config?: Partial<Config>,
+	/** Why `config` has no target, shown in components. */
+	problem?: string,
 ): void;

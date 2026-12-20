@@ -2,8 +2,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { build, createBuilder } from '../packages/xph/src/build.js';
-import { compile } from '../packages/xph/src/index.js';
+import { build, createBuilder, compile } from './fixtures/php.js';
 
 // A build type-checks the components it compiles in one TypeScript program; each component
 // must still see only its own declarations and imports, as a standalone compile does.

@@ -1,9 +1,8 @@
 import { it, expect } from 'vitest';
+import { compile, createBuilder } from './fixtures/php.js';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { compile } from '../packages/xph/src/compiler.js';
-import { createBuilder } from '../packages/xph/src/build.js';
 
 it.each(['cjs', 'mjs'])(
 	'loads project postcss.config.%s after scoping and skips inline styles',
@@ -105,7 +104,7 @@ it('runs PostCSS again for unchanged components on rebuild', async () => {
 		const build = createBuilder({ root });
 		for (const color of ['red', 'purple']) {
 			await writeFile(join(root, 'color.txt'), color);
-			const result = await build({ write: false, skipPhpCheck: true });
+			const result = await build({ write: false });
 			expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
 			expect(result.components.get(join(root, 'src/Page.xph'))!.assets[0].content).toContain(color);
 		}

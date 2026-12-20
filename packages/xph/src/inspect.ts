@@ -25,7 +25,7 @@ export interface ComponentInfo {
 export async function inspectComponents(
 	config: Config,
 ): Promise<{ components: ComponentInfo[]; diagnostics: Diagnostic[] }> {
-	const result = await build(config, { write: false, skipPhpCheck: true });
+	const result = await build(config, { write: false });
 	const root = resolve(config.root ?? '.');
 	const srcDir = resolve(root, config.srcDir ?? 'src');
 	const name = (file: string) =>
@@ -45,9 +45,7 @@ export async function inspectComponents(
 			info.server = typeScriptType(component.server);
 		return info;
 	});
-	// Listing does not validate PHP syntax, so its skip notice is noise.
-	const diagnostics = result.diagnostics.filter((d) => d.code !== 'php-check-skipped');
-	return { components, diagnostics };
+	return { components, diagnostics: result.diagnostics };
 }
 
 function slotNames(component: CompileResult, source: string): string[] {

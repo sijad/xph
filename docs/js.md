@@ -1,8 +1,8 @@
 # JavaScript target
 
-xph can compile components to JavaScript instead of PHP. Each component becomes an ES module
+xph compiles components to JavaScript. Each component becomes an ES module
 with type declarations, and server blocks are written in TypeScript or JavaScript. Templates,
-scoped CSS and browser scripts work the same as on the PHP target and render the same HTML.
+scoped CSS and browser scripts work the same as on the other targets and render the same HTML.
 
 ## Setup
 
@@ -146,11 +146,11 @@ Install `@types/node` to use Node.js modules. Without it, xph warns and leaves t
 `xph lsp` completes, describes and navigates code in server blocks, reports its type errors
 and offers quick fixes. It needs no other language server. Server blocks are not formatted.
 
-## Differences from PHP
+## Differences from other targets
 
 Templates accept the same expressions and render the same HTML on all targets. The differences:
 
 - Rendering is asynchronous.
 - A `Server` contract needs a server block that returns it.
-- TypeScript checks props where you call `render`. Like PHP, nothing checks them at run time, so
+- TypeScript checks props where you call `render`. Nothing checks them at run time, so
   validate data from requests first.

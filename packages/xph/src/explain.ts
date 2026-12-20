@@ -326,7 +326,7 @@ const rules: Rule[] = [
 	// Build.
 	{ code: 'asset', match: /^Asset: / },
 	{ code: 'postcss', match: /^PostCSS: / },
-	{ code: 'php-check-skipped', match: /^PHP syntax validation skipped/ },
+	{ code: 'syntax-not-checked', match: /was not found, so the syntax/ },
 ];
 
 /** The rule for a diagnostic: TypeScript's by code, others by message. */

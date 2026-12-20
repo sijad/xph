@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { LanguageServer, build } from './fixtures/php.js';
 import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { LanguageServer } from '../packages/language-server/src/index.js';
 import { generatedFiles } from '../packages/language-server/src/rust.js';
-import { build } from '../packages/xph/src/index.js';
 import { position } from '../packages/xph/src/source.js';
 
 const PATH = [process.env.PATH, join(homedir(), '.cargo', 'bin'), '/opt/homebrew/opt/rustup/bin']

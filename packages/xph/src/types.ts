@@ -7,7 +7,7 @@ export interface Diagnostic {
 	severity: 'error' | 'warning';
 	start: number;
 	end: number;
-	source: 'xph' | 'typescript' | 'php';
+	source: 'xph' | 'typescript' | 'php' | 'rust' | 'go';
 	filename?: string;
 	/** A stable identifier, such as `TS2304` or `unsupported-directive`. */
 	code?: string;
@@ -52,6 +52,13 @@ export interface LanguageServerOptions {
 	initializationOptions?: Record<string, unknown>;
 	settings?: Record<string, unknown>;
 }
+/** Options of the PHP target. */
+export interface PhpOptions {
+	/** The PHP that checks generated code and runs `xph render`. Defaults to `php` on PATH. */
+	executable?: string;
+	/** Proxy a PHP language server for server blocks in xph lsp, for example Intelephense over stdio. */
+	languageServer?: LanguageServerOptions;
+}
 /** Options of the Rust target. */
 export interface RustOptions {
 	/**
@@ -76,16 +83,14 @@ export interface GoOptions {
 	languageServer?: LanguageServerOptions;
 }
 export interface CompileOptions {
-	/** The output language. Defaults to php. */
-	target?: Target;
+	/** The output language. */
+	target: Target;
 	/** Internal: compile with this backend instead of the target's own. */
 	backend?: TargetBackend;
 	/** Rust target options. */
 	rust?: RustOptions;
 	/** Go target options. */
 	go?: GoOptions;
-	/** Omit compiler-generated PHPDoc. Defaults to false. */
-	compactPHP?: boolean;
 	/** Include opt-in runtime diagnostic instrumentation. Defaults to false. */
 	debug?: boolean;
 	/** Collapse static HTML whitespace at compile time. Defaults to true. */
@@ -104,8 +109,10 @@ export interface CompileOptions {
 }
 export interface CompileResult {
 	renderless?: boolean;
-	/** The PHP component; empty for the other targets. */
-	php: string;
+	/** The component has a `<script is:server>` block. */
+	hasServerBlock?: boolean;
+	/** The PHP component. */
+	php?: string;
 	/** The Rust component module and the shared types it uses, before linking. */
 	rust?: { code: string; types: TypeDef[] };
 	/** The Go component file and the shared types it uses, before linking. */
@@ -163,14 +170,14 @@ export type IR =
 	  }
 	| { kind: 'slot'; name?: string; children: IR[]; start: number; end: number };
 export interface Config {
-	/** The output language: php (default), rust, go or js. */
-	target?: Target;
+	/** The output language: php, rust, go or js. */
+	target: Target;
+	/** PHP target options. */
+	php?: PhpOptions;
 	/** Rust target options. */
 	rust?: RustOptions;
 	/** Go target options. */
 	go?: GoOptions;
-	/** Omit compiler-generated PHPDoc. WordPress defaults to true. */
-	compactPHP?: boolean;
 	/** Include opt-in runtime diagnostic instrumentation. Defaults to false. */
 	debug?: boolean;
 	/** Collapse static HTML whitespace at compile time. Defaults to true. */
@@ -182,7 +189,4 @@ export interface Config {
 	outDir?: string;
 	root?: string;
 	assetBase?: string;
-	php?: string;
-	/** Optional PHP language server, for example Intelephense over stdio. */
-	phpLanguageServer?: LanguageServerOptions;
 }

@@ -41,7 +41,7 @@ if (tickerTrack) {
 	document.fonts.ready.then(fillTicker);
 }
 
-// PHP/Rust/Go/JS switch: show one server language across the page and remember it.
+// JS/PHP/Rust/Go switch: show one server language across the page and remember it.
 const targetButtons = document.querySelectorAll('[data-target-choice]');
 const showTarget = (target) => {
 	document.documentElement.dataset.target = target;
@@ -49,10 +49,10 @@ const showTarget = (target) => {
 		button.setAttribute('aria-pressed', String(button.dataset.targetChoice === target));
 	}
 };
-const targets = ['php', 'rust', 'go', 'js'];
+const targets = ['js', 'php', 'rust', 'go'];
 const initialTarget = targets.includes(document.documentElement.dataset.target)
 	? document.documentElement.dataset.target
-	: 'php';
+	: 'js';
 showTarget(initialTarget);
 for (const button of targetButtons) {
 	button.addEventListener('click', () => {
@@ -69,11 +69,15 @@ for (const button of targetButtons) {
 // Starter picker: show one way to set up xph. Starters of other languages also switch the page's language.
 const templateButtons = document.querySelectorAll('[data-template-choice]');
 const templateTargets = {
+	js: 'js',
+	php: 'php',
+	laravel: 'php',
+	'wordpress-theme': 'php',
+	'wordpress-blocks': 'php',
 	rust: 'rust',
 	'laravel-rust': 'rust',
 	go: 'go',
 	'laravel-go': 'go',
-	js: 'js',
 };
 const showTemplate = (template) => {
 	for (const button of templateButtons)
@@ -86,8 +90,8 @@ for (const button of templateButtons) {
 	button.addEventListener('click', () => {
 		const template = button.dataset.templateChoice;
 		showTemplate(template);
-		if (template === 'manual') return;
-		const target = templateTargets[template] ?? 'php';
+		const target = templateTargets[template];
+		if (!target) return;
 		showTarget(target);
 		try {
 			localStorage.setItem('xph-target', target);

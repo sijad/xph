@@ -59,7 +59,7 @@ export class DiagnosticsWorker {
 				this.worker?.postMessage({ cancel: id });
 				reject(new Error('Diagnostics cancelled'));
 				if (!this.pending.size) {
-					// Give the worker time to abort any running PHP check before teardown.
+					// Give the worker time to abort any running check before teardown.
 					this.idle = setTimeout(() => this.dispose(), 1000);
 					this.idle.unref();
 				}

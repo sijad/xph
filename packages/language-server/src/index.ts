@@ -75,7 +75,7 @@ function moveDiagnostics(items: any[], before: string, after: string) {
 
 export class LanguageServer {
 	documents = new Map<string, Document>();
-	config: Config = { srcDir: 'src' };
+	config: Partial<Config> = { srcDir: 'src' };
 	private serverClient?: ServerLanguageClient;
 	private rootUri?: string;
 	private formatting = 0;
@@ -98,7 +98,7 @@ export class LanguageServer {
 					root: this.config.root,
 					php: this.config.php,
 					debug: this.config.debug,
-					target: this.config.target,
+					target: targetOf(this.config.target).name,
 					rust: this.config.rust,
 					go: this.config.go,
 				},
@@ -154,7 +154,8 @@ export class LanguageServer {
 	}
 	/** The target's server-block language server, started on first use; undefined without one. */
 	private languageClient() {
-		return (this.serverClient ??= serverLanguage(this.config).client(this.config, {
+		const config = { ...this.config, target: targetOf(this.config.target).name };
+		return (this.serverClient ??= serverLanguage(config).client(config, {
 			rootUri: this.rootUri ?? pathToFileURL(this.config.root ?? process.cwd()).href,
 			diagnostics: (uri, version, items) => {
 				const doc = this.documents.get(uri);
@@ -168,13 +169,32 @@ export class LanguageServer {
 	}
 	constructor(
 		readonly send: (message: unknown) => void,
-		config: Config = { srcDir: 'src' },
+		config: Partial<Config> = { srcDir: 'src' },
+		private readonly problem = "Set `target` in xph.config.ts to 'js', 'php', 'rust' or 'go'.",
 	) {
 		this.config = config;
 	}
+	/** Say why a component gets no analysis: without a target, its language is unknown. */
+	private publishProblem(uri: string) {
+		this.send({
+			jsonrpc: '2.0',
+			method: 'textDocument/publishDiagnostics',
+			params: {
+				uri,
+				diagnostics: [
+					{
+						range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
+						severity: 1,
+						source: 'xph',
+						message: this.problem,
+					},
+				],
+			},
+		});
+	}
 	private async component(uri: string, source: string, recover = false): Promise<CompileResult> {
 		const filename = fileURLToPath(uri);
-		const target = this.config.target;
+		const target = targetOf(this.config.target).name;
 		const first = await compile(source, { filename, contractsOnly: true, recover, target });
 		// Usage is checked against each import's contract, which a contracts-only compile
 		// provides; the import's own template and imports are irrelevant here.
@@ -390,14 +410,14 @@ export class LanguageServer {
 							...options
 						} = params.initializationOptions ?? {};
 						this.config = { ...this.config, ...options };
-						this.config.phpLanguageServer ??= phpLanguageServerFallback;
-						// Only a Rust project starts it: the server-language table picks by target.
+						// Only a project of its target starts each one: the server-language table picks by target.
+						if (phpLanguageServerFallback && !this.config.php?.languageServer)
+							this.config.php = { ...this.config.php, languageServer: phpLanguageServerFallback };
 						if (rustLanguageServerFallback && !this.config.rust?.languageServer)
 							this.config.rust = {
 								...this.config.rust,
 								languageServer: rustLanguageServerFallback,
 							};
-						// Likewise, only a Go project starts gopls.
 						if (goLanguageServerFallback && !this.config.go?.languageServer)
 							this.config.go = { ...this.config.go, languageServer: goLanguageServerFallback };
 					}
@@ -435,10 +455,18 @@ export class LanguageServer {
 				case 'textDocument/didOpen': {
 					const d = params.textDocument;
 					this.documents.set(d.uri, { text: d.text, version: d.version });
-					// Load optional formatter modules and start PHP before the first save.
-					void formatComponent('', fileURLToPath(d.uri), { tabSize: 2, insertSpaces: true }).catch(
-						() => {},
-					);
+					if (!this.config.target) {
+						this.publishProblem(d.uri);
+						return;
+					}
+					// Load optional formatter modules and start the server language before the first save.
+					void formatComponent(
+						'',
+						fileURLToPath(d.uri),
+						{ tabSize: 2, insertSpaces: true },
+						undefined,
+						this.config.target,
+					).catch(() => {});
 					if (extractServerScript(d.text, this.serverBlock).blocks.length)
 						void this.languageClient()
 							?.start()
@@ -448,6 +476,11 @@ export class LanguageServer {
 				}
 				case 'textDocument/didChange': {
 					const d = this.documents.get(params.textDocument.uri);
+					if (d && !this.config.target) {
+						d.text = params.contentChanges.at(-1).text;
+						d.version = params.textDocument.version;
+						return;
+					}
 					if (d) {
 						const text = params.contentChanges.at(-1).text;
 						// Remove diagnostics on edited text immediately, and move unaffected
@@ -466,6 +499,7 @@ export class LanguageServer {
 					return;
 				}
 				case 'workspace/didChangeWatchedFiles':
+					if (!this.config.target) return;
 					// The server-block language server runs under xph, so it only hears of file changes from here.
 					this.serverClient?.filesChanged(params.changes);
 					// Components, imported TypeScript (such as ACF group types) and PHP the native
@@ -530,7 +564,8 @@ export class LanguageServer {
 	async query(method: string, params: any) {
 		const uri = params.textDocument.uri,
 			doc = this.documents.get(uri);
-		if (!doc) return null;
+		if (!doc || !this.config.target) return null;
+		const target = this.config.target;
 		if (method === 'textDocument/formatting') {
 			this.formatting++;
 			try {
@@ -538,7 +573,7 @@ export class LanguageServer {
 					source = doc.text;
 				const blocks = extractServerScript(source, this.serverBlock).blocks;
 				const client = blocks.length ? this.languageClient() : undefined;
-				const unavailable = serverLanguage(this.config).unavailable;
+				const unavailable = serverLanguage({ ...this.config, target }).unavailable;
 				if (blocks.length && !client && unavailable)
 					this.send({
 						jsonrpc: '2.0',
@@ -563,7 +598,7 @@ export class LanguageServer {
 							method: 'window/logMessage',
 							params: { type: 3, message },
 						}),
-					targetOf(this.config.target).name,
+					target,
 				);
 				if (doc.version !== version || this.documents.get(uri) !== doc || text === source)
 					return [];
@@ -575,7 +610,7 @@ export class LanguageServer {
 				];
 			} catch (error) {
 				// Incomplete markup is normal while editing. Leave the entire buffer
-				// untouched, including any PHP edits computed before Astro parsing.
+				// untouched, including any server-block edits computed before Astro parsing.
 				if (error instanceof FormattingSyntaxError) return [];
 				throw error;
 			} finally {
@@ -894,12 +929,17 @@ if (workerData?.xphDiagnostics) LanguageServer.runDiagnosticsWorker();
 export function start(
 	input: NodeJS.ReadableStream = process.stdin,
 	output: NodeJS.WritableStream = process.stdout,
-	config: Config = { srcDir: 'src' },
+	config: Partial<Config> = { srcDir: 'src' },
+	problem?: string,
 ) {
-	const server = new LanguageServer((message) => {
-		const body = JSON.stringify(message);
-		output.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
-	}, config);
+	const server = new LanguageServer(
+		(message) => {
+			const body = JSON.stringify(message);
+			output.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+		},
+		config,
+		problem,
+	);
 	let buffer = Buffer.alloc(0);
 	input.on('data', (chunk: Buffer) => {
 		buffer = Buffer.concat([buffer, chunk]);

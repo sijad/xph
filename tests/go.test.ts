@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { build, compile } from './fixtures/php.js';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { build, compile, linkGo } from '../packages/xph/src/index.js';
+import { linkGo } from '../packages/xph/src/index.js';
 import { componentName } from '../packages/xph/src/go/types.js';
 import { cases, servers, shared, svg } from './fixtures/parity.js';
 
@@ -219,7 +220,7 @@ describe('Go target compilation', () => {
 			'---\nexport interface Props { title: string; size?: number }\n---\n<h1 class="t">{props.title}</h1>',
 		);
 		expect(result.diagnostics).toEqual([]);
-		expect(result.php).toBe('');
+		expect(result.php).toBeUndefined();
 		const code = linkGo([{ id: 'Card', result }]).get('card.xph.go')!;
 		expect(code).toContain('type CardProps struct {');
 		expect(code).toContain('\tSize *float64 `json:"size,omitempty"`');

@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { build, compile } from './fixtures/php.js';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
-import { build, compile, linkRust } from '../packages/xph/src/index.js';
+import { linkRust } from '../packages/xph/src/index.js';
 import { componentStruct, moduleName } from '../packages/xph/src/rust/types.js';
 import { cases, servers, shared, svg } from './fixtures/parity.js';
 
@@ -268,7 +269,7 @@ describe('Rust target compilation', () => {
 			'---\nexport interface Props { title: string; size?: number }\n---\n<h1 class="t">{props.title}</h1>',
 		);
 		expect(result.diagnostics).toEqual([]);
-		expect(result.php).toBe('');
+		expect(result.php).toBeUndefined();
 		expect(result.rust!.code).toContain('pub struct Props {');
 		expect(result.rust!.code).toContain('pub size: Option<f64>,');
 		expect(result.rust!.code).toContain('out.raw("<h1 class=\\"t\\">");');

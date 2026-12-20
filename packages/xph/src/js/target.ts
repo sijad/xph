@@ -27,7 +27,6 @@ export const js: TargetBackend<JsExpressions, JsLowering> = {
 	check: {
 		one: async (result) => checkServerBlocks([result])[0],
 		all: async (results, _config, inputs) => checkServerBlocks(results, inputs),
-		skipped: () => undefined,
 		readsProject: true,
 	},
 	runner: jsRunner,

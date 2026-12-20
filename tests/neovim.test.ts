@@ -18,6 +18,7 @@ it.skipIf(!hasNeovim)(
 	async () => {
 		const root = await mkdtemp(join(tmpdir(), 'xph-neovim-php-'));
 		try {
+			await writeFile(join(root, 'xph.config.ts'), "export default { target: 'php' };");
 			await writeFile(
 				join(root, 'Page.xph'),
 				'<script is:server>\n$local=1;\nreturn [];\n</script>',
@@ -63,7 +64,7 @@ it.skipIf(!hasNeovim)('supports Neovim highlighting and the real CLI language se
 	try {
 		await writeFile(
 			join(root, 'xph.config.ts'),
-			'export default { srcDir: "src", php: "/missing/xph-test-php" };',
+			'export default { target: "php", srcDir: "src", php: { executable: "/missing/xph-test-php" } };',
 		);
 		await writeFile(
 			join(root, 'Page.xph'),

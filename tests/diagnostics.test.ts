@@ -1,9 +1,9 @@
 import { it, expect } from 'vitest';
+import { LanguageServer } from './fixtures/php.js';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { LanguageServer } from '../packages/language-server/src/index.js';
 import { DiagnosticsWorker } from '../packages/language-server/src/diagnostics.js';
 
 const entry = new URL(

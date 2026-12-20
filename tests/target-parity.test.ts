@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { compile } from '../packages/xph/src/index.js';
+import { compile } from './fixtures/php.js';
 
 /** xph diagnostics of a component compiled for one target. */
 async function messages(source: string, target: 'php' | 'rust' | 'go' | 'js') {

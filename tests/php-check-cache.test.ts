@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect, it } from 'vitest';
-import { build } from '../packages/xph/src/build.js';
+import { build } from './fixtures/php.js';
 
 it('remembers clean PHP checks across separate builds, never failed ones', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'xph-php-cache-'));
@@ -19,7 +19,7 @@ it('remembers clean PHP checks across separate builds, never failed ones', async
 		await chmod(join(root, 'php-wrapper'), 0o755);
 		const checks = async () =>
 			existsSync(join(root, 'checks')) ? await readFile(join(root, 'checks'), 'utf8') : '';
-		const config = { root, php: './php-wrapper' };
+		const config = { root, php: { executable: './php-wrapper' } };
 
 		expect((await build(config)).diagnostics).toEqual([]);
 		expect(await checks()).toBe('x');

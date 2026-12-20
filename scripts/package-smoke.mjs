@@ -51,6 +51,7 @@ try {
 	});
 	if (
 		!docs.includes('## Differences from Astro') ||
+		!docs.includes('# PHP target') ||
 		!docs.includes('# Rust target') ||
 		!docs.includes('# Go target') ||
 		!docs.includes('# JavaScript target')
@@ -85,7 +86,7 @@ for (const name of ['xph', 'xph-wordpress']) {
   if (typeof dev !== 'function') throw new Error('Packed ' + name + ' is missing the bundled dev server');
 }
 const { LanguageServer } = await import('./node_modules/xph/dist/lsp.js');
-const server = new LanguageServer(() => {});
+const server = new LanguageServer(() => {}, { target: 'js' });
 const uri = 'file:///xph-package-smoke.xph';
 server.documents.set(uri, { text: '<input ', version: 1 });
 const completions = await server.query('textDocument/completion', {

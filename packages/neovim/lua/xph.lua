@@ -1,15 +1,14 @@
 local M = {}
 
----The project's `target` from xph.config.ts; 'php' when unset or unreadable.
----A literal read: a computed target falls back to 'php'.
+---The project's `target` from xph.config.ts, read as a literal: nil when computed or unreadable.
 ---@param root string
----@return string
+---@return string?
 local function target(root)
   local ok, lines = pcall(vim.fn.readfile, root .. '/xph.config.ts')
   if not ok then
-    return 'php'
+    return nil
   end
-  return table.concat(lines, '\n'):match('[{,%s]target%s*:%s*[\'"`](%w+)[\'"`]') or 'php'
+  return table.concat(lines, '\n'):match('[{,%s]target%s*:%s*[\'"`](%w+)[\'"`]')
 end
 
 ---Enable the xph language server. Requires Neovim 0.11+ and xph on PATH.
@@ -34,7 +33,7 @@ function M.setup(opts)
     local root = config_root
       or vim.fs.root(bufnr, { 'package.json', '.git' })
       or vim.fs.dirname(vim.api.nvim_buf_get_name(bufnr))
-    vim.b[bufnr].xph_target = config_root and target(config_root) or 'php'
+    vim.b[bufnr].xph_target = config_root and target(config_root) or nil
     if opts.treesitter then
       require('xph.treesitter').start(bufnr)
     end
@@ -45,18 +44,17 @@ function M.setup(opts)
       -- The CLI loads xph.config.ts relative to its working directory.
       cmd_cwd = root,
     }, lsp_opts)
-    if opts.php ~= false and not (config.init_options or {}).phpLanguageServer then
+    -- The server starts each of these only for its target, without a languageServer in xph.config.ts.
+    if opts.php ~= false and vim.b[bufnr].xph_target == 'php' then
       config.init_options = config.init_options or {}
       config.init_options.phpLanguageServerFallback = config.init_options.phpLanguageServerFallback
         or require('xph.php').detect(root)
     end
-    -- The server starts it only for a Rust target without rust.languageServer in xph.config.ts.
     if opts.rust ~= false and vim.b[bufnr].xph_target == 'rust' then
       config.init_options = config.init_options or {}
       config.init_options.rustLanguageServerFallback = config.init_options.rustLanguageServerFallback
         or require('xph.rust').detect(root)
     end
-    -- Likewise gopls, only for a Go target without go.languageServer in xph.config.ts.
     if opts.go ~= false and vim.b[bufnr].xph_target == 'go' then
       config.init_options = config.init_options or {}
       config.init_options.goLanguageServerFallback = config.init_options.goLanguageServerFallback

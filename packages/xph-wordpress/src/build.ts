@@ -19,7 +19,8 @@ import { themeFiles } from './theme.js';
 import { acfFile, acfFilename, acfInputs } from './acf-registration.js';
 import type { Attribute, BlockDefinition } from './index.js';
 
-export type Config = XphConfig;
+/** WordPress runs PHP, so that is the only target. */
+export type Config = Omit<XphConfig, 'target'> & { target?: XphConfig['target'] };
 export interface Options extends BuildOptions {
 	dev?: boolean;
 }
@@ -41,24 +42,32 @@ function attributeType(type: Contract): Attribute['type'] | undefined {
 
 /** Build only blocks and their imported XPH components. No WordPress-specific core hooks. */
 export async function build(config: Config = {}, options: Options = {}): Promise<Result> {
-	return buildProject(config, options);
+	const project = phpProject(config);
+	return buildProject(project, options, (options) => buildXph(project, options));
 }
 
 /** Reuse component compilation and PHP validation during development. */
 export function createBuilder(config: Config) {
-	const compile = createXphBuilder(config);
-	return (options: Options = {}) => buildProject(config, options, compile);
+	const project = phpProject(config);
+	const compile = createXphBuilder(project);
+	return (options: Options = {}) => buildProject(project, options, compile);
+}
+
+/** The config as xph compiles it. */
+function phpProject(config: Config): XphConfig {
+	if (config.target !== undefined && config.target !== 'php')
+		throw new Error(`WordPress needs target: 'php', not '${config.target}'.`);
+	return { ...config, target: 'php' };
 }
 
 async function buildProject(
-	config: Config,
+	config: XphConfig,
 	options: Options,
-	compile = (options: BuildOptions) => buildXph(config, options),
+	compile: (options: BuildOptions) => Promise<BuildResult>,
 ): Promise<Result> {
 	const result: Result = {
 		...(await compile({
 			...options,
-			compactPHP: options.compactPHP ?? config.compactPHP ?? true,
 			write: false,
 		})),
 		signatures: {},
@@ -108,7 +117,7 @@ async function buildProject(
 		const key = id(filename);
 		files.set(
 			'components/' + key + '.php',
-			component.php.replaceAll('\\Xph\\', '\\' + namespace + '\\'),
+			component.php!.replaceAll('\\Xph\\', '\\' + namespace + '\\'),
 		);
 		manifest[key] = {
 			file: 'components/' + key + '.php',
@@ -374,7 +383,7 @@ async function buildProject(
 			'dev.json',
 			json({ revision: randomUUID(), signatures: result.signatures, errors: [] }),
 		);
-	if (!options.skipPhpCheck && !result.diagnostics.some((d) => d.severity === 'error')) {
+	if (!result.diagnostics.some((d) => d.severity === 'error' || d.code === 'syntax-not-checked')) {
 		for (const path of [acfFilename, 'theme-functions.php']) {
 			if (!files.has(path)) continue;
 			const diagnostics = await analyzePHP({ php: String(files.get(path)), mappings: [] }, config);

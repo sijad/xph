@@ -2,8 +2,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, readdir, chmod } from 'node:fs
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, it } from 'vitest';
-import { build, createBuilder } from '../packages/xph/src/build.js';
-import { check } from '../packages/xph/src/check.js';
+import { build, createBuilder, check } from './fixtures/php.js';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer, type AddressInfo } from 'node:net';
@@ -19,7 +18,7 @@ it('detects errors beyond the first file when PHP only supports single-file lint
 		await writeFile(invalid, '<script is:server>return [;</script><p>Invalid</p>');
 		await writeFile(join(root, 'php-wrapper'), '#!/bin/sh\nexec php -l "$2"\n');
 		await chmod(join(root, 'php-wrapper'), 0o755);
-		const result = await build({ root, php: './php-wrapper' }, { write: false });
+		const result = await build({ root, php: { executable: './php-wrapper' } }, { write: false });
 		expect(result.diagnostics.filter((d) => d.source === 'php').map((d) => d.filename)).toEqual([
 			invalid,
 		]);
@@ -50,36 +49,50 @@ it('preserves output on PHP errors and recovers, replaces owned output, and resp
 		expect(await readFile(output, 'utf8')).toBe(before);
 		await writeFile(file, '<p>After</p>');
 		expect(
-			(await build({ root, php: './missing-php' })).diagnostics.some((d) =>
+			(await build({ root, php: { executable: './missing-php' } })).diagnostics.some((d) =>
 				d.message.includes('Cannot run php'),
 			),
 		).toBe(true);
 		expect(await readFile(output, 'utf8')).toBe(before);
 		await writeFile(join(root, 'php-wrapper'), '#!/bin/sh\nexec php "$@"\n');
 		await chmod(join(root, 'php-wrapper'), 0o755);
-		expect((await build({ root, php: './php-wrapper' })).diagnostics).toEqual([]);
+		expect((await build({ root, php: { executable: './php-wrapper' } })).diagnostics).toEqual([]);
 		expect((await rebuild()).diagnostics).toEqual([]);
 		expect(await readFile(output, 'utf8')).not.toBe(before);
 		expect(await readdir(join(root, 'dist/components'))).toEqual(['Page.php']);
 		expect(await readFile(join(root, 'dist/keep.txt'), 'utf8')).toBe('keep');
-		const skipped = await build({ root, php: './missing-php' }, { skipPhpCheck: true });
-		expect(skipped.diagnostics.map((d) => d.severity)).toEqual(['warning']);
-		expect((await check({ root, php: './missing-php' })).some((d) => d.severity === 'error')).toBe(
-			true,
-		);
+		const path = process.env.PATH;
+		process.env.PATH = '';
+		await writeFile(file, '<script is:server>return [];</script>');
+		try {
+			const unchecked = await build({ root });
+			expect(unchecked.diagnostics.map((d) => [d.severity, d.code])).toEqual([
+				['warning', 'syntax-not-checked'],
+			]);
+		} finally {
+			process.env.PATH = path;
+		}
+		expect(
+			(await check({ root, php: { executable: './missing-php' } })).some(
+				(d) => d.severity === 'error',
+			),
+		).toBe(true);
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}
 });
 
-it('parses CLI skip flags with default and explicit configs and rejects unsupported combinations', async () => {
+it('builds from the CLI with default and explicit configs and rejects unknown flags', async () => {
 	const root = await mkdtemp(join(tmpdir(), 'xph-cli-'));
 	try {
 		await mkdir(join(root, 'src'));
-		await writeFile(join(root, 'src/Page.xph'), '<p>Hello</p>');
+		await writeFile(
+			join(root, 'src/Page.xph'),
+			'<script is:server>return [];</script><p>Hello</p>',
+		);
 		await writeFile(
 			join(root, 'xph.config.ts'),
-			`export default { root: ${JSON.stringify(root)}, php: './missing-php' };`,
+			`export default { target: 'php', root: ${JSON.stringify(root)}, };`,
 		);
 		const cli = join(root, 'cli.mjs');
 		await bundle({
@@ -113,26 +126,23 @@ it('parses CLI skip flags with default and explicit configs and rejects unsuppor
 				}
 			};
 			const config = join(root, 'xph.config.ts');
-			expect((await invoke(['build', '--skip-php-check'])).code).toBe(0);
-			expect((await invoke(['build', config])).code).toBe(1);
-			expect((await invoke(['build', config, '--skip-php-check'])).code).toBe(0);
-			expect((await invoke(['build', '--skip-php-check', config])).code).toBe(0);
-			expect((await invoke(['check', config, '--skip-php-check'])).stderr).toContain('Usage:');
+			expect((await invoke(['build'])).code).toBe(0);
+			expect((await invoke(['build', config])).code).toBe(0);
+			expect((await invoke(['build', config, '--skip-php-check'])).stderr).toContain('Usage:');
 			expect((await invoke(['build', config, '--unknown'])).code).toBe(1);
-			const cargo = (await invoke([
-				'build',
-				config,
-				'--skip-php-check',
-				'--cargo',
-				'--out-dir=elsewhere',
-			])) as { code: number; stdout: string };
+			const cargo = (await invoke(['build', config, '--cargo', '--out-dir=elsewhere'], {
+				PATH: '',
+			})) as {
+				code: number;
+				stdout: string;
+			};
 			expect(cargo.code).toBe(0);
 			expect(cargo.stdout).toContain(`cargo::rerun-if-changed=${config}\n`);
 			expect(cargo.stdout).toContain(`cargo::rerun-if-changed=${join(root, 'src')}\n`);
 			expect(cargo.stdout).toContain(`cargo::rerun-if-changed=${join(root, 'src/Page.xph')}\n`);
 			// The CLI's own code, so upgrading or rebuilding xph reruns the build script.
 			expect(cargo.stdout).toContain(`cargo::rerun-if-changed=${dirname(localCli)}\n`);
-			expect(cargo.stdout).toMatch(/^cargo::warning=.*PHP/m);
+			expect(cargo.stdout).toMatch(/^cargo::warning=.*php was not found/m);
 			expect(await readdir(join(root, 'elsewhere/components'))).toEqual(['Page.php']);
 			// The dev file is watched before `xph dev --cargo` first writes it, so its start reruns the script.
 			const devFile = join(root, 'node_modules/.cache/xph/dev.json');
@@ -143,7 +153,7 @@ it('parses CLI skip flags with default and explicit configs and rejects unsuppor
 			await once(live, 'listening');
 			const port = (live.address() as AddressInfo).port;
 			const client = `http://127.0.0.1:${port}/client.js`;
-			const args = ['build', config, '--skip-php-check', '--cargo', '--out-dir=elsewhere'];
+			const args = ['build', config, '--cargo', '--out-dir=elsewhere'];
 			try {
 				await writeFile(devFile, JSON.stringify({ port, client }));
 				const debug = (await invoke(args, { PROFILE: 'debug' })) as { stdout: string };
@@ -180,7 +190,7 @@ it('fingerprints the output the same whether or not the build writes it', async 
 	try {
 		await mkdir(join(root, 'src'));
 		await writeFile(join(root, 'src/Page.xph'), '<p>One</p><style>p { color: red }</style>');
-		const options = { skipPhpCheck: true, client: 'http://127.0.0.1:1/client.js' };
+		const options = { client: 'http://127.0.0.1:1/client.js' };
 		const checked = await build({ root }, { ...options, write: false });
 		const written = await build({ root }, options);
 		expect(checked.build).toMatch(/^[0-9a-f]{12}$/);

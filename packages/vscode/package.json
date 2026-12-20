@@ -2,7 +2,7 @@
 	"name": "xph-vscode",
 	"displayName": "xph",
 	"version": "0.1.1",
-	"description": "Typed PHP, Rust, Go and JavaScript component language support",
+	"description": "Typed JavaScript, PHP, Rust and Go component language support",
 	"license": "MIT",
 	"repository": {
 		"type": "git",

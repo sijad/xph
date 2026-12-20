@@ -1,9 +1,9 @@
 # Go target
 
-xph can compile components to Go instead of PHP. All components become one Go package with a
+xph compiles components to Go. All components become one Go package with a
 typed props struct per component, so the Go compiler checks the props you pass and the data
 your server block returns. Templates, scoped CSS and browser scripts work the same as on the
-PHP target and render the same HTML.
+other targets and render the same HTML.
 
 ## Setup
 
@@ -156,6 +156,12 @@ Shared types and the `xph` runtime package are in scope.
 The generated file has `//line` directives around the block, so `go build` and `go vet` report
 errors in it at the `.xph` file's lines.
 
+### Checks
+
+`xph build`, `xph check` and the editor check the syntax of server blocks with `gofmt`, and
+report errors at their line in the `.xph` file. Where `gofmt` is not installed, they warn and
+skip this check. They check syntax only: `go build` reports type errors.
+
 ### Editor support
 
 `xph lsp` can proxy gopls for server blocks: completion, hover, go-to-definition and
@@ -209,18 +215,17 @@ lacks, which TypeScript's narrowing rules out, is a render error rather than a p
 Structurally identical types share one Go type across components; colliding names are numbered.
 Like the other targets, the Go target does not support tuples or recursive types.
 
-## Differences from PHP
+## Differences from other targets
 
 Templates accept the same expressions and render the same HTML on all targets: `null` and
 `undefined` compare equal, spreads put declared properties first, numbers print the same way
 (including `NaN` and `1e+21`), and build-time values are checked against their types. A render
 error's `Error()` is `Render failed for component Page.xph`, naming the outermost component;
-`(*xph.Error).Details()` (like PHP's `getPrevious()`) has the original message and the
+`(*xph.Error).Details()` has the original message and the
 components it passed through, and `errors.Unwrap` returns an error a server block panicked
 with. The differences that remain:
 
-- Props are typed structs, so they can only hold what `Props` declares. PHP accepts any array
-  and renders what it can. Undeclared keys can't be passed, so spreading `props` does not
+- Props are typed structs, so they can only hold what `Props` declares. Undeclared keys can't be passed, so spreading `props` does not
   forward them.
 - Go can't require struct fields: a required prop left out of a struct literal is its zero
   value, such as `""`. Decoding JSON does report missing fields.

@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { LanguageServer } from './fixtures/php.js';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { LanguageServer } from '../packages/language-server/src/index.js';
 import { position } from '../packages/xph/src/source.js';
 
 const source = `---

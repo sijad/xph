@@ -1,6 +1,6 @@
 import type { TargetBackend } from '../target.js';
 import { writePHP } from './build.js';
-import { analyzePHP, analyzePHPBatch } from './check.js';
+import { analyzePHP, analyzePHPBatch, phpMissing } from './check.js';
 import { emitPHP } from './emit.js';
 import { PhpExpressions } from './expressions.js';
 import { PhpLowering } from './lower.js';
@@ -14,6 +14,7 @@ export const php: TargetBackend<PhpExpressions, PhpLowering> = {
 		language: 'PHP',
 		serverBlock:
 			'a `<script is:server>` block: PHP (no `<?php` tag) that reads `$props` and returns an array matching `Server`',
+		docs: 'php',
 	},
 	serverBlock: phpServerBlock,
 	defaultOutDir: 'dist',
@@ -24,20 +25,11 @@ export const php: TargetBackend<PhpExpressions, PhpLowering> = {
 			? "<?php\nreturn static fn (): string => '';\n"
 			: emitPHP(ctx, ir, lowering.markupHelpers, expressions, block);
 	},
-	output: (result) => result.php,
+	output: (result) => result.php ?? '',
 	check: {
 		one: analyzePHP,
 		all: analyzePHPBatch,
-		skipped: (options) =>
-			options.skipPhpCheck
-				? {
-						source: 'php',
-						severity: 'warning',
-						start: 0,
-						end: 0,
-						message: 'PHP syntax validation skipped (--skip-php-check).',
-					}
-				: undefined,
+		unavailable: phpMissing,
 	},
 	runner: phpRunner,
 	write: writePHP,

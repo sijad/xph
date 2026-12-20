@@ -7,14 +7,14 @@
 		<title>xph — fast, typesafe templates for humans and LLMs</title>
 		<meta
 			name="description"
-			content="A fast, typesafe template engine for PHP, Rust, Go and JavaScript, built for both humans and LLMs. Write JSX-style components with checked props, scoped CSS and bundled scripts, and compile them to native PHP, Rust, Go or JavaScript."
+			content="A fast, typesafe template engine for JavaScript, PHP, Rust and Go, built for both humans and LLMs. Write JSX-style components with checked props, scoped CSS and bundled scripts, and compile them to native JavaScript, PHP, Rust or Go."
 		/>
 		<link rel="canonical" href="https://xph.js.org/" />
 		<link rel="describedby" href="https://xph.js.org/llms.txt" type="text/plain" />
 		<meta property="og:title" content="xph — fast, typesafe templates for humans and LLMs" />
 		<meta
 			property="og:description"
-			content="A fast, typesafe template engine built for both humans and LLMs. TypeScript-checked props, native PHP, Rust, Go or JavaScript rendering, and docs and diagnostics that coding agents can read."
+			content="A fast, typesafe template engine built for both humans and LLMs. TypeScript-checked props, native JavaScript, PHP, Rust or Go rendering, and docs and diagnostics that coding agents can read."
 		/>
 		<meta property="og:url" content="https://xph.js.org/" />
 		<meta property="og:type" content="website" />
@@ -30,7 +30,7 @@
 		<link rel="icon" href="./favicon.svg" type="image/svg+xml" />
 		<link rel="stylesheet" href="./style.css" />
 		<script>
-			// Pick the server language before first paint: ?target=rust, go or js, then the last choice.
+			// Pick the server language before first paint: ?target=php, rust, go or js, then the last choice.
 			try {
 				const target =
 					new URLSearchParams(location.search).get('target') ?? localStorage.getItem('xph-target');
@@ -61,7 +61,7 @@
 								><span class="sr-only">See the benchmarks</span><span aria-hidden="true">↗</span></a
 							></sup
 						>
-						type-safe templates, compiled to native PHP, Rust, Go or JavaScript. Docs and
+						type-safe templates, compiled to native JavaScript, PHP, Rust or Go. Docs and
 						diagnostics your coding agent reads as well as you do.
 						<span class="nowrap">Auto-escaped by default.</span>
 					</p>
@@ -79,10 +79,10 @@
 					<div class="editor-bar">
 						<span><i></i><i></i><i></i></span><span>Welcome.xph</span>
 						<div class="target-switch" role="group" aria-label="Server language">
-							<button type="button" data-target-choice="php" aria-pressed="true">PHP</button
+							<button type="button" data-target-choice="js" aria-pressed="true">JS</button
+							><button type="button" data-target-choice="php" aria-pressed="false">PHP</button
 							><button type="button" data-target-choice="rust" aria-pressed="false">Rust</button
-							><button type="button" data-target-choice="go" aria-pressed="false">Go</button
-							><button type="button" data-target-choice="js" aria-pressed="false">JS</button>
+							><button type="button" data-target-choice="go" aria-pressed="false">Go</button>
 						</div>
 					</div>
 					<pre data-only="php"><code data-language="xph" data-theme="dark">---
@@ -193,7 +193,7 @@ export interface Server {
 						<span>Fast rendering</span>
 						<span>LLM-ready docs</span>
 						<span>JSON diagnostics</span>
-						<span>PHP, Rust, Go + JS targets</span>
+						<span>JS, PHP, Rust + Go targets</span>
 					</div>
 					<div class="feature-ticker-group" aria-hidden="true">
 						<span>Single-file component</span>
@@ -204,7 +204,7 @@ export interface Server {
 						<span>Fast rendering</span>
 						<span>LLM-ready docs</span>
 						<span>JSON diagnostics</span>
-						<span>PHP, Rust, Go + JS targets</span>
+						<span>JS, PHP, Rust + Go targets</span>
 					</div>
 				</div>
 			</aside>
@@ -214,16 +214,15 @@ export interface Server {
 						<p class="eyebrow">01 / Getting started</p>
 						<h2>Getting started with xph.</h2>
 						<p>
-							Pick a starter. <code>npx xph init</code> creates a project, or adds xph to one you
+							Pick a starter. <code>xph init</code> creates a project, or adds xph to one you
 							already have. When it needs to change your files, such as adding routes, it shows the
 							diff and asks first.
 						</p>
 						<div class="target-switch template-switch" role="group" aria-label="Starter">
-							<button type="button" data-template-choice="php" aria-pressed="true">PHP</button
+							<button type="button" data-template-choice="js" aria-pressed="true">JavaScript</button
+							><button type="button" data-template-choice="php" aria-pressed="false">PHP</button
 							><button type="button" data-template-choice="rust" aria-pressed="false">Rust</button
 							><button type="button" data-template-choice="go" aria-pressed="false">Go</button
-							><button type="button" data-template-choice="js" aria-pressed="false">
-								JavaScript</button
 							><button type="button" data-template-choice="laravel" aria-pressed="false">
 								Laravel</button
 							><button type="button" data-template-choice="laravel-rust" aria-pressed="false">
@@ -239,7 +238,7 @@ export interface Server {
 							</button>
 						</div>
 					</div>
-					<div class="steps" data-template-panel="php">
+					<div class="steps" data-template-panel="php" hidden>
 						<article class="step">
 							<div>
 								<h3>A PHP site</h3>
@@ -256,7 +255,7 @@ export interface Server {
 								<div class="code-title">
 									Terminal <button data-copy aria-label="Copy PHP site commands">Copy</button>
 								</div>
-								<pre><code data-language="shellscript">npx xph init my-site
+								<pre><code data-language="shellscript">npx xph init my-site --template=php
 cd my-site
 npm install
 npm run dev   # http://localhost:8080</code></pre>
@@ -314,7 +313,7 @@ npm run dev   # http://localhost:8080</code></pre>
 							</div>
 						</article>
 					</div>
-					<div class="steps" data-template-panel="js" hidden>
+					<div class="steps" data-template-panel="js">
 						<article class="step">
 							<div>
 								<h3>A Node.js server</h3>
@@ -478,16 +477,16 @@ npx xph-wordpress dev</code></pre>
 						<div class="manual-intro">
 							<p>
 								Set up xph by hand. Use Node.js for development, then render your components with
-								<span data-only="php">PHP. xph also uses PHP to check your server code.</span
+								<span data-only="php">PHP. They compile to plain PHP files.</span
 								><span data-only="rust">Rust. Cargo builds them into your crate.</span
 								><span data-only="go">Go. They compile into a package of your module.</span
 								><span data-only="js">JavaScript. They compile to ES modules.</span>
 							</p>
 							<div class="target-switch" role="group" aria-label="Server language">
-								<button type="button" data-target-choice="php" aria-pressed="true">PHP</button
+								<button type="button" data-target-choice="js" aria-pressed="true">JS</button
+								><button type="button" data-target-choice="php" aria-pressed="false">PHP</button
 								><button type="button" data-target-choice="rust" aria-pressed="false">Rust</button
-								><button type="button" data-target-choice="go" aria-pressed="false">Go</button
-								><button type="button" data-target-choice="js" aria-pressed="false">JS</button>
+								><button type="button" data-target-choice="go" aria-pressed="false">Go</button>
 							</div>
 						</div>
 						<div class="steps" data-only="php">
@@ -553,8 +552,8 @@ export interface Server {
 									<span class="step-number">03</span>
 									<h3>Define your build</h3>
 									<p>
-										Create <code>xph.config.ts</code> in your project root to set your source and
-										output directories.
+										Create <code>xph.config.ts</code> with <code>target: 'php'</code> in your
+										project root, and set your source and output directories.
 									</p>
 									<p>
 										From your project root, run
@@ -570,13 +569,10 @@ export interface Server {
 										<button data-copy aria-label="Copy xph configuration">Copy</button>
 									</div>
 									<pre><code data-language="typescript">export default {
+	target: 'php',
 	srcDir: 'src',
 	outDir: 'dist',
 	assetBase: '/assets/',
-	compressHTML: true,
-	scopedStyleStrategy: 'attribute',
-	php: 'php',
-	debug: false,
 };</code></pre>
 								</div>
 							</article>
@@ -692,7 +688,8 @@ export interface Server {
 									</p>
 									<p>
 										Cargo rebuilds when a component or the config changes. xph warnings show up as
-										Cargo warnings, and errors fail the build.
+										Cargo warnings, and errors fail the build. <code>npx xph check</code> checks
+										contracts and, with <code>rustfmt</code>, Rust syntax.
 									</p>
 								</div>
 								<div class="code-stack">
@@ -841,7 +838,8 @@ export interface Server {
 									<p>
 										Run <code>npx xph build</code>, or <code>go generate ./...</code> with the
 										directive in <code>main.go</code>. Commit the generated package so
-										<code>go build</code> works without Node.js.
+										<code>go build</code> works without Node.js. <code>npx xph check</code> checks
+										contracts and, with <code>gofmt</code>, Go syntax.
 									</p>
 								</div>
 								<div class="code-block">
@@ -1059,10 +1057,10 @@ console.log(response.scripts());</code></pre>
 							long one render takes next to the template engines you would use otherwise.
 						</p>
 						<div class="target-switch" role="group" aria-label="Server language">
-							<button type="button" data-target-choice="php" aria-pressed="true">PHP</button
+							<button type="button" data-target-choice="js" aria-pressed="true">JS</button
+							><button type="button" data-target-choice="php" aria-pressed="false">PHP</button
 							><button type="button" data-target-choice="rust" aria-pressed="false">Rust</button
-							><button type="button" data-target-choice="go" aria-pressed="false">Go</button
-							><button type="button" data-target-choice="js" aria-pressed="false">JS</button>
+							><button type="button" data-target-choice="go" aria-pressed="false">Go</button>
 						</div>
 					</div>
 					<!-- xph:benchmarks -->
@@ -1088,8 +1086,8 @@ console.log(response.scripts());</code></pre>
 						<p class="eyebrow">04 / In your workflow</p>
 						<h2>Bring your tools.</h2>
 						<p class="lede small">
-							Use xph components in your PHP application, WordPress theme, Laravel project, or Rust,
-							Go or JavaScript web server, with editor support for your workflow.
+							Use xph components in your JavaScript, PHP, Rust or Go web server, Laravel project or
+							WordPress site, with editor support for your workflow.
 						</p>
 					</div>
 					<div class="integration-list">
@@ -1119,6 +1117,18 @@ console.log(response.scripts());</code></pre>
 						<article>
 							<span>03</span>
 							<div>
+								<h3>PHP servers</h3>
+								<p>
+									Render components from any PHP 8.0+ application with one <code>require</code>. The
+									compiled output is plain PHP files with no Composer dependencies, and needs no
+									Node.js where you deploy it.
+								</p>
+								<a href="https://github.com/sijad/xph/blob/main/docs/php.md">Set up PHP ↗</a>
+							</div>
+						</article>
+						<article>
+							<span>04</span>
+							<div>
 								<h3>Rust web servers</h3>
 								<p>
 									Render typed components from axum, actix-web, or any Rust server. The runtime has
@@ -1129,7 +1139,7 @@ console.log(response.scripts());</code></pre>
 							</div>
 						</article>
 						<article>
-							<span>04</span>
+							<span>05</span>
 							<div>
 								<h3>Go web servers</h3>
 								<p>
@@ -1141,7 +1151,7 @@ console.log(response.scripts());</code></pre>
 							</div>
 						</article>
 						<article>
-							<span>05</span>
+							<span>06</span>
 							<div>
 								<h3>JavaScript servers</h3>
 								<p>
@@ -1153,14 +1163,14 @@ console.log(response.scripts());</code></pre>
 							</div>
 						</article>
 						<article>
-							<span>06</span>
+							<span>07</span>
 							<div>
 								<h3>VS Code</h3>
 								<p>
 									Syntax highlighting, diagnostics, completion, hover, and navigation for typed
-									props and HTML attributes. Add an optional PHP language server for IntelliSense,
-									code actions, and formatting inside PHP server blocks; Rust and Go server blocks
-									use your rust-analyzer or gopls, and JavaScript ones need nothing else.
+									props and HTML attributes. Server blocks get IntelliSense in every language: built
+									in for JavaScript, and through your Intelephense, rust-analyzer or gopls for PHP,
+									Rust and Go.
 								</p>
 								<a href="https://github.com/sijad/xph/tree/main/packages/vscode"
 									>Set up VS Code ↗</a
@@ -1168,7 +1178,7 @@ console.log(response.scripts());</code></pre>
 							</div>
 						</article>
 						<article>
-							<span>07</span>
+							<span>08</span>
 							<div>
 								<h3>Neovim</h3>
 								<p>

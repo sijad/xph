@@ -19,9 +19,9 @@ it('finds and loads xph.config.ts, rooted at its directory', async () => {
 	await writeFile(join(root, 'vite.config.ts'), `export default { plugins: [] };`);
 	expect(findConfig(root)).toBeUndefined();
 	const file = join(root, 'xph.config.ts');
-	await writeFile(file, `export default { srcDir: 'pages' };`);
+	await writeFile(file, `export default { target: 'js', srcDir: 'pages' };`);
 	expect(findConfig(root)).toBe(file);
-	expect(await loadConfig(file)).toEqual({ root, srcDir: 'pages' });
+	expect(await loadConfig(file)).toEqual({ root, target: 'js', srcDir: 'pages' });
 });
 
 it('explains a missing config and keeps its ENOENT code', async () => {
@@ -30,4 +30,22 @@ it('explains a missing config and keeps its ENOENT code', async () => {
 	expect(error.code).toBe('ENOENT');
 	expect(error.message).toContain('No config found at');
 	expect(error.message).toContain('Create xph.config.ts');
+});
+
+it.each([
+	[
+		"{ srcDir: 'src' }",
+		"has no `target`. Set it to the language components compile to: 'js', 'php'",
+	],
+	["{ target: 'ruby' }", "target must be 'php' or 'rust' or 'go' or 'js'."],
+	["{ target: 'php', php: 'php8' }", 'Write `php: { executable: "php8" }`.'],
+	["{ target: 'php', compactPHP: true }", '`compactPHP` was removed.'],
+	[
+		"{ target: 'php', phpLanguageServer: { command: 'x' } }",
+		'`phpLanguageServer` is now `php: { languageServer: … }`.',
+	],
+])('explains how to fix the config %s', async (config, message) => {
+	const file = join(await project(), 'xph.config.ts');
+	await writeFile(file, `export default ${config};`);
+	await expect(loadConfig(file)).rejects.toThrow(message);
 });

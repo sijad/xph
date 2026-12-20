@@ -1,15 +1,17 @@
 import { basename } from 'node:path';
+import { mapServerBlock } from '../syntax.js';
 import type { TargetBackend } from '../target.js';
 import { writeRust } from './build.js';
-import { emitRust } from './emit.js';
+import { rustCheck } from './check.js';
+import { emitRust, SERVER_BLOCK_START } from './emit.js';
 import { RustExpressions } from './expressions.js';
 import { RustLowering } from './lower.js';
 import { rustRunner } from './runner.js';
 import { rustServerBlock } from './server-block.js';
 
 /**
- * Components as a Rust module, by default `src/views`. Generated code is checked by rustc
- * when the application builds, so this target has no check of its own.
+ * Components as a Rust module, by default `src/views`. Generated code is compiled with
+ * the application, so xph only checks the syntax of server blocks.
  */
 export const rust: TargetBackend<RustExpressions, RustLowering> = {
 	name: 'rust',
@@ -27,9 +29,11 @@ export const rust: TargetBackend<RustExpressions, RustLowering> = {
 	emit(ctx, ir, lowering, expressions, block) {
 		const id = ctx.options.scopeId ?? basename(ctx.filename).replace(/\.xph$/, '');
 		const code = emitRust(ctx, ir, lowering, expressions, block, id);
+		mapServerBlock(ctx.result, code, block, SERVER_BLOCK_START);
 		ctx.result.rust = { code, types: [...expressions.types.defs.values()] };
 	},
 	output: (result) => result.rust?.code ?? '',
+	check: rustCheck,
 	runner: rustRunner,
 	write: writeRust,
 };

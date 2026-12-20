@@ -12,9 +12,7 @@ import type { Manifest, TargetBackend } from './target.js';
 import { targetOf } from './targets.js';
 import type { CompileResult, Config, Diagnostic, Target } from './types.js';
 export interface BuildOptions {
-	compactPHP?: boolean;
 	write?: boolean;
-	skipPhpCheck?: boolean;
 	/** Source-only watcher event; external CSS inputs are unchanged. */
 	sourceOnly?: boolean;
 	/** Files changed since the builder's previous build; cached components that read one are recompiled. */
@@ -196,7 +194,6 @@ async function buildProject(
 		components: bindings,
 		scopeId: id(file),
 		compressHTML: config.compressHTML,
-		compactPHP: options.compactPHP ?? config.compactPHP,
 		debug: config.debug,
 		scopedStyleStrategy: config.scopedStyleStrategy,
 	});
@@ -204,7 +201,6 @@ async function buildProject(
 		JSON.stringify({
 			target: config.target,
 			bindings,
-			compactPHP: options.compactPHP ?? config.compactPHP ?? false,
 		});
 
 	// 2. Prepare every component whose virtual TypeScript file may have changed, so one
@@ -345,8 +341,8 @@ async function buildProject(
 		}
 		inputs.push(...browserInputs);
 	}
-	const skipped = target.check?.skipped(options);
-	if (skipped) diagnostics.push(skipped);
+	const unavailable = await target.check?.unavailable?.(config, [...components.values()]);
+	if (unavailable) diagnostics.push(unavailable);
 	else if (target.check) {
 		const entries = [...components];
 		const unchecked = entries.filter(([file]) => !nextCache.get(file)!.checked);

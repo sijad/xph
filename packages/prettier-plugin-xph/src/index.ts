@@ -11,7 +11,14 @@ import { existsSync } from 'node:fs';
 import * as astroModule from 'prettier-plugin-astro';
 import type { AstPath, Doc, Parser, Plugin, Printer } from 'prettier';
 import { doc } from 'prettier';
-import { configFiles, extractServerScript, loadConfig, targetOf, type Target } from 'xph';
+import {
+	configFiles,
+	extractServerScript,
+	loadConfig,
+	targetOf,
+	type ServerBlockLanguage,
+	type Target,
+} from 'xph';
 
 const astro: Plugin = (astroModule as { default?: Plugin }).default ?? (astroModule as Plugin);
 const astroParser = astro.parsers!.astro as Parser;
@@ -25,10 +32,13 @@ interface Root {
 
 /** What formatting needs from the nearest xph.config.ts. */
 interface ProjectOptions {
-	target: Target;
+	/** Unset without a valid config. */
+	target?: Target;
+	/** Why there is no target. */
+	problem?: string;
 	compressHTML: boolean;
 }
-const defaults: ProjectOptions = { target: 'php', compressHTML: true };
+const defaults: ProjectOptions = { compressHTML: true, problem: 'No xph.config.ts found.' };
 const projects = new Map<string, Promise<ProjectOptions>>();
 function projectOptions(filepath: string | undefined): Promise<ProjectOptions> {
 	for (
@@ -41,8 +51,8 @@ function projectOptions(filepath: string | undefined): Promise<ProjectOptions> {
 			let options = projects.get(config);
 			if (!options) {
 				options = loadConfig(config).then(
-					(c) => ({ target: c.target ?? 'php', compressHTML: c.compressHTML !== false }),
-					() => defaults,
+					(c) => ({ target: c.target, compressHTML: c.compressHTML !== false }),
+					(e: Error) => ({ ...defaults, problem: e.message }),
 				);
 				projects.set(config, options);
 			}
@@ -51,6 +61,17 @@ function projectOptions(filepath: string | undefined): Promise<ProjectOptions> {
 		if (dirname(directory) === directory) return Promise.resolve(defaults);
 	}
 }
+
+/** Components without a server block format the same for any target, so only a block needs one. */
+const unknownLanguage = (problem?: string): ServerBlockLanguage => ({
+	name: 'server',
+	languageId: 'plaintext',
+	end() {
+		throw new Error(
+			`Cannot tell the language of <script is:server>: ${problem ?? ''} Set \`target\` in xph.config.ts, or Prettier's \`xphTarget\` option.`,
+		);
+	},
+});
 
 const parser: Parser = {
 	...astroParser,
@@ -67,7 +88,10 @@ const parser: Parser = {
 		});
 		// Server blocks become HTML comments of the same length, so every offset still points
 		// into the original text, which Prettier gives the printer.
-		const { masked, blocks, diagnostics } = extractServerScript(text, targetOf(target).serverBlock);
+		const { masked, blocks, diagnostics } = extractServerScript(
+			text,
+			target ? targetOf(target).serverBlock : unknownLanguage(project.problem),
+		);
 		if (diagnostics.length) throw new SyntaxError(diagnostics[0].message);
 		const ast = (await astroParser.parse(masked, options)) as Root;
 		ast[SERVER_BLOCKS] = new Map(blocks.map((b) => [b.start, text.slice(b.start, b.end)]));

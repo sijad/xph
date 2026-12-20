@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
+import { LanguageServer } from './fixtures/php.js';
+import { LanguageServer as Server } from '../packages/language-server/src/index.js';
 import { position } from '../packages/xph/src/source.js';
-import { LanguageServer, start } from '../packages/language-server/src/index.js';
+import { start } from '../packages/language-server/src/index.js';
 import { PassThrough } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
@@ -210,7 +212,7 @@ describe('language server', () => {
 		const config = join(root, 'xph.config.ts');
 		await writeFile(
 			config,
-			`export default { srcDir: 'src', phpLanguageServer: { command: 'xph-test-missing-php-backend' } };`,
+			`export default { target: 'php', srcDir: 'src', php: { languageServer: { command: 'xph-test-missing-php-backend' } } };`,
 		);
 		const child = spawn(process.execPath, ['packages/xph/dist/cli.js', 'lsp', config], {
 			stdio: ['pipe', 'pipe', 'pipe'],
@@ -895,4 +897,27 @@ it('reports unreadable component imports on the import statement', async () => {
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}
+});
+
+it('reports a missing target in components instead of assuming a language', async () => {
+	const messages: any[] = [];
+	const server = new Server((message) => messages.push(message), {}, 'No config found.');
+	const uri = 'file:///tmp/xph-no-target/Page.xph';
+	await server.handle({ method: 'initialize', id: 1, params: {} });
+	await server.handle({
+		method: 'textDocument/didOpen',
+		params: { textDocument: { uri, version: 1, text: '<p>{props.x}</p>' } },
+	});
+	expect(messages.at(-1).params).toMatchObject({
+		uri,
+		diagnostics: [{ severity: 1, message: 'No config found.' }],
+	});
+	const position = { line: 0, character: 5 };
+	await server.handle({
+		method: 'textDocument/hover',
+		id: 2,
+		params: { textDocument: { uri }, position },
+	});
+	expect(messages.at(-1)).toMatchObject({ id: 2, result: null });
+	await server.handle({ method: 'shutdown', id: 3 });
 });

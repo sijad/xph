@@ -1,9 +1,9 @@
 # Rust target
 
-xph can compile components to Rust instead of PHP. Each component becomes a Rust module with
+xph compiles components to Rust. Each component becomes a Rust module with
 typed `Props` and `Server` structs, so `rustc` checks the props you pass and the data your
-server block returns. Templates, scoped CSS and browser scripts work the same as on the PHP
-target and render the same HTML.
+server block returns. Templates, scoped CSS and browser scripts work the same as on the
+other targets and render the same HTML.
 
 ## Setup
 
@@ -174,6 +174,12 @@ Field names are snake case (`itemCount` becomes `item_count`). Server methods ar
 closures (`Box<dyn Fn(String) -> String + 'a>`) that may borrow `props`; annotate their
 parameter types. Shared types are available as `types::Name` inside the block.
 
+### Checks
+
+`xph build`, `xph check` and the editor check the syntax of server blocks with `rustfmt`, and
+report errors at their line in the `.xph` file. Where `rustfmt` is not installed, they warn and
+skip this check. They check syntax only: `cargo build` reports type errors.
+
 ### Editor support
 
 `xph lsp` can proxy rust-analyzer for server blocks: completion, hover, go-to-definition and
@@ -236,19 +242,18 @@ Templates use these types as TypeScript allows: `block.kind === 'image' ? block.
 reads `src` and `body` from the variants that have them. Reading a property that a variant
 lacks, which TypeScript's narrowing rules out, is a render error rather than a panic.
 
-Like the PHP target, the Rust target does not support tuples or recursive types.
+Like the other targets, the Rust target does not support tuples or recursive types.
 
-## Differences from PHP
+## Differences from other targets
 
-Templates accept the same expressions and render the same HTML on both targets: `null` and
+Templates accept the same expressions and render the same HTML on all targets: `null` and
 `undefined` compare equal, spreads put declared properties first, numbers print the same way
 (including `NaN` and `1e+21`), and build-time values are checked against their types. A render
-error displays as `Render failed for component Page.xph` on both, naming the outermost
-component; `Error::details()` (like PHP's `getPrevious()`) has the original message and the
+error displays as `Render failed for component Page.xph`, naming the outermost
+component; `Error::details()` has the original message and the
 components it passed through. The differences that remain:
 
-- Props are typed structs, so they can only hold what `Props` declares. PHP accepts any array
-  and renders what it can. Undeclared keys can't be passed, so spreading `props` does not
+- Props are typed structs, so they can only hold what `Props` declares. Undeclared keys can't be passed, so spreading `props` does not
   forward them.
 - Slot callback arguments pass through `xph::Data`: `xph.slots.render('row', [item])`
   converts `item`, and the callback converts it into its parameter type, so a missing

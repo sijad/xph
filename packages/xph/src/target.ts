@@ -1,4 +1,3 @@
-import type { BuildOptions } from './build.js';
 import type { CompileContext } from './context.js';
 import type { Expressions } from './expressions.js';
 import type { Lowering } from './lower.js';
@@ -110,8 +109,8 @@ export interface TargetBackend<E extends Expressions = Expressions, L extends Lo
 		all(results: CompileResult[], config: Config, inputs: string[]): Promise<Diagnostic[][]>;
 		/** The check reads other project files, so a clean result does not hold for equal output. */
 		readsProject?: true;
-		/** The warning a build reports when its options turn the check off; undefined to run it. */
-		skipped(options: BuildOptions): Diagnostic | undefined;
+		/** The warning a build reports instead when the tool the check runs is not installed. */
+		unavailable?(config: Config, results: CompileResult[]): Promise<Diagnostic | undefined>;
 	};
 
 	readonly runner: TargetRunner;

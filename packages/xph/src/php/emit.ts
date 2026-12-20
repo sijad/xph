@@ -165,16 +165,15 @@ export function emitPHP(
 				sourceEnd: n.end,
 			});
 	};
-	const doc = (text: string) => (options.compactPHP ? '' : text);
 	const markup = (text: string, range?: Range) => {
 		if (text) pendingMarkup.push({ text, range });
 	};
 	const lineCount = () => lineAt(php, php.length) + 1;
 
 	append(
-		doc(`/** @param ${phpDoc(result.props)} $props */\n`) +
+		`/** @param ${phpDoc(result.props)} $props */\n` +
 			`return static function (array $props, callable|array|null $slot = null): string {\n` +
-			doc(`/** @var ${phpDoc(result.props)} $props */\n`),
+			`/** @var ${phpDoc(result.props)} $props */\n`,
 	);
 	const baseLine = lineCount();
 	append(
@@ -183,7 +182,7 @@ export function emitPHP(
 	);
 	if (block) {
 		append(
-			doc(`/** @param ${phpDoc(result.props)} $props\n * @return ${phpDoc(result.server)} */\n`) +
+			`/** @param ${phpDoc(result.props)} $props\n * @return ${phpDoc(result.server)} */\n` +
 				`$run = static function (array $props): array {\n`,
 		);
 		// Mark the call outside the isolated PHP scope; PHP-body line mappings use __LINE__.
@@ -216,7 +215,7 @@ export function emitPHP(
 			`\n};\n${debug ? `$__xph_location = ${blockLocation};\n` : ''}$server = $run($props);\n`,
 		);
 	} else append('$server = [];\n');
-	append(doc(`/** @var ${phpDoc(result.server)} $server */\n`));
+	append(`/** @var ${phpDoc(result.server)} $server */\n`);
 	append('ob_start();\n');
 
 	// Serialize constant attributes at compile time, reporting unsafe values as diagnostics.

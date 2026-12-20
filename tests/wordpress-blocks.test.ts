@@ -292,7 +292,7 @@ it('watches imported metadata, reports errors, and recovers without losing the l
 	const f = await fixture();
 	// Outside srcDir: watched because the block's metadata imports it.
 	const labels = join(f.root, 'labels.ts');
-	await writeFile(join(f.root, 'xph.config.ts'), 'export default {};');
+	await writeFile(join(f.root, 'xph.config.ts'), "export default { target: 'php' };");
 	const child = spawn(
 		process.execPath,
 		[resolve('packages/xph-wordpress/dist/cli.js'), 'dev', join(f.root, 'xph.config.ts')],
