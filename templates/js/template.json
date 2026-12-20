@@ -30,7 +30,7 @@
     "@types/node": "^22.0.0",
     "concurrently": "^10.0.7",
     "prettier": "^3.9.10",
-    "prettier-plugin-xph": "^0.1.1",
+    "prettier-plugin-xph": "^0.2.0",
     "typescript": "^6.0.0"
   },
   "gitignore": ["node_modules/", "views/"],

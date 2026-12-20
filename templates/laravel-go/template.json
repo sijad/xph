@@ -19,7 +19,7 @@
   },
   "devDependencies": {
     "prettier": "^3.9.10",
-    "prettier-plugin-xph": "^0.1.1"
+    "prettier-plugin-xph": "^0.2.0"
   },
   "agents": "### Laravel Go\n\n- `npm run xph:build` (or `go generate ./...`) compiles the components in `resources/xph` into the `views` package; `laravel dev` runs `xph dev`, which regenerates it on changes, and air restarts the server.\n- Handlers render them with typed props through `xph.NewRenderer` and return `web.HTML(...)`; see `handlers/xphpages/xphpages.go`. Built CSS and JavaScript are embedded and served under `/xph/`.",
   "next": [
