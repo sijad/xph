@@ -1,4 +1,4 @@
-import { readFile, writeFile, chmod } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { zipSync, strToU8 } from 'fflate';
 
@@ -72,5 +72,4 @@ files['[Content_Types].xml'] = strToU8(`<?xml version="1.0" encoding="utf-8"?>
 </Types>`);
 const target = resolve(directory, `${pkg.name}-${pkg.version}.vsix`);
 await writeFile(target, zipSync(files, { level: 6 }));
-await chmod(resolve(import.meta.dirname, '../packages/xph/dist/cli.js'), 0o755);
 console.log(`Created ${target}`);

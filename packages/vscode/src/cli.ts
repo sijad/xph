@@ -10,7 +10,11 @@ export function xphCommand(
 	directory?: string,
 	workspaceRoot?: string,
 ): { command: string; args: string[] } {
-	if (executable && executable !== 'xph') return { command: executable, args: [] };
+	if (executable && executable !== 'xph')
+		// A script may not be executable, and cannot be spawned on Windows.
+		return /\.[cm]?js$/.test(executable)
+			? { command: 'node', args: [executable] }
+			: { command: executable, args: [] };
 	const fallback = { command: 'xph', args: [] };
 	if (!directory) return fallback;
 	const root = resolve(workspaceRoot ?? directory);

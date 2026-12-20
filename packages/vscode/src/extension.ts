@@ -119,7 +119,15 @@ export async function activate(context: vscode.ExtensionContext) {
 	let seq = 0,
 		buffer = Buffer.alloc(0);
 	const pending = new Map<number, (value: unknown) => void>();
+	let stopped = false;
+	/** Answer what waits for the server, which would otherwise show as loading forever. */
+	const stop = () => {
+		stopped = true;
+		for (const done of pending.values()) done(null);
+		pending.clear();
+	};
 	const send = (method: string, params: unknown, id?: number) => {
+		if (stopped) return;
 		const body = JSON.stringify({
 			jsonrpc: '2.0',
 			method,
@@ -128,24 +136,26 @@ export async function activate(context: vscode.ExtensionContext) {
 		});
 		child.stdin.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
 	};
-	// Results are trusted to match the LSP method's result type; null when the server exits.
+	// Results are trusted to match the LSP method's result type; null when the server is not running.
 	const request = <T>(method: string, params: unknown) =>
 		new Promise<T | null>((resolve) => {
+			if (stopped) return resolve(null);
 			const id = ++seq;
 			pending.set(id, resolve as (value: unknown) => void);
 			send(method, params, id);
 		});
 	child.stderr.on('data', (d) => output.append(d.toString()));
+	// Writing to a server that failed to start or exited; `error` and `exit` report it.
+	child.stdin.on('error', () => {});
+	// A process that cannot be spawned emits this without `exit`.
 	child.on('error', (e) => {
+		stop();
 		output.appendLine(e.message);
 		vscode.window.showErrorMessage(
 			'Cannot start xph. Install xph in your project, or set xph.executable.',
 		);
 	});
-	child.on('exit', () => {
-		for (const done of pending.values()) done(null);
-		pending.clear();
-	});
+	child.on('exit', stop);
 	child.stdout.on('data', (chunk: Buffer) => {
 		buffer = Buffer.concat([buffer, chunk]);
 		while (true) {

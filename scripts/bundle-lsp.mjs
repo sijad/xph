@@ -1,6 +1,6 @@
 // Bundle the private language-server package into xph's dist/lsp.js (declared by src/lsp.d.ts).
 // The server imports `xph` itself, which stays external and resolves to the installed package.
-import { copyFileSync } from 'node:fs';
+import { chmodSync, copyFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { build } from 'rolldown';
 
@@ -15,3 +15,5 @@ await build({
 	output: { file: dist + 'lsp.js', format: 'esm', codeSplitting: false },
 });
 copyFileSync(server + 'xph.d.ts', dist + 'xph.d.ts');
+// The build recreates the CLI, which a linked `xph` or an editor may run directly.
+chmodSync(dist + 'cli.js', 0o755);

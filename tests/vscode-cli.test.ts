@@ -29,6 +29,10 @@ it('prefers the configured CLI, then the one installed in the project, then PATH
 			command: '/custom/xph',
 			args: [],
 		});
+		expect(xphCommand('/custom/cli.js', project, workspace)).toEqual({
+			command: 'node',
+			args: ['/custom/cli.js'],
+		});
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}
