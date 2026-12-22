@@ -75,7 +75,7 @@ export function fieldIdent(name: string): string {
 
 /** A Rust module name for a component id: `ui/PageHeader` becomes `ui_page_header`. */
 export function moduleName(id: string): string {
-	const ident = fieldIdent(id.replace(/\//g, '_')).replace(/^r#/, '');
+	const ident = fieldIdent(id.replace(/\//g, '_').replace(/\.\.\./g, '_rest_')).replace(/^r#/, '');
 	return KEYWORDS.has(ident) || ['types', 'manifest'].includes(ident) ? ident + '_' : ident;
 }
 

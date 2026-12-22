@@ -315,6 +315,30 @@
 					}
 				}
 			]
+		},
+		{
+			"name": "Escaped brackets in file names",
+			"pages": ["index.xph", "a%5Bb%5D.xph", "[slug].xph"],
+			"order": ["/a%5Bb%5D", "/[slug]", "/"],
+			"requests": [
+				{
+					"path": "/a%5Bb%5D",
+					"route": "/a%5Bb%5D",
+					"params": {}
+				},
+				{
+					"path": "/a[b]",
+					"route": "/a%5Bb%5D",
+					"params": {}
+				},
+				{
+					"path": "/a%5Bb",
+					"route": "/[slug]",
+					"params": {
+						"slug": "a[b"
+					}
+				}
+			]
 		}
 	]
 }

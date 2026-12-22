@@ -1,13 +1,10 @@
 import { rustModuleName } from 'xph';
-import type { Route } from './routes.js';
+import { literalOf, type Route } from './routes.js';
 
 /** The steps of a route's pattern, as the Rust matcher walks them. See `patternOf`. */
 function tokens(route: Route): string[] {
 	const out: string[] = [];
-	const literal = (text: string) =>
-		out.push(
-			`Tok::Lit(${JSON.stringify(text.normalize().replace(/\?/g, '%3F').replace(/#/g, '%23'))})`,
-		);
+	const literal = (text: string) => out.push(`Tok::Lit(${JSON.stringify(literalOf(text))})`);
 	for (const segment of route.segments) {
 		if (segment.length === 1 && segment[0].spread) {
 			out.push('Tok::OptRest');
@@ -407,6 +404,9 @@ pub(crate) fn document(html: &str, styles: &str, scripts: &str) -> String {
         out.insert_str(at, styles);
     } else if let Some(at) = tag(&lower, "<body", false) {
         out.insert_str(at, &format!("<head>{styles}</head>"));
+    } else if let Some(at) = tag(&lower, "<html", false) {
+        let end = lower[at..].find('>').map_or(out.len(), |end| at + end + 1);
+        out.insert_str(end, &format!("<head>{styles}</head>"));
     }
     let lower = out.to_ascii_lowercase();
     match tag(&lower, "</body", true) {

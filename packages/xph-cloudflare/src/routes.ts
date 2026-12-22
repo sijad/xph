@@ -82,6 +82,16 @@ export function routeOf(segments: RoutePart[][]): string {
 }
 
 /** The pattern of Astro's default `trailingSlash: 'ignore'`, matched against decoded paths. */
+/** The path text a literal part of a file name matches, as Astro reads it. */
+export function literalOf(content: string): string {
+	return content
+		.normalize()
+		.replace(/\?/g, '%3F')
+		.replace(/#/g, '%23')
+		.replace(/%5B/g, '[')
+		.replace(/%5D/g, ']');
+}
+
 export function patternOf(segments: RoutePart[][]): string {
 	const path = segments
 		.map((segment) => {
@@ -92,13 +102,7 @@ export function patternOf(segments: RoutePart[][]): string {
 					.map((part) => {
 						if (part.spread) return '(.*?)';
 						if (part.dynamic) return '([^/]+?)';
-						return part.content
-							.normalize()
-							.replace(/\?/g, '%3F')
-							.replace(/#/g, '%23')
-							.replace(/%5B/g, '[')
-							.replace(/%5D/g, ']')
-							.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+						return literalOf(part.content).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 					})
 					.join('')
 			);

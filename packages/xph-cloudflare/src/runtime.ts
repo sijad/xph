@@ -113,7 +113,9 @@ export function documentOf(html: string, styles: string, scripts: string): strin
 		return `<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n${styles}\n</head>\n<body>\n${html}\n${scripts}\n</body>\n</html>\n`;
 	const head = html.search(/<\/head\s*>/i);
 	if (head >= 0) html = html.slice(0, head) + styles + html.slice(head);
-	else html = html.replace(/<body[\s>]/i, (body) => `<head>${styles}</head>${body}`);
+	else if (/<body[\s>]/i.test(html))
+		html = html.replace(/<body[\s>]/i, (body) => `<head>${styles}</head>${body}`);
+	else html = html.replace(/<html(?=[\s>])[^>]*>?/i, (tag) => `${tag}<head>${styles}</head>`);
 	const body = html.search(/<\/body\s*>(?![\s\S]*<\/body\s*>)/i);
 	html = body >= 0 ? html.slice(0, body) + scripts + html.slice(body) : html + scripts;
 	return /^\s*<!doctype/i.test(html) ? html : '<!DOCTYPE html>\n' + html;

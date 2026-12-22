@@ -112,6 +112,21 @@ describe('output', () => {
 		expect(router).toContain('crate::views::pages_blog__slug_::render(&props).await?');
 		expect(router).toContain('Tok::Lit("/blog/"), Tok::Param, Tok::OptSlash');
 	});
+
+	it('gives a parameter and a rest parameter of the same name their own Rust modules', async () => {
+		const { root, config } = await project(
+			{
+				'src/pages/docs/[slug].xph': '<p>one</p>',
+				'src/pages/docs/[...slug].xph': '<p>all</p>',
+			},
+			'rust',
+		);
+		const result = await build(config);
+		expect(messages(result)).toEqual([]);
+		const router = await readFile(join(root, 'src/router.rs'), 'utf8');
+		expect(router).toContain('crate::views::pages_docs__slug_::render');
+		expect(router).toContain('crate::views::pages_docs___rest_slug_::render');
+	});
 });
 
 describe('documents', () => {
@@ -123,6 +138,12 @@ describe('documents', () => {
 		);
 		expect(documentOf('<!doctype html><HTML><BODY>x</BODY></HTML>', '<S>', '<J>')).toBe(
 			'<!doctype html><HTML><head><S></head><BODY>x<J></BODY></HTML>',
+		);
+	});
+
+	it('adds a head to a document with neither </head> nor <body>', () => {
+		expect(documentOf('<html lang="en"><main>x</main></html>', '<S>', '<J>')).toBe(
+			'<!DOCTYPE html>\n<html lang="en"><head><S></head><main>x</main></html><J>',
 		);
 	});
 
