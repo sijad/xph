@@ -15,7 +15,7 @@ import {
 	type Expressions,
 } from './expressions.js';
 import { isFragment, type Frontmatter } from './frontmatter.js';
-import { expressionLength, type ServerBlock } from './source.js';
+import { expressionLength, knownExpressionLength, type ServerBlock } from './source.js';
 import type { Assets } from './styles.js';
 import type { CompileContext } from './context.js';
 import type { IR } from './types.js';
@@ -104,7 +104,12 @@ export function gatherExpressions(
 		if (n.type === 'expression') {
 			const start = source.indexOf('{', n.start) + 1;
 			// The expression cannot extend past its own `{...}` container.
-			const length = expressionLength(source.slice(start, n.end)) ?? 0;
+			// The server block's search measured the outermost expressions, in the whole source.
+			const known = knownExpressionLength(source.slice(start));
+			const length =
+				known !== undefined && start + known < n.end
+					? known
+					: (expressionLength(source.slice(start, n.end)) ?? 0);
 			input(source.slice(start, start + length), start, n);
 			return;
 		}

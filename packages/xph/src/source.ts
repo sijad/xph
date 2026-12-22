@@ -54,7 +54,11 @@ const EXPRESSION_PREFIX = 'const __ = (';
 const scanner = ts.createScanner(true, ts.LanguageVariant.JSX);
 /** Lengths by text. A component is parsed more than once, and again after each edit elsewhere in it. */
 const lengths = new Map<string, number | undefined>();
+/** A plain path such as `props.title`, up to its closing brace: the most common expression. */
+const PATH = /^(?:props|server)(?:\.[A-Za-z_$][\w$]*)*(?=\})/;
 function parsedLength(text: string): number | undefined {
+	const path = PATH.exec(text);
+	if (path) return path[0].length;
 	if (lengths.has(text)) return lengths.get(text);
 	const length = parseLength(text);
 	lengths.set(text, length);
@@ -77,10 +81,17 @@ function parseLength(text: string): number | undefined {
  * the same way. Cut-off strings, comments and markup leave no `}` and grow the window.
  */
 export function expressionLength(text: string): number | undefined {
+	return measure(text, parsedLength);
+}
+/** The same, when the expression was measured before; undefined when it was not. */
+export function knownExpressionLength(text: string): number | undefined {
+	return measure(text, (window) => lengths.get(window));
+}
+function measure(text: string, lengthOf: (window: string) => number | undefined) {
 	for (let size = 256; ; size *= 4) {
-		if (size >= text.length) return parsedLength(text);
+		if (size >= text.length) return lengthOf(text);
 		const window = text.slice(0, size);
-		const length = parsedLength(window);
+		const length = lengthOf(window);
 		if (length === undefined) continue;
 		scanner.setText(window, length);
 		if (scanner.scan() === ts.SyntaxKind.CloseBraceToken) return length;
