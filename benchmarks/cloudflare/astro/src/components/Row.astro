@@ -1,0 +1,8 @@
+---
+import Tag from "./Tag.astro";
+export interface Item { name: string; href: string; active: boolean; featured: boolean; tags: string[]; }
+export interface Props { item: Item; }
+const props = Astro.props;
+---
+
+<li class={props.item.active ? "active" : "inactive"}><a href={props.item.href} title={props.item.name}>{props.item.featured ? <strong>{props.item.name}</strong> : <span>{props.item.name}</span>}</a>{props.item.active ? <b>Available</b> : <i>Unavailable</i>}<div>{props.item.tags.map((tag) => <Tag label={tag} />)}</div></li>

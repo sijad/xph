@@ -1,0 +1,14 @@
+---
+import Layout from "../components/Layout.xph";
+import Group from "../components/Group.xph";
+export interface Item { name: string; href: string; active: boolean; featured: boolean; tags: string[]; }
+export interface GroupData { id: string; name: string; items: Item[]; }
+export interface Server { title: string; groups: GroupData[]; }
+---
+
+<script is:server>
+  import { dashboard } from "../lib/data.ts";
+  return dashboard();
+</script>
+
+<Layout title={server.title}><h1>{server.title}</h1>{server.groups.map((group) => <Group group={group} />)}</Layout>

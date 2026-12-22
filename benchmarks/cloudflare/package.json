@@ -1,0 +1,12 @@
+{
+	"private": true,
+	"type": "module",
+	"dependencies": {
+		"@astrojs/cloudflare": "15.0.0",
+		"astro": "7.5.3",
+		"autocannon": "^8.0.0",
+		"node": "^24.0.0",
+		"workerd": "1.20261217.1",
+		"wrangler": "4.176.2"
+	}
+}

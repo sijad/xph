@@ -601,6 +601,8 @@ The JavaScript tables compare code that runs in one Node.js process, without HTT
 
 Every engine's output is checked against Blade's before timing.
 
+[xph and Astro on Cloudflare Workers](CLOUDFLARE.md) (run with \`pnpm bench:cloudflare\`).
+
 [Cold startup, project builds, component/slot rendering, and runtime lookup comparisons](PROJECT.md) (run with \`pnpm bench:project\`).
 `;
 	const formatting = { useTabs: true, printWidth: 100 };

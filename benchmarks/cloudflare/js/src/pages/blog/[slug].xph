@@ -1,0 +1,12 @@
+---
+import Layout from "../../components/Layout.xph";
+export interface Props { slug: string; }
+export interface Server { title: string; body: string; }
+---
+
+<script is:server>
+  import { post } from "../../lib/data.ts";
+  return post(props.slug);
+</script>
+
+<Layout title={server.title}><article><h1>{server.title}</h1><p>{server.body}</p></article><a href="/">All posts</a></Layout>

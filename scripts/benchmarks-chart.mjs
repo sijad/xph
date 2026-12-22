@@ -77,7 +77,7 @@ export function renderSpeedups(results) {
 <p class="speedups-note wrap">Rendering a nested dashboard. <a href="#performance">See the benchmarks</a></p>`;
 }
 
-export function renderBenchmarks(results) {
+export function renderBenchmarks(results, cloudflareResults) {
 	const fixture = results.fixtures.find((candidate) => candidate.name === fixtureName);
 	if (!fixture) throw new Error(`Benchmark results have no ${fixtureName} fixture.`);
 	const environment = results.environment;
@@ -113,5 +113,37 @@ export function renderBenchmarks(results) {
 			`<p class="bench-note">Median time per render, warm caches; lower is better. ${escape(environment.cpu)} · ${escape(versions[target])}. <a href="https://github.com/sijad/xph/tree/main/benchmarks">All templates, methodology and compile times ↗</a></p></div>`
 		);
 	});
-	return `<div class="bench">${panels.join('')}</div>`;
+	return `<div class="bench">${panels.join('')}${renderCloudflarePanel(cloudflareResults)}</div>`;
+}
+
+// CPU time that Cloudflare recorded, from benchmarks/cloudflare-live-results.json.
+function renderCloudflarePanel(results) {
+	const page = results.pages[fixtureName];
+	if (!page) throw new Error(`Cloudflare benchmark results have no ${fixtureName} page.`);
+	const { environment } = results;
+	const rows = [
+		['xph (Rust)', 'xph-rust'],
+		['xph (JS)', 'xph-js'],
+		['Astro', 'astro'],
+	].map(([label, key]) => ({ label, xph: key !== 'astro', time: page[key].cpuP50 }));
+	const slowest = Math.max(...rows.map((row) => row.time));
+	const ratio = rows.at(-1).time / rows[0].time;
+	const headline =
+		ratio >= 1
+			? `<strong>${formatRatio(ratio)}</strong> less CPU than Astro`
+			: `<strong>${formatRatio(1 / ratio)}</strong> more CPU than Astro`;
+	const body = rows
+		.map(
+			(row) =>
+				`<tr${row.xph ? ' class="bench-xph"' : ''}><th scope="row">${escape(row.label)}</th><td><span class="bench-bar" style="--size:${((row.time / slowest) * 100).toFixed(2)}%"></span><span class="bench-value">${formatTime(row.time)}</span></td></tr>`,
+		)
+		.join('');
+	return (
+		`<div class="bench-panel" data-bench="cloudflare">` +
+		`<p class="bench-headline">${headline} <span>answering a request for a nested dashboard, with xph’s Rust target</span></p>` +
+		`<table class="bench-chart"><caption class="sr-only">Median CPU time per request on Cloudflare Workers; lower is better.</caption>` +
+		`<thead class="sr-only"><tr><th scope="col">Framework</th><th scope="col">Median CPU time</th></tr></thead>` +
+		`<tbody>${body}</tbody></table>` +
+		`<p class="bench-note">Median CPU time per request, as measured by Cloudflare on deployed Workers; lower is better. ${escape(environment.date)} · Astro ${escape(environment.astro)}. <a href="https://github.com/sijad/xph/blob/main/benchmarks/CLOUDFLARE.md">All pages, methodology and how to run it ↗</a></p></div>`
+	);
 }

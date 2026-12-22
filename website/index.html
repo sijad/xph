@@ -1279,11 +1279,14 @@ console.log(response.scripts());</code></pre>
 							xph does its work at build time, so each request runs plain native code. Here is how
 							long one render takes next to the template engines you would use otherwise.
 						</p>
-						<div class="target-switch" role="group" aria-label="Server language">
+						<div class="target-switch" role="group" aria-label="Benchmark">
 							<button type="button" data-target-choice="js" aria-pressed="true">JS</button
 							><button type="button" data-target-choice="php" aria-pressed="false">PHP</button
 							><button type="button" data-target-choice="rust" aria-pressed="false">Rust</button
-							><button type="button" data-target-choice="go" aria-pressed="false">Go</button>
+							><button type="button" data-target-choice="go" aria-pressed="false">Go</button
+							><button type="button" data-bench-choice="cloudflare" aria-pressed="false">
+								Cloudflare
+							</button>
 						</div>
 					</div>
 					<!-- xph:benchmarks -->

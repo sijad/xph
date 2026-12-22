@@ -1,0 +1,6 @@
+{
+	"name": "bench-js",
+	"main": "dist/server/worker.js",
+	"compatibility_date": "2026-06-01",
+	"alias": { "xph-cloudflare/runtime": "../../../packages/xph-cloudflare/dist/runtime.js" },
+}

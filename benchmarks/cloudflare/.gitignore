@@ -1,0 +1,7 @@
+Cargo.lock
+.astro/
+.cloudflare/
+.wrangler/
+build/
+out/
+target/

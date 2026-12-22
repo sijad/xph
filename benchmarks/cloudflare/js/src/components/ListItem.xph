@@ -1,0 +1,5 @@
+---
+export interface Props { name: string; active: boolean; }
+---
+
+<li>{props.active ? <strong>{props.name}</strong> : <span>{props.name}</span>}</li>

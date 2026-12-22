@@ -1,0 +1,20 @@
+[package]
+name = "bench-cloudflare"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Built by ../../cloudflare.mjs. The profile is the one in templates/cloudflare-rust.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+worker = "0.9"
+xph = { path = "../../../packages/xph-rust" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

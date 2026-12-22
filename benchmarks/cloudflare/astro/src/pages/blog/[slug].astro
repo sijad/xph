@@ -1,0 +1,7 @@
+---
+import Layout from "../../components/Layout.astro";
+import { post } from "../../lib/data.ts";
+const server = post(Astro.params.slug!);
+---
+
+<Layout title={server.title}><article><h1>{server.title}</h1><p>{server.body}</p></article><a href="/">All posts</a></Layout>

@@ -1,0 +1,8 @@
+---
+import Layout from "../components/Layout.astro";
+import Group from "../components/Group.astro";
+import { dashboard } from "../lib/data.ts";
+const server = dashboard();
+---
+
+<Layout title={server.title}><h1>{server.title}</h1>{server.groups.map((group) => <Group group={group} />)}</Layout>

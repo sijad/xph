@@ -1,0 +1,8 @@
+---
+import Layout from "../components/Layout.astro";
+import ListItem from "../components/ListItem.astro";
+import { list } from "../lib/data.ts";
+const server = list();
+---
+
+<Layout title="List"><ul>{server.items.map((item) => <ListItem name={item.name} active={item.active} />)}</ul></Layout>

@@ -291,7 +291,8 @@ const runCount = (element) => {
 	counters.delete(element);
 	const start = performance.now();
 	const step = (now) => {
-		const t = Math.min((now - start) / 1400, 1);
+		// The first frame can carry a time from before the click.
+		const t = Math.min(Math.max(now - start, 0) / 1400, 1);
 		draw(1 - (1 - t) ** 4);
 		if (t < 1) requestAnimationFrame(step);
 	};
@@ -300,8 +301,25 @@ const runCount = (element) => {
 const countIn = (scope) => {
 	for (const element of scope.querySelectorAll('strong')) runCount(element);
 };
-const shownBench = (bench) =>
-	bench.querySelector(`[data-bench="${document.documentElement.dataset.target}"]`) ?? bench;
+const cloudflareButton = document.querySelector('[data-bench-choice="cloudflare"]');
+const benchChart = document.querySelector('.bench');
+const shownBench = (bench) => {
+	const shown = bench.classList.contains('shows-cloudflare')
+		? 'cloudflare'
+		: document.documentElement.dataset.target;
+	return bench.querySelector(`[data-bench="${shown}"]`) ?? bench;
+};
+cloudflareButton.addEventListener('click', () => {
+	benchChart.classList.add('shows-cloudflare');
+	for (const button of cloudflareButton.parentElement.children)
+		button.setAttribute('aria-pressed', String(button === cloudflareButton));
+	countIn(shownBench(benchChart));
+});
+// Choosing a language, here or elsewhere on the page, brings its chart back.
+document.addEventListener('xph:target', () => {
+	benchChart.classList.remove('shows-cloudflare');
+	cloudflareButton.setAttribute('aria-pressed', 'false');
+});
 const countScopes = document.querySelectorAll('.speedups, .bench');
 if (!lessMotion.matches && countScopes.length) {
 	const inView = new Set();

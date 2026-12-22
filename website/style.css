@@ -677,6 +677,13 @@ html[data-target='rust'] [data-bench='rust'],
 html[data-target='go'] [data-bench='go'] {
 	visibility: visible;
 }
+/* Cloudflare is a choice of this chart only, over the page's language. */
+html .bench.shows-cloudflare .bench-panel {
+	visibility: hidden;
+}
+html .bench.shows-cloudflare [data-bench='cloudflare'] {
+	visibility: visible;
+}
 .bench-headline {
 	margin: 0 0 26px;
 	font-size: 24px;
