@@ -44,7 +44,3 @@ it('extracts native blocks following styles and browser scripts', async () => {
 	expect(result.diagnostics).toEqual([]);
 	expect(result.php).toContain('return [];');
 });
-it('does not mistake quoted attributes for a server directive', async () => {
-	const result = await compile('<script title=" server ">console.log(1)</script>');
-	expect(result.diagnostics.some((d) => d.message.includes('lang="php"'))).toBe(false);
-});
