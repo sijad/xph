@@ -52,7 +52,7 @@ export async function previewWebsite({
 				'llms.txt',
 				'robots.txt',
 				'sitemap.xml',
-				'og-image.png',
+				'og-img.png',
 			].includes(filename)
 		)
 			return;
@@ -79,7 +79,7 @@ export async function previewWebsite({
 		'/llms-full.txt': ['llms-full.txt', 'text/plain; charset=utf-8'],
 		'/robots.txt': ['robots.txt', 'text/plain; charset=utf-8'],
 		'/sitemap.xml': ['sitemap.xml', 'application/xml; charset=utf-8'],
-		'/og-image.png': ['og-image.png', 'image/png'],
+		'/og-img.png': ['og-img.png', 'image/png'],
 	};
 	const server = createServer(async (request, response) => {
 		if (request.method !== 'GET' && request.method !== 'HEAD') {

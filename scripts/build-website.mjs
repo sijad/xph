@@ -105,7 +105,7 @@ export async function buildWebsite({
 				'llms.txt',
 				'robots.txt',
 				'sitemap.xml',
-				'og-image.png',
+				'og-img.png',
 			].map((file) => copyFile(resolve(sourceDir, file), resolve(outDir, file))),
 		);
 		await writeFile(resolve(outDir, 'index.html'), versioned);
