@@ -1,13 +1,6 @@
-import ts from 'typescript';
+import * as ts from './ts.js';
 import { resolve } from 'node:path';
-import {
-	compilerHost,
-	expressionOptions,
-	expressionProgram,
-	isLibrary,
-	typescriptName,
-	type SharedExpressionPrograms,
-} from './typescript-host.js';
+import { expressionOptions, type SharedExpressionPrograms } from './typescript-host.js';
 import type { Diagnostic, Mapping } from './types.js';
 /** Thrown after its diagnostic has been recorded, so callers abort without reporting twice. */
 export class ReportedError extends Error {}
@@ -36,10 +29,17 @@ export abstract class Expressions {
 	private getProgram: () => ts.Program;
 	/** Project files the type checker read, once it has run. */
 	files: () => string[];
-	get checker(): ts.TypeChecker {
-		return this.getProgram().getTypeChecker();
+	/** Let TypeScript forget the file and its types. */
+	dispose: () => void;
+	get checker(): ts.Checker {
+		return this.getProgram().checker;
 	}
-	file: ts.SourceFile;
+	/** The virtual file, parsed when it is first needed: a static template never does. */
+	get file(): ts.SourceFile {
+		return (this.leased ??= ts.lease(this.name, this.code)).file;
+	}
+	private leased?: ts.Lease;
+	private readonly name: string;
 	nodes: ts.Expression[] = [];
 	constantNamesUsed = new Set<string>();
 	constants: Record<string, unknown> = {};
@@ -66,8 +66,8 @@ export abstract class Expressions {
 		if (n.kind === ts.SyntaxKind.NullKeyword) return known(null);
 		if (ts.isCallExpression(n)) return this.buildTimeValues.get(n);
 		if (ts.isIdentifier(n)) {
-			const declaration = this.bindingSymbol(n)?.valueDeclaration;
-			if (declaration && ts.isParameter(declaration)) return;
+			const declaration = this.checker.declaration(this.bindingSymbol(n));
+			if (declaration && ts.isParameterDeclaration(declaration)) return;
 			if (n.text === 'undefined') return known(undefined);
 			if (Object.hasOwn(this.constants, n.text)) return known(this.constants[n.text]);
 			return;
@@ -173,38 +173,30 @@ export abstract class Expressions {
 			});
 			this.code += '); }\n';
 		}
-		const virtualName = typescriptName(filename + '.tsx');
-		const options = expressionOptions;
-		this.file = ts.createSourceFile(
-			virtualName,
-			this.code,
-			options.target!,
-			true,
-			ts.ScriptKind.TSX,
-		);
-		shared?.add(this.file);
+		const name = (this.name = ts.typescriptName(filename + '.tsx'));
+		this.checked = !!(inputs.length || prefixMappings.length);
+		if (this.checked) {
+			// A program shares the nodes of a file that is held before the program is created.
+			void this.file;
+			shared?.add(name, this.code);
+		}
 		let program: ts.Program | undefined;
-		let own = false;
+		let own: ts.Program | undefined;
 		this.getProgram = () => {
-			if (program) return program;
-			program = shared?.program(this.file);
-			if (program) return program;
-			own = true;
-			const host = compilerHost(options),
-				original = host.getSourceFile;
-			host.getSourceFile = (name, languageVersion, ...rest) =>
-				name === virtualName ? this.file : original(name, languageVersion, ...rest);
-			return (program = expressionProgram(this.file, options, host));
+			if (!program) void this.file;
+			return (program ??=
+				shared?.program(name) ??
+				(own = ts.createProgram(new Map([[name, this.code]]), expressionOptions)));
 		};
-		this.files = () =>
-			!program
-				? []
-				: own
-					? program
-							.getSourceFiles()
-							.filter((source) => source !== this.file && !isLibrary(source.fileName))
-							.map((source) => resolve(source.fileName))
-					: shared!.files(this.file);
+		this.files = () => {
+			if (!own) return program ? shared!.files(name) : [];
+			return ts.reachesFiles(this.file) ? own.imported.map((file) => resolve(file)) : [];
+		};
+		this.dispose = () => {
+			this.leased?.release();
+			own?.dispose();
+		};
+		if (!inputs.length) return;
 		for (const statement of this.file.statements) {
 			if (!ts.isFunctionDeclaration(statement) || !/^__xph\d+$/.test(statement.name?.text ?? ''))
 				continue;
@@ -212,7 +204,20 @@ export abstract class Expressions {
 			const value = returned && ts.isReturnStatement(returned) ? returned.expression : undefined;
 			if (value) this.nodes.push(ts.isParenthesizedExpression(value) ? value.expression : value);
 		}
-		this.checked = !!(inputs.length || prefixMappings.length);
+	}
+	/** Whether a contract has no members to ask TypeScript about, as when it is not declared. */
+	protected declaresNothing(contract: 'Props' | 'Server'): boolean {
+		if (!this.checked) return true;
+		const declarations = this.file.statements.filter(
+			(n) => (n as ts.Statement & { name?: ts.Node }).name?.getText() === contract,
+		);
+		return (
+			declarations.length === 1 &&
+			ts.isInterfaceDeclaration(declarations[0]) &&
+			!declarations[0].members.length &&
+			!declarations[0].heritageClauses?.length &&
+			!declarations[0].typeParameters?.length
+		);
 	}
 	/** Whether the template or frontmatter has user TypeScript to check. */
 	private checked: boolean;
@@ -225,26 +230,17 @@ export abstract class Expressions {
 		// when user code needs diagnostics or emission asks for type information.
 		// Imported modules provide types, but their diagnostics are not reported by
 		// this virtual file. Avoid checking every dependency only to discard them.
-		const checkedProgram = this.checked ? this.getProgram() : undefined;
-		for (const d of checkedProgram
-			? [
-					...checkedProgram.getSyntacticDiagnostics(this.file),
-					...checkedProgram.getSemanticDiagnostics(this.file),
-				]
-			: []) {
-			if (d.file !== this.file) continue;
-			const m = this.mappings.find(
-				(m) => (d.start ?? 0) >= m.generatedStart && (d.start ?? 0) <= m.generatedEnd,
-			);
+		if (!this.checked) return;
+		const { syntax, types } = this.getProgram().diagnostics(this.name);
+		for (const d of [...syntax, ...types]) {
+			const m = this.mappings.find((m) => d.pos >= m.generatedStart && d.pos <= m.generatedEnd);
 			const diagnostic: Diagnostic = {
-				message: ts.flattenDiagnosticMessageText(d.messageText, '\n'),
+				message: ts.message(d),
 				severity: 'error',
 				source: 'typescript',
 				code: `TS${d.code}`,
-				start: m ? m.sourceStart + d.start! - m.generatedStart : 0,
-				end: m
-					? Math.min(m.sourceEnd, m.sourceStart + d.start! - m.generatedStart + (d.length ?? 1))
-					: 0,
+				start: m ? m.sourceStart + d.pos - m.generatedStart : 0,
+				end: m ? Math.min(m.sourceEnd, m.sourceStart + d.end - m.generatedStart) : 0,
 			};
 			// A component attribute's expression is checked as an input and again as a prop.
 			if (
@@ -304,7 +300,7 @@ export abstract class Expressions {
 	}
 	is(node: ts.Node, flag: ts.TypeFlags): boolean {
 		const type = this.checker.getTypeAtLocation(node);
-		return type.isUnion() ? type.types.every((t) => !!(t.flags & flag)) : !!(type.flags & flag);
+		return ts.members(type).every((t) => !!(t.flags & flag));
 	}
 
 	/** The binding an identifier reads; in shorthand `{ name }`, the variable, not the property. */
@@ -346,7 +342,7 @@ export abstract class Expressions {
 		const t = this.checker.getNonNullableType(this.checker.getTypeAtLocation(n.expression));
 		if (
 			t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) ||
-			(!t.isUnion() &&
+			(!t.isUnionType() &&
 				(this.checker.isArrayType(t) ||
 					this.checker.getIndexInfoOfType(t, ts.IndexKind.String) ||
 					this.checker.getIndexInfoOfType(t, ts.IndexKind.Number)))
@@ -381,18 +377,18 @@ export abstract class Expressions {
 	/** `xph.slots.render(name, args?)` with the request-time `xph` and no spreads. */
 	protected isSlotRender(n: ts.CallExpression): boolean {
 		const callee = n.expression;
-		if (
-			!(
-				ts.isPropertyAccessExpression(callee) &&
-				ts.isPropertyAccessExpression(callee.expression) &&
-				ts.isIdentifier(callee.expression.expression) &&
-				callee.expression.expression.text === 'xph' &&
-				callee.expression.name.text === 'slots' &&
-				callee.name.text === 'render'
-			)
-		)
+		if (!(
+			ts.isPropertyAccessExpression(callee) &&
+			ts.isPropertyAccessExpression(callee.expression) &&
+			ts.isIdentifier(callee.expression.expression) &&
+			callee.expression.expression.text === 'xph' &&
+			callee.expression.name.text === 'slots' &&
+			callee.name.text === 'render'
+		))
 			return false;
-		const root = this.checker.getSymbolAtLocation(callee.expression.expression)?.valueDeclaration;
+		const root = this.checker.declaration(
+			this.checker.getSymbolAtLocation(callee.expression.expression),
+		);
 		if (
 			!root ||
 			!ts.isVariableDeclaration(root) ||
@@ -421,7 +417,7 @@ export abstract class Expressions {
 	protected checkValue(value: unknown, type: ts.Type, at: ts.Node): void {
 		const { checker } = this;
 		if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return;
-		const members = type.isUnion() ? type.types : [type];
+		const members = ts.members(type);
 		const nullable = members.some(
 			(t) => t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void),
 		);
@@ -432,7 +428,7 @@ export abstract class Expressions {
 		const present = members.filter(
 			(t) => !(t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void)),
 		);
-		const literals = present.filter((t) => t.isStringLiteral());
+		const literals = present.filter((t) => t.isStringLiteralType());
 		if (literals.length && literals.length === present.length) {
 			if (!literals.some((t) => (t as ts.StringLiteralType).value === value))
 				this.fail(at, `Unexpected value ${String(value)}.`);
@@ -448,9 +444,9 @@ export abstract class Expressions {
 		}
 		if (t.flags & ts.TypeFlags.Object && typeof value === 'object' && !t.getCallSignatures().length)
 			for (const property of t.getProperties()) {
-				const item = (value as Record<string, unknown>)[property.getName()];
+				const item = (value as Record<string, unknown>)[property.name];
 				if (item === undefined && property.flags & ts.SymbolFlags.Optional) continue;
-				this.checkValue(item, checker.getTypeOfSymbolAtLocation(property, at), at);
+				this.checkValue(item, checker.getTypeOfSymbol(property), at);
 			}
 	}
 	styleType(type: ts.Type, node: ts.Node): void {
@@ -460,8 +456,8 @@ export abstract class Expressions {
 			ts.TypeFlags.Null |
 			ts.TypeFlags.Undefined;
 		const validValue = (value: ts.Type): boolean =>
-			value.isUnion() ? value.types.every(validValue) : !!(value.flags & scalar);
-		for (const part of type.isUnion() ? type.types : [type]) {
+			value.isUnionType() ? value.getTypes().every(validValue) : !!(value.flags & scalar);
+		for (const part of ts.members(type)) {
 			if (validValue(part)) continue;
 			if (
 				!(part.flags & ts.TypeFlags.Object) ||
@@ -471,10 +467,8 @@ export abstract class Expressions {
 			)
 				this.fail(node, 'Style requires a string or CSS property object.');
 			const values = [
-				...part
-					.getProperties()
-					.map((property) => this.checker.getTypeOfSymbolAtLocation(property, node)),
-				...this.checker.getIndexInfosOfType(part).map((index) => index.type),
+				...this.checker.getTypesOfSymbols(part.getProperties()),
+				...this.checker.getIndexInfosOfType(part).map((index) => index.valueType),
 			];
 			if (!values.every(validValue))
 				this.fail(node, 'Style properties require strings or numbers.');

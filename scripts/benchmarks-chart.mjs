@@ -35,8 +35,8 @@ const stacks = [
 		target: 'js',
 		engines: [
 			['xph', 'xph-js'],
-			['React SSR', 'react'],
 			['Astro', 'astro'],
+			['React SSR', 'react'],
 		],
 	},
 ];
@@ -141,7 +141,7 @@ function renderCloudflarePanel(results) {
 		.join('');
 	return (
 		`<div class="bench-panel" data-bench="cloudflare">` +
-		`<p class="bench-headline">${headline} <span>answering a request for a nested dashboard, with xph’s Rust target</span></p>` +
+		`<p class="bench-headline">${headline} <span>on a live Cloudflare Worker, with xph’s Rust target</span></p>` +
 		`<table class="bench-chart"><caption class="sr-only">Median CPU time per request on Cloudflare Workers; lower is better.</caption>` +
 		`<thead class="sr-only"><tr><th scope="col">Framework</th><th scope="col">Median CPU time</th></tr></thead>` +
 		`<tbody>${body}</tbody></table>` +

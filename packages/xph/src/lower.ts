@@ -1,4 +1,4 @@
-import ts from 'typescript';
+import * as ts from './ts.js';
 import { decodeHTMLAttribute } from 'entities';
 import {
 	isTemplateElement,
@@ -15,7 +15,7 @@ import {
 	type Expressions,
 } from './expressions.js';
 import { isFragment, type Frontmatter } from './frontmatter.js';
-import { expressionLength, type ServerBlock } from './source.js';
+import { expressionLength, knownExpressionLength, type ServerBlock } from './source.js';
 import type { Assets } from './styles.js';
 import type { CompileContext } from './context.js';
 import type { IR } from './types.js';
@@ -104,7 +104,12 @@ export function gatherExpressions(
 		if (n.type === 'expression') {
 			const start = source.indexOf('{', n.start) + 1;
 			// The expression cannot extend past its own `{...}` container.
-			const length = expressionLength(source.slice(start, n.end)) ?? 0;
+			// The server block's search measured the outermost expressions, in the whole source.
+			const known = knownExpressionLength(source.slice(start));
+			const length =
+				known !== undefined && start + known < n.end
+					? known
+					: (expressionLength(source.slice(start, n.end)) ?? 0);
 			input(source.slice(start, start + length), start, n);
 			return;
 		}
@@ -607,7 +612,7 @@ export abstract class Lowering {
 		const { expressions } = this;
 		const { checker } = expressions;
 		const type = checker.getTypeAtLocation(node);
-		for (const t of type.isUnion() ? type.types : [type]) {
+		for (const t of ts.members(type)) {
 			if (
 				!(t.flags & ts.TypeFlags.Object) ||
 				checker.isArrayType(t) ||
@@ -617,10 +622,10 @@ export abstract class Lowering {
 				return expressions.fail(node, 'Spread attributes require an object.');
 			if (component) continue;
 			for (const property of t.getProperties()) {
-				const name = property.getName();
+				const name = property.name;
 				if (!/^[a-zA-Z_][\w.-]*$/.test(name) || /^on/i.test(name) || name === 'slot')
 					return expressions.fail(node, 'Unsupported spread attribute ' + name);
-				const value = checker.getTypeOfSymbolAtLocation(property, node);
+				const value = checker.getTypeOfSymbol(property);
 				if (name.toLowerCase() === 'style') {
 					expressions.styleType(value, node);
 					continue;
@@ -631,7 +636,7 @@ export abstract class Lowering {
 					ts.TypeFlags.BooleanLike |
 					ts.TypeFlags.Null |
 					ts.TypeFlags.Undefined;
-				if ((value.isUnion() ? value.types : [value]).some((v) => !(v.flags & scalar)))
+				if (ts.members(value).some((v) => !(v.flags & scalar)))
 					return expressions.fail(
 						node,
 						'Only scalar values can be rendered as text or attributes.',

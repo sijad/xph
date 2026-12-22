@@ -32,9 +32,9 @@
 	},
 	"dependencies": {
 		"acf-generator": "^0.3.0",
-		"ajv": "^8.17.1",
-		"chokidar": "^6.0.0",
-		"rolldown": "^1.4.0"
+		"ajv": "^8.20.0",
+		"chokidar": "^6.0.1",
+		"rolldown": "^1.5.1"
 	},
 	"devDependencies": {
 		"xph": "workspace:^",

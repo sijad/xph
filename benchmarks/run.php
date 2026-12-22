@@ -18,7 +18,7 @@ use Twig\Loader\FilesystemLoader;
 use Twig\Source;
 
 // One engine per process: run.mjs runs this once for each.
-[$script, $directory, $engine, $fixturesFile, $ssr, $warmup, $iterations, $samples, $renders] = $argv;
+[$script, $directory, $engine, $fixturesFile, $ssr, $warmup, $iterations, $samples, $renders, $sampleMs] = $argv;
 $files = new Filesystem();
 $compiler = new BladeCompiler($files, $directory . '/cache');
 $files->ensureDirectoryExists($directory . '/cache');
@@ -73,6 +73,13 @@ function measure(callable $operation, int $count): float {
   return (hrtime(true) - $start) / $count / 1000;
 }
 
+/** Warms an operation up; returns how many fit in a sample, which are at most `$count`. */
+function warm(callable $operation, int $count, int $warmup, int $sampleMs): int {
+  $warmed = 0;
+  for ($end = hrtime(true) + $warmup * 1_000_000; hrtime(true) < $end; $warmed++) $operation();
+  return min($count, (int) ceil($warmed * $sampleMs / $warmup));
+}
+
 $results = [];
 foreach ($fixtures as $fixture) {
   $name = $fixture['name'];
@@ -91,13 +98,12 @@ foreach ($fixtures as $fixture) {
   };
   // xph may preserve one newline after its frontmatter; ignore only outer whitespace.
   $html = $engine === 'inertia' ? inertiaApp($render()) : trim($render());
-  foreach (array_filter([$compile, $render]) as $operation) {
-    for ($end = hrtime(true) + (int) $warmup * 1_000_000; hrtime(true) < $end;) $operation();
-  }
+  $compiles = $compile ? warm($compile, (int) $iterations, (int) $warmup, (int) $sampleMs) : 0;
+  $count = warm($render, (int) $renders, (int) $warmup, (int) $sampleMs);
   $row = ['html' => $html, 'compile' => [], 'render' => []];
   for ($sample = 0; $sample < (int) $samples; $sample++) {
-    if ($compile) $row['compile'][] = measure($compile, (int) $iterations);
-    $row['render'][] = measure($render, (int) $renders);
+    if ($compile) $row['compile'][] = measure($compile, $compiles);
+    $row['render'][] = measure($render, $count);
   }
   $results[$name] = $row;
 }

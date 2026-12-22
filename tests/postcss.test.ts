@@ -161,3 +161,26 @@ it('minifies imported CSS after PostCSS output', async () => {
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+it('gives plugins imported CSS as written, without merging its layers', async () => {
+	const root = await mkdtemp(join(tmpdir(), 'xph-postcss-layers-'));
+	try {
+		await writeFile(join(root, 'theme.css'), '@import "./utils.css";');
+		await writeFile(
+			join(root, 'utils.css'),
+			'@layer utils { .a { margin: 0 0 } } @layer utils { .b { margin: 0 0 } }',
+		);
+		// Like postcss-extend-rule, which only handles the first rule of each top-level block.
+		await writeFile(
+			join(root, 'postcss.config.cjs'),
+			`module.exports = { plugins: [{ postcssPlugin: 'first', OnceExit(root) { root.each((n) => { n.first.first.value += ' 1px'; }); } }] };`,
+		);
+		const result = await compile("---\nimport './theme.css';\n---\n<p>Hello</p>", {
+			filename: join(root, 'Page.xph'),
+		});
+		expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+		expect(result.assets[0].content.trim()).toBe('@layer utils{.a,.b{margin:0 0 1px}}');
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});

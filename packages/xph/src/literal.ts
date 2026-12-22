@@ -1,4 +1,4 @@
-import ts from 'typescript';
+import * as ts from './ts.js';
 
 const NOT_LITERAL = 'Frontmatter constants must be literal data.';
 
@@ -43,7 +43,7 @@ export function literalValue(n: ts.Expression, scope: Record<string, unknown> = 
 		ts.isParenthesizedExpression(n) ||
 		ts.isAsExpression(n) ||
 		ts.isSatisfiesExpression(n) ||
-		ts.isTypeAssertionExpression(n)
+		ts.isTypeAssertion(n)
 	)
 		return value(n.expression);
 	if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) return n.text;
@@ -106,7 +106,7 @@ export function frontmatterConstants(source: string, filename = 'component.xph')
 	const front = /^---[^\S\r\n]*\r?\n([\s\S]*?)^---[^\S\r\n]*(?:\r?\n|$)/m.exec(source);
 	const constants: Record<string, unknown> = {};
 	if (!front || front.index !== 0) return constants;
-	const sf = ts.createSourceFile(filename + '.ts', front[1], ts.ScriptTarget.Latest, true);
+	const sf = ts.parse(filename + '.ts', front[1]);
 	for (const statement of sf.statements) {
 		if (
 			!ts.isVariableStatement(statement) ||

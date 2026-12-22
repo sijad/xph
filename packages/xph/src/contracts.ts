@@ -1,4 +1,4 @@
-import ts from 'typescript';
+import * as ts from './ts.js';
 import type { Contract } from './types.js';
 export const emptyContract: Contract = { kind: 'object', fields: {} };
 /** The syntactic reader cannot express this type, but the type-checker resolver may. */
@@ -59,9 +59,13 @@ export function interfaceContract(
 	const fields: Extract<Contract, { kind: 'object' }>['fields'] = Object.create(null);
 	for (const clause of node.heritageClauses ?? []) {
 		for (const base of clause.types) {
-			if (!ts.isIdentifier(base.expression) || base.typeArguments?.length)
+			if (
+				!ts.isTypeReferenceNode(base) ||
+				!ts.isIdentifier(base.typeName) ||
+				base.typeArguments?.length
+			)
 				throw new SyntaxOnlyContractError('Contract bases must be local, non-generic types.');
-			const name = base.expression.text;
+			const name = base.typeName.text;
 			if (seen.has(name)) throw new Error(`Recursive contract ${name} is unsupported.`);
 			const ref = aliases.get(name);
 			if (!ref) throw new SyntaxOnlyContractError(`Unknown contract ${name}.`);
@@ -82,6 +86,9 @@ export function interfaceContract(
 	if (own.kind === 'object') Object.assign(fields, own.fields);
 	return { kind: 'object', fields };
 }
+/** Whether a member is declared with `?`. */
+const optional = (member: ts.PropertySignatureDeclaration | ts.MethodSignatureDeclaration) =>
+	member.postfixToken?.kind === ts.SyntaxKind.QuestionToken;
 function objectContract(
 	members: ts.NodeArray<ts.TypeElement>,
 	aliases: Map<string, ts.TypeNode | ts.InterfaceDeclaration>,
@@ -92,10 +99,10 @@ function objectContract(
 		if (ts.isIndexSignatureDeclaration(member))
 			throw new SyntaxOnlyContractError('Unsupported contract index signature.');
 		if (
-			ts.isMethodSignature(member) &&
+			ts.isMethodSignatureDeclaration(member) &&
 			member.name &&
 			!ts.isComputedPropertyName(member.name) &&
-			!member.questionToken
+			!optional(member)
 		) {
 			if (Object.hasOwn(fields, (member.name as ts.Identifier).text))
 				throw new Error('Server method overloads are unsupported.');
@@ -106,7 +113,7 @@ function objectContract(
 			continue;
 		}
 		if (
-			!ts.isPropertySignature(member) ||
+			!ts.isPropertySignatureDeclaration(member) ||
 			!member.type ||
 			!member.name ||
 			ts.isComputedPropertyName(member.name)
@@ -114,7 +121,7 @@ function objectContract(
 			throw new Error('Contracts support explicitly typed properties only.');
 		fields[(member.name as ts.Identifier).text] = {
 			type: contract(member.type, aliases, seen),
-			optional: !!member.questionToken,
+			optional: optional(member),
 		};
 	}
 	return { kind: 'object', fields };
@@ -130,7 +137,7 @@ export function hasFunction(type: Contract): boolean {
 	);
 }
 function functionContract(
-	node: ts.FunctionTypeNode | ts.MethodSignature,
+	node: ts.FunctionTypeNode | ts.MethodSignatureDeclaration,
 	aliases: Map<string, ts.TypeNode | ts.InterfaceDeclaration>,
 	seen: Set<string>,
 ): Contract {

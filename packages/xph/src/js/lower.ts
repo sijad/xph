@@ -1,4 +1,4 @@
-import ts from 'typescript';
+import * as ts from '../ts.js';
 import { Lowering } from '../lower.js';
 import type { IR } from '../types.js';
 import { jsLiteral } from './expressions.js';
@@ -47,8 +47,8 @@ export class JsLowering extends Lowering {
 		component: boolean,
 		code: string,
 	) {
-		if (component || type.isUnion() || ts.isObjectLiteralExpression(node)) return code;
-		return `$.ordered(${code}, ${jsLiteral(type.getProperties().map((p) => p.getName()))})`;
+		if (component || type.isUnionType() || ts.isObjectLiteralExpression(node)) return code;
+		return `$.ordered(${code}, ${jsLiteral(type.getProperties().map((p) => p.name))})`;
 	}
 	protected override classCode(node: ts.Expression): string {
 		if (ts.isParenthesizedExpression(node)) return this.classCode(node.expression);

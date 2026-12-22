@@ -31,7 +31,7 @@ interface Case {
 	completion: { block: string; label: RegExp; expected: string };
 	/** A block that uses a name without its import, and the block after the quick fix for it. */
 	missing: { block: string; at: string; title: RegExp; expected: string };
-	/** The extraction of `1 + 2`; Intelephense needs a licence for it. */
+	/** The extraction of `1 + 2`; Intelephense needs a licence for it, and TypeScript has none. */
 	extract?: { title: RegExp; expected: string };
 	organize?: { block: string; expected: string };
 	/** An error in `bad` that the server finds without a build. */
@@ -170,10 +170,6 @@ const cases: Record<'go' | 'rust' | 'php' | 'js', Case> = {
 			title: /import/,
 			expected:
 				"  import { other, shout } from '../../lib/shout.ts';\n\n  return { length: other + shout('a').length };",
-		},
-		extract: {
-			title: /Extract to constant/,
-			expected: '  const newLocal = 1 + 2;\n  const x = newLocal;\n',
 		},
 		organize: {
 			block:

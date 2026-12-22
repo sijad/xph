@@ -1,4 +1,4 @@
-import ts from 'typescript';
+import * as ts from '../ts.js';
 import type { ServerBlockLanguage } from '../target.js';
 
 /** Errors of a string, template literal, regular expression or comment without an end. */
@@ -10,17 +10,12 @@ const FUNCTION = 'async function server() {';
 /** Whether `code` stops inside a string, template literal, regular expression or comment. */
 function endsInside(code: string): boolean {
 	const text = FUNCTION + code;
-	const file = ts.createSourceFile('server.ts', text, ts.ScriptTarget.Latest);
-	// Not in TypeScript's public types.
-	const { parseDiagnostics = [] } = file as { parseDiagnostics?: ts.Diagnostic[] };
 	// A string or regular expression that its line cuts off is a mistake, and does not go on.
 	if (
-		parseDiagnostics.some(
-			(d) => UNTERMINATED.has(d.code) && !/[\r\n]/.test(text.slice(d.start ?? text.length)),
-		)
+		ts.syntaxErrors(text).some((d) => UNTERMINATED.has(d.code) && !/[\r\n]/.test(text.slice(d.pos)))
 	)
 		return true;
-	const { pos } = file.endOfFileToken;
+	const { pos } = ts.parse('/server.ts', text).endOfFileToken;
 	const comment = [
 		...(ts.getTrailingCommentRanges(text, pos) ?? []),
 		...(ts.getLeadingCommentRanges(text, pos) ?? []),
@@ -57,15 +52,15 @@ export function splitImports(
 	code: string,
 	relative: (specifier: string) => string = (specifier) => specifier,
 ): { imports: string[]; spans: { start: number; end: number }[]; body: string } {
-	const file = ts.createSourceFile('server.ts', code, ts.ScriptTarget.Latest, true);
-	const specifiers: ts.StringLiteralLike[] = [];
+	const file = ts.parse('/server.ts', code);
+	const specifiers: ts.StringLiteralLikeNode[] = [];
 	const visit = (node: ts.Node) => {
 		const specifier = ts.isImportDeclaration(node)
 			? node.moduleSpecifier
 			: ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
 				? node.arguments[0]
 				: undefined;
-		if (specifier && ts.isStringLiteralLike(specifier) && /^\.\.?(?:\/|$)/.test(specifier.text))
+		if (specifier && ts.isStringLiteralLikeNode(specifier) && /^\.\.?(?:\/|$)/.test(specifier.text))
 			specifiers.push(specifier);
 		ts.forEachChild(node, visit);
 	};

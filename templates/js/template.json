@@ -31,7 +31,7 @@
     "concurrently": "^10.0.7",
     "prettier": "^3.9.10",
     "prettier-plugin-xph": "^0.2.0",
-    "typescript": "^6.0.0"
+    "typescript": "^7.1.0"
   },
   "gitignore": ["node_modules/", "views/"],
   "agents": "### JavaScript\n\n- `npx xph build` compiles the components into ES modules in `views/`, with type declarations.\n- Render with typed props: `import Page from './views/components/Page.js'` and `await Page.render({…})`, or `await response.render(Page, {…})` with `const response = renderer()` from `./views/xph.js` to collect styles and scripts.\n- Server blocks import project files relative to the component, with their extension: `import { find } from '../lib/users.ts'`.",

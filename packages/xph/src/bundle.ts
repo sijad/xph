@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { bundleAsync, Features, transform } from 'lightningcss';
+import { isAbsolute, join, resolve } from 'node:path';
+import { Features, transform } from 'lightningcss';
+import postcss, { type Root } from 'postcss';
+import postcssImport from 'postcss-import';
 import type { OutputChunk, Plugin, RolldownOutput } from 'rolldown';
 
 /** A module id that names no file: Rolldown's virtual `\0` ids and `<xph-...>` placeholders. */
@@ -38,33 +40,45 @@ const printing = {
 };
 
 /** Resolve a stylesheet `@import` relative to its importer, else from node_modules. */
-function resolveCSS(specifier: string, from: string): string {
-	if (/^[./]/.test(specifier) || isAbsolute(specifier)) return resolve(dirname(from), specifier);
+function resolveCSS(specifier: string, directory: string): string {
+	if (/^[./]/.test(specifier) || isAbsolute(specifier)) return resolve(directory, specifier);
 	try {
-		return createRequire(from).resolve(specifier);
+		return createRequire(join(directory, '_')).resolve(specifier);
 	} catch {
 		throw new Error(`Could not resolve "${specifier}"`);
 	}
 }
 
 /**
- * Inline a stylesheet's `@import`s. `code` stands for a file in `directory`; `url()`s are kept
- * as written. Every file read is added to `inputs`, even when bundling fails.
+ * Of a stylesheet imported more than once, keep the last copy: it is the one that wins the
+ * cascade. `@layer`s all stay, because the first one decides the order of the layers.
+ */
+function dropRepeated(css: Root) {
+	const seen = new Set<string>();
+	for (const node of [...css.nodes].reverse()) {
+		if (node.type === 'atrule' && /^(?:layer|import|charset)$/i.test(node.name)) continue;
+		const key = `${node.source?.input.file}:${node.source?.start?.offset}:${node}`;
+		if (seen.has(key)) node.remove();
+		else seen.add(key);
+	}
+}
+
+/**
+ * Inline a stylesheet's `@import`s, except remote ones, and leave the rest as written: PostCSS
+ * plugins may run on the result. `code` stands for a file in `directory`; `url()`s are not
+ * rebased. Every file read is added to `inputs`, even when bundling fails.
  */
 export async function bundleCSS(
 	code: string,
 	directory: string,
 	inputs: Set<string>,
-	minify = false,
-): Promise<string> {
-	const entry = join(directory, '<xph-entry>.css');
-	const { code: out } = await bundleAsync({
-		...printing,
-		filename: entry,
-		minify,
-		resolver: {
-			async read(file) {
-				if (file === entry) return code;
+): Promise<Root> {
+	const { root } = await postcss([
+		postcssImport({
+			skipDuplicates: false,
+			warnOnEmpty: false,
+			resolve: resolveCSS,
+			async load(file) {
 				inputs.add(file);
 				try {
 					return await readFile(file, 'utf8');
@@ -72,33 +86,33 @@ export async function bundleCSS(
 					throw new Error(`Could not resolve "${file}"`);
 				}
 			},
-			resolve: resolveCSS,
-		},
-	});
-	return minify ? out.toString() + '\n' : out.toString();
+		}),
+	]).process(code, { from: join(directory, '<xph-entry>.css'), map: false });
+	dropRepeated(root as Root);
+	return root as Root;
 }
 
-/** Minify a stylesheet that has no `@import`s left. */
-export function minifyCSS(code: string, filename: string): string {
-	return transform({ ...printing, filename, code: Buffer.from(code), minify: true }).code + '\n';
+/** Minify a stylesheet, after its imports are inlined and PostCSS plugins ran, as Vite does. */
+export function minifyCSS(css: Root, filename: string): string {
+	const code = Buffer.from(css.toString());
+	return transform({ ...printing, filename, code, minify: true }).code + '\n';
 }
 
 /**
- * Rolldown no longer bundles CSS: this plugin bundles each imported stylesheet with
- * Lightning CSS and emits one `[entry].css` asset per entry chunk holding the CSS that
- * chunk reaches through its static and dynamic imports.
+ * Rolldown no longer bundles CSS: this plugin emits one `[entry].css` asset per entry
+ * chunk holding the stylesheets that chunk reaches through its static and dynamic imports.
  */
 export function cssPlugin(inputs: Set<string>): Plugin {
-	const styles = new Map<string, string>();
+	const styles = new Set<string>();
 	return {
 		name: 'xph-css',
-		async load(id) {
+		load(id) {
 			if (!id.endsWith('.css') || virtual(id)) return;
 			inputs.add(id);
-			styles.set(id, await bundleCSS(await readFile(id, 'utf8'), dirname(id), inputs));
+			styles.add(id);
 			return { code: '', moduleType: 'js', moduleSideEffects: true };
 		},
-		generateBundle(_, bundle) {
+		async generateBundle(_, bundle) {
 			const chunks = new Map(
 				Object.values(bundle).flatMap((o) => (o.type === 'chunk' ? [[o.fileName, o]] : [])),
 			) as Map<string, OutputChunk>;
@@ -126,12 +140,13 @@ export function cssPlugin(inputs: Set<string>): Plugin {
 					}
 				};
 				visit(chunk);
-				if (css.size)
-					this.emitFile({
-						type: 'asset',
-						name: chunk.name + '.css',
-						source: minifyCSS([...css].map((id) => styles.get(id)).join('\n'), chunk.name + '.css'),
-					});
+				if (!css.size) continue;
+				const imports = [...css].map((id) => `@import ${JSON.stringify(id)};`).join('\n');
+				const source = minifyCSS(
+					await bundleCSS(imports, process.cwd(), inputs),
+					chunk.name + '.css',
+				);
+				this.emitFile({ type: 'asset', name: chunk.name + '.css', source });
 			}
 		},
 	};

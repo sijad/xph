@@ -1,4 +1,4 @@
-import ts from 'typescript';
+import * as ts from '../ts.js';
 import { phpLiteral } from '../contracts.js';
 import { Lowering } from '../lower.js';
 import type { IR } from '../types.js';
@@ -65,8 +65,8 @@ export class PhpLowering extends Lowering {
 		component: boolean,
 		code: string,
 	) {
-		if (component || type.isUnion() || ts.isObjectLiteralExpression(node)) return code;
-		const keys = type.getProperties().map((p) => p.getName());
+		if (component || type.isUnionType() || ts.isObjectLiteralExpression(node)) return code;
+		const keys = type.getProperties().map((p) => p.name);
 		return keys.length ? `\\Xph\\ordered(${code}, ${phpLiteral(keys)})` : code;
 	}
 	protected override classCode(node: ts.Expression): string {
@@ -87,7 +87,7 @@ export class PhpLowering extends Lowering {
 			return `(${expressions.condition(node.condition)} ? ${this.classCode(node.whenTrue)} : ${this.classCode(node.whenFalse)})`;
 		// Objects map class names to conditions; arrays and scalars are class values.
 		const type = checker.getTypeAtLocation(node);
-		const types = type.isUnion() ? type.types : [type];
+		const types = ts.members(type);
 		const list = (t: ts.Type) => checker.isArrayType(t) || checker.isTupleType(t);
 		const object =
 			!types.some(list) && types.some((t) => !!(t.flags & ts.TypeFlags.Object) && !list(t));

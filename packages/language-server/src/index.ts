@@ -2,7 +2,6 @@ import { readFile, realpath } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
-import ts from 'typescript';
 import { CODE_ACTION_KINDS, wantsWholeBlock } from './edits.js';
 import { componentId, projectRoot } from './project.js';
 import { serverLanguage, type ServerLanguageClient } from './server-language.js';
@@ -16,10 +15,17 @@ import {
 import { formatComponent, FormattingSyntaxError, projectFormatOptions } from './format.js';
 import { DiagnosticsWorker, type DiagnosticsRequest } from './diagnostics.js';
 import { StylesheetLanguageService } from './css.js';
-import { cssPropertyDeclarations, VirtualTypeScript } from './typescript.js';
+import {
+	cssPropertyDeclarations,
+	declarationsOf,
+	spanOf,
+	TypeScriptServer,
+	virtualOptions,
+} from './typescript.js';
 import {
 	compile,
 	targetOf,
+	ts,
 	position,
 	offsetAt as sourceOffset,
 	extractServerScript,
@@ -85,6 +91,18 @@ export interface ConfigSource {
 	load(): Promise<Partial<Config>>;
 }
 
+/** The types of a component's template. */
+function typeProgram(uri: string, result: CompileResult, unsaved: Map<string, string>) {
+	const filename = ts.typescriptName(fileURLToPath(uri) + '.tsx');
+	const program = ts.createProgram(new Map([[filename, result.virtual.code]]), virtualOptions, {
+		unsaved,
+	});
+	return { program, file: program.sourceFile(filename)! };
+}
+
+/** TypeScript for the templates of every component. Auto-imports would have no place in them. */
+const typescript = new TypeScriptServer({ typescript: { suggest: { autoImports: false } } });
+
 export class LanguageServer {
 	documents = new Map<string, Document>();
 	config: Partial<Config> = { srcDir: 'src' };
@@ -95,9 +113,6 @@ export class LanguageServer {
 	private watchFiles = false;
 	private formatting = 0;
 	private stylesheets = new StylesheetLanguageService();
-	private typescript = new VirtualTypeScript((file) =>
-		this.documents.get(pathToFileURL(file).href),
-	);
 	private diagnosticsWorker = new DiagnosticsWorker(
 		// Source-based tests use the built worker, just as CLI transport tests do.
 		new URL(
@@ -302,19 +317,19 @@ export class LanguageServer {
 		result.virtual.code += native.code;
 		result.virtual.mappings.push(...native.mappings);
 		if (!recover && native.mappings.length) {
-			const { program, file } = this.typeProgram(uri, result);
-			for (const diagnostic of program.getSemanticDiagnostics(file)) {
+			const { program, file } = typeProgram(uri, result, this.unsaved());
+			for (const diagnostic of program.diagnostics(file.fileName).types) {
 				if (diagnostic.code === 17001 || diagnostic.code === 2783) continue;
 				const mapping = native.mappings.find(
-					(m) =>
-						diagnostic.start !== undefined &&
-						diagnostic.start >= m.generatedStart &&
-						diagnostic.start < m.generatedEnd,
+					(m) => diagnostic.pos >= m.generatedStart && diagnostic.pos < m.generatedEnd,
 				);
 				if (mapping) {
-					const start = mapping.sourceStart + diagnostic.start! - mapping.generatedStart;
-					const end = Math.min(mapping.sourceEnd, start + (diagnostic.length ?? 1));
-					const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n');
+					const start = mapping.sourceStart + diagnostic.pos - mapping.generatedStart;
+					const end = Math.min(
+						mapping.sourceEnd,
+						start + Math.max(1, diagnostic.end - diagnostic.pos),
+					);
+					const message = ts.message(diagnostic);
 					if (
 						!result.diagnostics.some(
 							(item) =>
@@ -338,10 +353,13 @@ export class LanguageServer {
 		result.diagnostics.sort((a, b) => a.start - b.start || a.end - b.end);
 		return result;
 	}
-	private typeProgram(uri: string, result: CompileResult) {
-		const filename = fileURLToPath(uri) + '.tsx';
-		const program = this.typescript.use(filename, result.virtual.code).getProgram()!;
-		return { program, file: program.getSourceFile(filename)! };
+	/** The open TypeScript and JavaScript files, which components can import. */
+	private unsaved() {
+		const files = new Map<string, string>();
+		for (const [uri, { text }] of this.documents)
+			if (uri.startsWith('file:') && /\.[cm]?[jt]sx?$/.test(uri))
+				files.set(ts.typescriptName(fileURLToPath(uri)), text);
+		return files;
 	}
 	private async propDefinitions(uri: string, component: string, name: string) {
 		const targetUri = pathToFileURL(resolve(dirname(fileURLToPath(uri)), component)).href;
@@ -350,8 +368,8 @@ export class LanguageServer {
 			(await readFile(fileURLToPath(targetUri), 'utf8').catch(() => undefined));
 		if (text === undefined) return [];
 		const result = await this.component(targetUri, text);
-		const { program, file } = this.typeProgram(targetUri, result);
-		const checker = program.getTypeChecker();
+		const { program, file } = typeProgram(targetUri, result, this.unsaved());
+		const { checker } = program;
 		const props = file.statements
 			.flatMap((statement) =>
 				ts.isVariableStatement(statement) ? [...statement.declarationList.declarations] : [],
@@ -361,7 +379,7 @@ export class LanguageServer {
 			);
 		if (!props) return [];
 		const property = checker.getPropertyOfType(checker.getTypeAtLocation(props), name);
-		return (property?.getDeclarations() ?? []).flatMap((declaration) => {
+		return declarationsOf(property).flatMap((declaration) => {
 			const target = declaration.getSourceFile();
 			const node =
 				'name' in declaration && declaration.name ? (declaration.name as ts.Node) : declaration;
@@ -585,6 +603,7 @@ export class LanguageServer {
 					if (!this.config.target) return;
 					// The server-block language server runs under xph, so it only hears of file changes from here.
 					this.serverClient?.filesChanged(params.changes);
+					typescript.changed(params.changes);
 					// Components, imported TypeScript (such as ACF group types) and PHP the native
 					// diagnostics see (such as a regenerated acf.generated.php) all affect open documents.
 					if (
@@ -602,7 +621,7 @@ export class LanguageServer {
 					this.serverClient?.close(uri);
 					this.documents.delete(uri);
 					this.stylesheets.close(uri);
-					if (uri.startsWith('file:')) this.typescript.forget(fileURLToPath(uri) + '.tsx');
+					if (uri.startsWith('file:')) typescript.forget(fileURLToPath(uri) + '.tsx');
 					if (!this.documents.size) this.diagnosticsWorker.dispose();
 					this.send({
 						jsonrpc: '2.0',
@@ -613,6 +632,7 @@ export class LanguageServer {
 				}
 				case 'shutdown':
 					this.serverClient?.dispose();
+					typescript.dispose();
 					for (const d of this.documents.values()) {
 						clearTimeout(d.timer);
 						d.abort?.abort();
@@ -621,6 +641,7 @@ export class LanguageServer {
 					break;
 				case 'exit':
 					this.serverClient?.dispose();
+					typescript.dispose();
 					this.diagnosticsWorker.dispose();
 					process.exit(0);
 					break;
@@ -827,7 +848,7 @@ export class LanguageServer {
 			const front = /^---[^\S\r\n]*\r?\n([\s\S]*?)^---/m.exec(doc.text);
 			if (front?.index === 0) {
 				const start = front[0].indexOf('\n') + 1;
-				const file = ts.createSourceFile('frontmatter.ts', front[1], ts.ScriptTarget.Latest, true);
+				const file = ts.parse('/frontmatter.ts', front[1]);
 				for (const statement of file.statements) {
 					if (!ts.isImportDeclaration(statement)) continue;
 					const name = statement.importClause?.name;
@@ -849,14 +870,23 @@ export class LanguageServer {
 		);
 		if (!mapping) return null;
 		const pos = mapping.generatedStart + offset - mapping.sourceStart;
-		// Re-focus after every await: other requests share the language service.
-		const service = () => this.typescript.use(filename, result.virtual.code);
+		const { code } = result.virtual;
+		const { program, file } = typeProgram(uri, result, this.unsaved());
+		const { checker } = program;
+		const ask = async () => {
+			await typescript.use(new Map([[filename, code]]), virtualOptions);
+			typescript.edit(this.unsaved());
+			typescript.refresh(program.imported);
+			return typescript.request(method, filename, { position: position(code, pos) });
+		};
 		{
 			if (method === 'textDocument/completion') {
-				let entries = service().getCompletionsAtPosition(filename, pos, {})?.entries ?? [];
-				const program = service().getProgram()!;
-				const file = program.getSourceFile(filename)!;
-				const checker = program.getTypeChecker();
+				const completions = await ask();
+				let entries: any[] = (completions?.items ?? completions ?? []).map((item: any) => ({
+					...item,
+					// Optional properties end with a question mark.
+					label: item.label.replace(/\?$/, ''),
+				}));
 				let receiver: ts.Expression | undefined;
 				const findReceiver = (node: ts.Node) => {
 					if (
@@ -871,23 +901,21 @@ export class LanguageServer {
 				const frontEnd = doc.text.startsWith('---') ? doc.text.indexOf('\n---', 3) + 4 : 0;
 				if (receiver && offset > frontEnd) {
 					const type = checker.getNonNullableType(checker.getTypeAtLocation(receiver));
-					const types = type.isUnion() ? type.types : [type];
+					const types = ts.members(type);
 					entries = entries.filter((entry) =>
 						types.every((part) => {
-							if (checker.isArrayType(part)) return entry.name === 'length' || entry.name === 'map';
+							if (checker.isArrayType(part))
+								return entry.label === 'length' || entry.label === 'map';
 							if (
 								part.flags &
 								(ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)
 							)
 								return false;
-							const property = checker.getPropertyOfType(part, entry.name);
+							const property = checker.getPropertyOfType(part, entry.label);
 							return (
 								!!property &&
-								(!property.declarations?.length ||
-									property.declarations.some(
-										(declaration) =>
-											!program.isSourceFileDefaultLibrary(declaration.getSourceFile()),
-									))
+								(!property.declarations.length ||
+									property.declarations.some(({ path }) => !ts.isLibrary(path)))
 							);
 						}),
 					);
@@ -895,15 +923,14 @@ export class LanguageServer {
 				return {
 					isIncomplete: false,
 					items: entries.map((e) => ({
-						label: e.name,
-						kind: e.kind === 'property' ? 10 : 6,
+						label: e.label,
+						// Properties are fields to TypeScript.
+						kind: e.kind === 5 ? 10 : 6,
 						sortText: e.sortText,
 					})),
 				};
 			}
 			if (method === 'textDocument/definition') {
-				const file = service().getProgram()!.getSourceFile(filename)!;
-				const checker = service().getProgram()!.getTypeChecker();
 				let cssProperty: ts.PropertyAssignment | undefined;
 				const findCSSProperty = (node: ts.Node) => {
 					if (
@@ -913,8 +940,8 @@ export class LanguageServer {
 						ts.isObjectLiteralExpression(node.parent)
 					) {
 						const type = checker.getContextualType(node.parent);
-						const types = type?.isUnion() ? type.types : type ? [type] : [];
-						if (types.some((part) => part.getSymbol()?.getName() === 'CSSProperties'))
+						const types = type ? ts.members(type) : [];
+						if (types.some((part) => part.getSymbol()?.name === 'CSSProperties'))
 							cssProperty = node;
 					}
 					ts.forEachChild(node, findCSSProperty);
@@ -927,7 +954,9 @@ export class LanguageServer {
 					if (declarations?.length)
 						return declarations.map((declaration) => {
 							const source = declaration.getSourceFile();
-							const target = ts.isPropertySignature(declaration) ? declaration.name : declaration;
+							const target = ts.isPropertySignatureDeclaration(declaration)
+								? declaration.name
+								: declaration;
 							return {
 								uri: pathToFileURL(source.fileName).href,
 								range: {
@@ -945,7 +974,7 @@ export class LanguageServer {
 				};
 				findAttribute(file);
 				if (attribute) {
-					const tag = attribute.parent.parent.tagName.getText(file);
+					const tag = (attribute.parent.parent as ts.JsxOpeningElement).tagName.getText(file);
 					if (result.imports[tag]) {
 						const locations = await this.propDefinitions(
 							uri,
@@ -959,58 +988,33 @@ export class LanguageServer {
 					}
 				}
 				const locations = [];
-				for (const definition of service().getDefinitionAtPosition(filename, pos) ?? []) {
-					if (definition.fileName === filename) {
-						const target = result.virtual.mappings.find(
-							(m) =>
-								definition.textSpan.start >= m.generatedStart &&
-								definition.textSpan.start < m.generatedEnd,
-						);
-						if (!target) {
-							const location = componentLocation(definition.name);
-							if (location) locations.push(location);
-							continue;
-						}
-						const start = target.sourceStart + definition.textSpan.start - target.generatedStart;
-						locations.push({
-							uri,
-							range: {
-								start: position(doc.text, start),
-								end: position(
-									doc.text,
-									Math.min(target.sourceEnd, start + definition.textSpan.length),
-								),
-							},
-						});
-					} else {
-						const text =
-							this.documents.get(pathToFileURL(definition.fileName).href)?.text ??
-							ts.sys.readFile(definition.fileName);
-						if (text === undefined) continue;
-						locations.push({
-							uri: pathToFileURL(definition.fileName).href,
-							range: {
-								start: position(text, definition.textSpan.start),
-								end: position(text, definition.textSpan.start + definition.textSpan.length),
-							},
-						});
+				for (const definition of (await ask()) ?? []) {
+					if (definition.uri !== pathToFileURL(filename).href) {
+						locations.push({ uri: definition.uri, range: definition.range });
+						continue;
 					}
+					const { start: at, length } = spanOf(code, definition.range);
+					const target = result.virtual.mappings.find(
+						(m) => at >= m.generatedStart && at < m.generatedEnd,
+					);
+					if (!target) {
+						const location = componentLocation(code.slice(at, at + length));
+						if (location) locations.push(location);
+						continue;
+					}
+					const start = target.sourceStart + at - target.generatedStart;
+					locations.push({
+						uri,
+						range: {
+							start: position(doc.text, start),
+							end: position(doc.text, Math.min(target.sourceEnd, start + length)),
+						},
+					});
 				}
 				return locations.length ? locations : null;
 			}
-			const info = service().getQuickInfoAtPosition(filename, pos);
-			return info
-				? {
-						contents: {
-							kind: 'markdown',
-							value:
-								'```typescript\n' +
-								ts.displayPartsToString(info.displayParts) +
-								'\n```\n' +
-								ts.displayPartsToString(info.documentation),
-						},
-					}
-				: null;
+			const info = await ask();
+			return info ? { contents: info.contents } : null;
 		}
 	}
 }

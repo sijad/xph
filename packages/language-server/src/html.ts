@@ -1,4 +1,4 @@
-import ts from 'typescript';
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
 	getLanguageService,
@@ -7,7 +7,7 @@ import {
 	type Location,
 } from 'vscode-html-languageservice';
 import { TextDocument } from 'vscode-languageserver-textdocument';
-import { extractServerScript, type IR, type Mapping, type ServerBlockLanguage } from 'xph';
+import { extractServerScript, ts, type IR, type Mapping, type ServerBlockLanguage } from 'xph';
 
 const nativeHTML = getDefaultHTMLDataProvider();
 const nativeTags = new Set(nativeHTML.provideTags().map((tag) => tag.name));
@@ -20,9 +20,8 @@ let nativeDefinitions: Map<string, NativeDefinition> | undefined;
 function loadNativeDefinitions(): Map<string, NativeDefinition> {
 	const definitions = new Map<string, NativeDefinition>();
 	const url = new URL('./xph.d.ts', import.meta.url);
-	const source = ts.sys.readFile(fileURLToPath(url));
-	if (source === undefined) return definitions;
-	const file = ts.createSourceFile('xph.d.ts', source, ts.ScriptTarget.Latest, true);
+	const source = fs.readFileSync(url, 'utf8');
+	const file = ts.parse('/xph.d.ts', source);
 	const document = TextDocument.create(url.href, 'typescript', 0, source);
 	const interfaces = new Map(
 		file.statements.filter(ts.isInterfaceDeclaration).map((node) => [node.name.text, node]),
@@ -38,7 +37,7 @@ function loadNativeDefinitions(): Map<string, NativeDefinition> {
 		const result = new Map<string, Location>();
 		for (const member of members ?? []) {
 			if (
-				ts.isPropertySignature(member) &&
+				ts.isPropertySignatureDeclaration(member) &&
 				(ts.isIdentifier(member.name) || ts.isStringLiteral(member.name))
 			)
 				result.set(member.name.text, location(member.name));
@@ -52,7 +51,7 @@ function loadNativeDefinitions(): Map<string, NativeDefinition> {
 	]) {
 		for (const member of interfaces.get(name)?.members ?? []) {
 			if (
-				!ts.isPropertySignature(member) ||
+				!ts.isPropertySignatureDeclaration(member) ||
 				!(ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) ||
 				!member.type ||
 				!ts.isIntersectionTypeNode(member.type)
@@ -229,13 +228,7 @@ export function htmlVirtual(
 			)
 				continue;
 			const prefix = 'const __ = (';
-			const file = ts.createSourceFile(
-				'attributes.tsx',
-				prefix + source.slice(node.start, node.end) + ');',
-				ts.ScriptTarget.Latest,
-				true,
-				ts.ScriptKind.TSX,
-			);
+			const file = ts.parse('/attributes.tsx', prefix + source.slice(node.start, node.end) + ');');
 			const declaration = (file.statements[0] as ts.VariableStatement)?.declarationList
 				?.declarations[0];
 			const expression = declaration?.initializer;

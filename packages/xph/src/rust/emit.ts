@@ -138,7 +138,7 @@ export function emitRust(
 		const fields = types.fields(struct);
 		const valueCode = (value: string, target: RT) => {
 			const constant = staticValues.get(value);
-			return constant ? expressions.value(constant.value, target, ctxNode) : code(value);
+			return constant ? expressions.value(constant.value, target, expressions.file) : code(value);
 		};
 		const entries = fields.map((f) => {
 			const target = f.optional ? { k: 'option' as const, of: f.rt } : f.rt;
@@ -161,7 +161,6 @@ export function emitRust(
 		return `${path} { ${entries.join(', ')} }`;
 	}
 	// Static prop values need a node only to report errors at.
-	const ctxNode = expressions.file;
 
 	function emitComponent(n: Element) {
 		if (!n.attributes.length && !n.children.length && isRenderless(n.component!)) return;

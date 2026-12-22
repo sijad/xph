@@ -1,4 +1,4 @@
-import ts from 'typescript';
+import * as ts from '../ts.js';
 import { Expressions } from '../expressions.js';
 import { serializable } from '../literal.js';
 
@@ -120,8 +120,8 @@ export class JsExpressions extends Expressions {
 			ts.isIdentifier(callee.expression) &&
 			callee.expression.text === 'server'
 		) {
-			const root = this.checker.getSymbolAtLocation(callee.expression)?.valueDeclaration;
-			if (!this.serverMethods.has(callee.name.text) || (root && ts.isParameter(root)))
+			const root = this.checker.declaration(this.checker.getSymbolAtLocation(callee.expression));
+			if (!this.serverMethods.has(callee.name.text) || (root && ts.isParameterDeclaration(root)))
 				return this.fail(n, 'Only declared Server methods can be called.');
 			if (
 				ts.isOptionalChain(n) ||
@@ -149,8 +149,9 @@ export class JsExpressions extends Expressions {
 	}
 
 	private identifier(n: ts.Identifier): string {
-		const declaration = this.bindingSymbol(n)?.valueDeclaration;
-		if (declaration && ts.isParameter(declaration)) return this.parameterName(declaration);
+		const declaration = this.checker.declaration(this.bindingSymbol(n));
+		if (declaration && ts.isParameterDeclaration(declaration))
+			return this.parameterName(declaration);
 		if (n.text === 'undefined' || n.text === 'props' || n.text === 'server') return n.text;
 		this.constantNamesUsed.add(n.text);
 		// The compiler reports a name without a value.

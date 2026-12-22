@@ -1,14 +1,9 @@
-import { readFileSync, statSync } from 'node:fs';
-import { basename, dirname, resolve } from 'node:path';
-import ts from 'typescript';
+import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { basename, dirname, isAbsolute, resolve } from 'node:path';
+import * as ts from '../ts.js';
 import { extractServerScript, type ServerBlock } from '../source.js';
-import {
-	compilerHost,
-	expressionOptions,
-	hasGlobalEffects,
-	isLibrary,
-	typescriptName,
-} from '../typescript-host.js';
+import { expressionOptions } from '../typescript-host.js';
 import type { CompileResult, Contract, Diagnostic, Mapping } from '../types.js';
 import { jsServerBlock, splitImports } from './server-block.js';
 
@@ -26,8 +21,7 @@ export interface ServerModule {
 /** Names of the types a component's virtual TypeScript file declares or imports. */
 function typeNames(code: string): string[] {
 	const names = new Set<string>();
-	for (const statement of ts.createSourceFile('types.tsx', code, ts.ScriptTarget.Latest)
-		.statements) {
+	for (const statement of ts.parse('/types.tsx', code).statements) {
 		if (ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement))
 			names.add(statement.name.text);
 		else if (ts.isImportDeclaration(statement)) {
@@ -61,7 +55,7 @@ export function serverModule(
 	const names = typeNames(virtual);
 	const taken = importedNames(imports);
 	const types = {
-		file: typescriptName(filename + '.types.tsx'),
+		file: ts.typescriptName(filename + '.types.tsx'),
 		code: `${virtual}\nexport type { ${names.join(', ')} };\n`,
 	};
 	const mappings: Mapping[] = [];
@@ -89,7 +83,42 @@ export function serverModule(
 	code += `async function __xph_server(props: __xph_Props): Promise<${empty}__xph_Server> {`;
 	add(body, 0);
 	code += '\n}\n';
-	return { file: typescriptName(filename + '.server.ts'), code, mappings, types };
+	return { file: ts.typescriptName(filename + '.server.ts'), code, mappings, types };
+}
+
+/** The `@types` directory with Node's types that code in `directory` uses. */
+function nodeTypesRoot(directory: string): string | undefined {
+	for (let at = resolve(directory); ; at = dirname(at)) {
+		const types = resolve(at, 'node_modules/@types');
+		if (existsSync(resolve(types, 'node/package.json'))) return ts.typescriptName(types);
+		if (dirname(at) === at) return;
+	}
+}
+
+/** A tsconfig.json and the files it extends. */
+function configFiles(config: string, found = new Set<string>()): Set<string> {
+	if (found.has(config)) return found;
+	found.add(config);
+	const bases = [
+		(ts.api().readConfigFile(config).config as { extends?: unknown } | undefined)?.extends ?? [],
+	].flat() as unknown[];
+	for (const base of bases) {
+		if (typeof base !== 'string') continue;
+		const local = /^\.\.?(?:[/\\]|$)/.test(base) || isAbsolute(base);
+		const path = local ? resolve(dirname(config), base) : base;
+		for (const candidate of [path, path + '.json', path + '/tsconfig.json'])
+			try {
+				const file = local ? candidate : createRequire(config).resolve(candidate);
+				if (!file.endsWith('.json') || !existsSync(file)) continue;
+				configFiles(file, found);
+				break;
+			} catch {
+				// Not in the package, or not exported by it.
+			}
+		// It may be created where it is missing.
+		if (local && !existsSync(path)) found.add(path.endsWith('.json') ? path : path + '.json');
+	}
+	return found;
 }
 
 /**
@@ -97,20 +126,10 @@ export function serverModule(
  * Without one, `isReported` lets plain JavaScript pass. The config files read are added to `inputs`.
  */
 export function serverOptions(directory: string, inputs?: Set<string>): ts.CompilerOptions {
-	const config = ts.findConfigFile(directory, ts.sys.fileExists);
-	const readFile = (path: string, encoding?: string) => {
-		inputs?.add(resolve(path));
-		return ts.sys.readFile(path, encoding);
-	};
+	const config = ts.findConfig(directory);
+	if (config && inputs) for (const file of configFiles(config)) inputs.add(resolve(file));
 	const project: ts.CompilerOptions = config
-		? ts.parseJsonConfigFileContent(
-				ts.readConfigFile(config, readFile).config ?? {},
-				// Only the options matter, not the files.
-				{ ...ts.sys, readFile, readDirectory: () => [] },
-				dirname(config),
-				undefined,
-				config,
-			).options
+		? ts.api().parseConfigFile(config).options
 		: {
 				strict: true,
 				target: ts.ScriptTarget.ES2024,
@@ -119,15 +138,12 @@ export function serverOptions(directory: string, inputs?: Set<string>): ts.Compi
 				allowJs: true,
 				resolveJsonModule: true,
 			};
-	const hasNode = !!ts.resolveTypeReferenceDirective(
-		'node',
-		typescriptName(resolve(directory, 'server.ts')),
-		{},
-		ts.sys,
-	).resolvedTypeReferenceDirective;
+	const nodeTypes = nodeTypesRoot(directory);
 	return {
 		...project,
-		types: project.types ?? (hasNode ? ['node'] : []),
+		types: project.types ?? (nodeTypes ? ['node'] : []),
+		// Without a tsconfig.json, TypeScript would look for them from its own directory.
+		...(!config && nodeTypes ? { typeRoots: [nodeTypes] } : {}),
 		jsx: project.jsx ?? ts.JsxEmit.Preserve,
 		allowImportingTsExtensions: true,
 		skipLibCheck: true,
@@ -154,21 +170,14 @@ export function serverOptions(directory: string, inputs?: Set<string>): ts.Compi
 function globalDeclarations({ configFilePath }: ts.CompilerOptions): string[] {
 	if (typeof configFilePath !== 'string') return [];
 	return ts
-		.parseJsonConfigFileContent(
-			ts.readConfigFile(configFilePath, ts.sys.readFile).config ?? {},
-			ts.sys,
-			dirname(configFilePath),
-			undefined,
-			configFilePath,
-		)
-		.fileNames.filter((name) => {
-			if (!/\.d\.[cm]?ts$/.test(name)) return false;
-			const code = ts.sys.readFile(name);
-			return (
-				code !== undefined &&
-				hasGlobalEffects(ts.createSourceFile(name, code, ts.ScriptTarget.Latest))
-			);
-		});
+		.api()
+		.parseConfigFile(configFilePath)
+		.fileNames.filter(
+			(name) =>
+				/\.d\.[cm]?ts$/.test(name) &&
+				existsSync(name) &&
+				ts.hasGlobalEffects(ts.parse(name, readFileSync(name, 'utf8'))),
+		);
 }
 
 /** Errors about values without a known type: `Parameter 'x' implicitly has an 'any' type.` */
@@ -189,12 +198,14 @@ const isReported = (d: ts.Diagnostic, options: ts.CompilerOptions) =>
 /** Node's types are not installed. What the code uses is then untyped, but not wrong. */
 const NODE_TYPES = new Set([2580, 2591]);
 
-/** Programs of the previous check by compiler options, whose unchanged files are reused. */
+const inPackage = (path: string) => path.split(/[/\\]/).includes('node_modules');
+
+/** The last programs, whose unchanged files, such as Node's types, the next check reuses. */
 const programs = new Map<string, ts.Program>();
 
-const inPackage = (path: string) => path.split(/[/\\]/).includes('node_modules');
-/** Parsed files, such as the type declarations of Node, reused while they are unchanged on disk. */
-const parsed = new Map<string, { version: string; file: ts.SourceFile }>();
+type Resolutions = NonNullable<
+	NonNullable<Parameters<ReturnType<typeof ts.api>['createModuleResolver']>[1]>['moduleResolutions']
+>;
 
 function createProgram(
 	modules: ServerModule[],
@@ -203,88 +214,88 @@ function createProgram(
 ): { program: ts.Program; missing: string[] } {
 	const virtual = new Map<string, string>();
 	for (const { file, code, types } of modules) virtual.set(file, code).set(types.file, types.code);
-	const key = JSON.stringify([directory, options]);
-	const host = compilerHost(options);
-	const { fileExists, readFile, getSourceFile } = host;
-	host.getCurrentDirectory = () => directory;
-	host.fileExists = (name) => virtual.has(name) || fileExists.call(host, name);
-	host.readFile = (name) => virtual.get(name) ?? readFile.call(host, name);
-	host.getSourceFile = (name, version, ...rest) => {
-		const code = virtual.get(name);
-		let stamp: string;
-		if (code !== undefined) stamp = 'virtual:' + code;
-		else if (isLibrary(resolve(name))) return getSourceFile(name, version, ...rest);
-		else
-			try {
-				stamp = String(statSync(name).mtimeMs);
-			} catch {
-				return undefined;
-			}
-		const id = `${name}\0${key}`;
-		const known = parsed.get(id);
-		if (known?.version === stamp) return known.file;
-		const file = ts.createSourceFile(name, code ?? readFileSync(name, 'utf8'), version);
-		parsed.set(id, { version: stamp, file });
-		return file;
-	};
-	const resolutionCache = (options: ts.CompilerOptions) =>
-		ts.createModuleResolutionCache(
-			directory,
-			(name) => (host.useCaseSensitiveFileNames() ? name : name.toLowerCase()),
-			options,
-		);
-	const cache = resolutionCache(options);
-	const frontmatterCache = resolutionCache(expressionOptions);
 	const blocks = new Set(modules.map(({ file }) => file));
-	let unresolved = false;
+	const roots = globalDeclarations(options);
+	const entries: Resolutions['entries'] = [];
 	const missing = new Set<string>();
-	host.getModuleResolutionCache = () => cache;
-	host.resolveModuleNameLiterals = (literals, importer, redirected, options, file) =>
-		literals.map((literal) => {
-			const failed: ts.ResolvedModuleWithFailedLookupLocations[] = [];
-			let resolution = ts.resolveModuleName(
-				literal.text,
-				importer,
-				options,
-				host,
-				cache,
-				redirected,
-				ts.getModeForUsageLocation(file, literal, options),
+	let program = ts.createProgram(virtual, options, { roots });
+	// The frontmatter, and the types it imports, may use imports that the project's options do not
+	// allow. Unresolved, they would silently turn its types into `any`, so such an import is
+	// resolved as the frontmatter's own check does. What it leads to can have more of them.
+	for (const seen = new Set<string>(); ;) {
+		const found = entries.length;
+		const names = [...virtual.keys(), ...program.imported].filter((name) => !inPackage(name));
+		const unresolved = program
+			.importsOf(names)
+			.flatMap((imports, i) =>
+				[...imports]
+					.filter(([, resolved]) => !resolved)
+					.map(([specifier]) => ({ name: names[i], specifier, from: dirname(names[i]) })),
 			);
-			if (!resolution.resolvedModule) failed.push(resolution);
-			// The frontmatter, and the types it imports, may use imports that the project's options
-			// do not allow. Unresolved, they would silently turn its types into `any`.
-			if (!resolution.resolvedModule && !blocks.has(importer)) {
-				resolution = ts.resolveModuleName(
-					literal.text,
-					importer,
-					expressionOptions,
-					host,
-					frontmatterCache,
-				);
-				if (!resolution.resolvedModule) failed.push(resolution);
-			}
-			if (!resolution.resolvedModule && !inPackage(importer)) {
-				unresolved = true;
-				for (const each of failed) {
-					// Not in TypeScript's public types.
-					const { failedLookupLocations = [] } = each as { failedLookupLocations?: string[] };
-					for (const path of failedLookupLocations)
-						if (!inPackage(path)) missing.add(resolve(path));
+		// A block's own import must follow the project's options, also when a type imports the same.
+		const strict = new Set(
+			unresolved.filter(({ name }) => blocks.has(name)).map((i) => `${i.from}\0${i.specifier}`),
+		);
+		for (const { specifier, from } of unresolved) {
+			const key = `${from}\0${specifier}`;
+			if (seen.has(key)) continue;
+			seen.add(key);
+			const lookups = [resolveImport(specifier, from, options)];
+			if (!strict.has(key)) {
+				const lookup = resolveImport(specifier, from, expressionOptions);
+				if (lookup.file) {
+					entries.push({
+						moduleName: specifier,
+						containingDirectory: from,
+						result: { resolvedFileName: lookup.file },
+					});
+					continue;
 				}
+				lookups.push(lookup);
 			}
-			return resolution;
-		});
-	const program = ts.createProgram(
-		[...virtual.keys(), ...globalDeclarations(options)],
-		options,
-		host,
-		programs.get(key),
-	);
-	// TypeScript would reuse a failed resolution even after the module is created.
-	if (unresolved) programs.delete(key);
-	else programs.set(key, program);
+			for (const { tried } of lookups)
+				for (const path of tried) if (!inPackage(path)) missing.add(resolve(path));
+		}
+		if (entries.length === found) break;
+		program.dispose();
+		const moduleResolver = ts
+			.api()
+			.createModuleResolver(options, { moduleResolutions: { fallback: 'resolve', entries } });
+		program = ts.createProgram(virtual, options, { roots, moduleResolver });
+		moduleResolver.dispose();
+	}
+	const key = JSON.stringify([directory, options]);
+	programs.get(key)?.dispose();
+	programs.set(key, program);
 	return { program, missing: [...missing] };
+}
+
+/** The file an import leads to, or the places where it was looked for. */
+function resolveImport(specifier: string, from: string, options: ts.CompilerOptions) {
+	const resolver = ts.api().createModuleResolver({ ...options, traceResolution: true });
+	const { resolvedModule, trace = [] } = resolver.resolveModuleName(specifier, from);
+	resolver.dispose();
+	return {
+		file: resolvedModule?.resolvedFileName,
+		tried: trace.flatMap((line) => {
+			const file = /^File '(.+)' does not exist\.$/.exec(line)?.[1];
+			if (file) return file;
+			// The only line about a file whose directory does not exist either.
+			const candidate = /candidate module location '(.+?)'/.exec(line)?.[1];
+			return candidate ? ['', '.ts', '.tsx', '.d.ts', '.js'].map((end) => candidate + end) : [];
+		}),
+	};
+}
+
+/** Modules by the result they are of, which a builder reuses for unchanged components. */
+const modules = new WeakMap<CompileResult, ServerModule>();
+function moduleOf(result: CompileResult, filename: string, block: ServerBlock): ServerModule {
+	let module = modules.get(result);
+	if (!module) {
+		module = serverModule(filename, result.virtual.code, result.server, block);
+		modules.set(result, module);
+	}
+	return module;
 }
 
 /**
@@ -305,7 +316,8 @@ export function checkServerBlocks(results: CompileResult[], inputs: string[] = [
 	/** Options by the component's directory. */
 	const directories = new Map<string, ts.CompilerOptions>();
 	const read = new Set<string>();
-	for (const [index, { js, virtual, server }] of results.entries()) {
+	for (const [index, result] of results.entries()) {
+		const { js } = result;
 		if (!js?.server) continue;
 		const { filename } = js;
 		const { block } = js.server;
@@ -317,7 +329,7 @@ export function checkServerBlocks(results: CompileResult[], inputs: string[] = [
 		if (!group) groups.set(key, (group = { options, directory: dirname(filename), members: [] }));
 		group.members.push({
 			index,
-			module: serverModule(filename, virtual.code, server, block),
+			module: moduleOf(result, filename, block),
 			block,
 		});
 	}
@@ -327,14 +339,12 @@ export function checkServerBlocks(results: CompileResult[], inputs: string[] = [
 			directory,
 			options,
 		);
-		const virtual = new Set(members.flatMap(({ module }) => [module.file, module.types.file]));
-		for (const { fileName } of program.getSourceFiles())
-			if (!virtual.has(fileName) && !isLibrary(resolve(fileName))) read.add(resolve(fileName));
+		const blocks = members.map(({ module }) => module.file);
+		for (const name of program.imported) read.add(resolve(name));
 		for (const path of missing) read.add(path);
 		for (const { index, module, block } of members) {
-			const file = program.getSourceFile(module.file)!;
-			const syntax = program.getSyntacticDiagnostics(file);
-			for (const d of syntax.length ? syntax : program.getSemanticDiagnostics(file))
+			const { syntax, types } = program.diagnostics(module.file, blocks);
+			for (const d of syntax.length ? syntax : types)
 				if (isReported(d, options)) diagnostics[index].push(mapDiagnostic(d, module, block));
 		}
 	}
@@ -343,7 +353,7 @@ export function checkServerBlocks(results: CompileResult[], inputs: string[] = [
 }
 
 function mapDiagnostic(d: ts.Diagnostic, module: ServerModule, block: ServerBlock): Diagnostic {
-	const at = d.start ?? 0;
+	const at = d.pos;
 	const mapping = module.mappings.find((m) => at >= m.generatedStart && at < m.generatedEnd);
 	const blockEnd = block.contentStart + block.code.length;
 	// Outside the block, an error is about its return type, or its end, such as a missing brace.
@@ -354,7 +364,7 @@ function mapDiagnostic(d: ts.Diagnostic, module: ServerModule, block: ServerBloc
 			? Math.max(block.contentStart, blockEnd - 1)
 			: block.start;
 	const end = mapping
-		? Math.min(mapping.sourceEnd, start + (d.length ?? 1))
+		? Math.min(mapping.sourceEnd, start + Math.max(1, d.end - d.pos))
 		: after
 			? blockEnd
 			: block.contentStart;
@@ -362,7 +372,7 @@ function mapDiagnostic(d: ts.Diagnostic, module: ServerModule, block: ServerBloc
 	return {
 		message: missingReturn
 			? 'The server block must return `Server` on every path.'
-			: ts.flattenDiagnosticMessageText(d.messageText, '\n').replaceAll('__xph_', ''),
+			: ts.message(d).replaceAll('__xph_', ''),
 		severity: NODE_TYPES.has(d.code) ? 'warning' : 'error',
 		source: 'typescript',
 		code: `TS${d.code}`,

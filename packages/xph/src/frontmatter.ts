@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import ts from 'typescript';
+import * as ts from './ts.js';
 import { decodeHTMLAttribute } from 'entities';
 import { parseTemplate, isTemplateElement, type TemplateRoot } from './astro.js';
 import { contract, hasFunction, interfaceContract, SyntaxOnlyContractError } from './contracts.js';
@@ -47,13 +47,7 @@ export async function analyzeFrontmatter(
 	const front = ast.children.find((n) => n.type === 'frontmatter');
 	const code = front?.type === 'frontmatter' ? front.value : '';
 	const start = front ? source.indexOf(code, 3) : 0;
-	const sf = ts.createSourceFile(
-		filename + '.ts',
-		code,
-		ts.ScriptTarget.Latest,
-		true,
-		ts.ScriptKind.TS,
-	);
+	const sf = ts.parse(filename + '.ts', code);
 	const fm: Frontmatter = {
 		code,
 		start,
@@ -206,6 +200,7 @@ async function analyzeImport(
 ) {
 	const path = (n.moduleSpecifier as ts.StringLiteral).text;
 	const clause = n.importClause;
+	const typeOnly = clause?.phaseModifier === ts.SyntaxKind.TypeKeyword;
 	if (path.endsWith('.xph')) {
 		const name = clause?.name?.text;
 		if (!name || clause?.namedBindings)
@@ -224,7 +219,7 @@ async function analyzeImport(
 		fm.prefix += `declare function ${name}(props: (${directiveProps}) & { slot?: string }): JSX.Element;\n`;
 	} else if (path.endsWith('.svg')) {
 		const name = clause?.name?.text;
-		if (!name || clause?.namedBindings || clause?.isTypeOnly)
+		if (!name || clause?.namedBindings || typeOnly)
 			throw new Error('SVG imports require a default binding.');
 		fm.svgImports.set(name, await readSvg(resolve(dirname(ctx.filename), path)));
 		fm.prefix += `declare function ${name}(props: { [name: string]: unknown }): JSX.Element;\n`;
@@ -234,7 +229,7 @@ async function analyzeImport(
 	} else {
 		const bindings = clause?.namedBindings;
 		const names: string[] = [];
-		if (!clause?.isTypeOnly) {
+		if (!typeOnly) {
 			if (clause?.name) names.push(clause.name.text);
 			if (bindings && ts.isNamespaceImport(bindings)) names.push(bindings.name.text);
 			if (bindings && ts.isNamedImports(bindings))

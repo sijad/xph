@@ -58,7 +58,7 @@ export const AttributeKind = {
 	UrlList: 4,
 	Style: 5,
 } as const;
-type AttributeKind = (typeof AttributeKind)[keyof typeof AttributeKind];
+export type AttributeKind = (typeof AttributeKind)[keyof typeof AttributeKind];
 /** Classify an attribute name, validating it at compile time. */
 export function attributeKind(name: string): AttributeKind {
 	const lower = name.toLowerCase();
@@ -86,10 +86,16 @@ function safeUrl(value: string, name: string, tag: string): void {
 		throw new Error('Unsafe URL scheme in ' + name);
 }
 
-export function staticAttribute(name: string, value: unknown, tag: string): string {
-	const lower = name.toLowerCase();
-	const kind = attributeKind(name);
+/** `kind` is known for names the compiler classified. */
+export function staticAttribute(
+	name: string,
+	value: unknown,
+	tag: string,
+	kind = attributeKind(name),
+): string {
 	if (value == null) return '';
+	if (typeof value === 'string' && (kind === AttributeKind.Text || kind === AttributeKind.AriaData))
+		return ' ' + name + '="' + escapeHTML(value) + '"';
 	if (kind === AttributeKind.Style && typeof value === 'object' && !Array.isArray(value)) {
 		value = Object.entries(value)
 			.flatMap(([key, entry]) => {
@@ -106,10 +112,10 @@ export function staticAttribute(name: string, value: unknown, tag: string): stri
 	if (!['string', 'number', 'boolean'].includes(typeof value))
 		throw new Error('HTML attributes require scalar values');
 	const text = value === false ? '' : value === true ? '1' : String(value);
-	if (kind === AttributeKind.Url) safeUrl(text, lower, tag.toLowerCase());
+	if (kind === AttributeKind.Url) safeUrl(text, name.toLowerCase(), tag.toLowerCase());
 	else if (kind === AttributeKind.UrlList)
 		for (const url of text.split(/[\t\n\v\f\r ,]+/).filter(Boolean))
-			safeUrl(url, lower, tag.toLowerCase());
+			safeUrl(url, name.toLowerCase(), tag.toLowerCase());
 	if (kind === AttributeKind.AriaData) {
 		if (typeof value === 'boolean') value = value ? 'true' : 'false';
 	} else if (kind === AttributeKind.Boolean) return value === false ? '' : ' ' + name;

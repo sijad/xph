@@ -1,136 +1,297 @@
 import { statSync } from 'node:fs';
-import { dirname, sep } from 'node:path';
-import ts from 'typescript';
+import { createRequire } from 'node:module';
+import { basename, dirname, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { offsetAt, ts } from 'xph';
+import { Connection } from './connection.js';
+import type { Range } from './edits.js';
 
 /** The compiler's options for template expressions: server-side code, so no DOM library. */
-export const virtualOptions: ts.CompilerOptions = {
-	strict: true,
-	target: ts.ScriptTarget.ES2022,
-	module: ts.ModuleKind.ESNext,
-	moduleResolution: ts.ModuleResolutionKind.Bundler,
-	jsx: ts.JsxEmit.Preserve,
-	noEmit: true,
-	allowJs: true,
-	allowImportingTsExtensions: true,
-	skipLibCheck: true,
-	types: [],
-	lib: ['lib.es2022.d.ts'],
-};
+export const virtualOptions = ts.expressionOptions;
 
-const libraries = dirname(ts.getDefaultLibFilePath(virtualOptions)) + sep;
+/** tsconfig.json has names where the API has numbers. */
+const NAMES: Record<string, Record<string, string | number>> = {
+	target: ts.ScriptTarget,
+	module: ts.ModuleKind,
+	moduleResolution: ts.ModuleResolutionKind,
+};
+const JSX = ['', 'preserve', 'react-native', 'react', 'react-jsx', 'react-jsxdev'];
+/** Options that only the API has, or that a tsconfig.json has another form of. */
+const INTERNAL = ['configFilePath', 'pathsBasePath', 'moduleDetection', 'newLine'];
+
+/** Compiler options as a tsconfig.json has them. */
+function configOptions(options: ts.CompilerOptions) {
+	const result: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(options)) {
+		if (value === undefined || INTERNAL.includes(key)) continue;
+		if (NAMES[key])
+			// The first name of a number: later ones, such as `Latest`, are aliases.
+			result[key] = Object.entries(NAMES[key])
+				.find(([name, number]) => number === value && Number.isNaN(Number(name)))?.[0]
+				.toLowerCase();
+		else if (key === 'jsx') result.jsx = JSX[value as number];
+		else if (key === 'lib')
+			result.lib = (value as string[]).map((lib) => lib.replace(/^lib\.|\.d\.ts$/g, ''));
+		else if (key === 'paths')
+			result.paths = Object.fromEntries(
+				Object.entries(value as Record<string, string[]>).map(([name, paths]) => [
+					name,
+					paths.map((path) =>
+						resolve(
+							String(
+								options.baseUrl ?? (options as { pathsBasePath?: string }).pathsBasePath ?? '/',
+							),
+							path,
+						),
+					),
+				]),
+			);
+		else result[key] = value;
+	}
+	return result;
+}
+
+/** What the server is told about a file. */
+interface Opened {
+	text: string;
+	version: number;
+}
+
+const LANGUAGES: Record<string, string> = { tsx: 'typescriptreact', json: 'json' };
 
 /**
- * One long-lived TypeScript language service for every component's virtual file.
- * Creating a service per request re-parsed and re-bound TypeScript's libraries each time,
- * which dominated hover and completion latency. Files are versioned instead: virtual files
- * by content, open documents by editor version, libraries never, other files by mtime.
+ * TypeScript's own language server, for files that only exist in the editor: the code xph generates
+ * for a component. A tsconfig.json beside them, which also only the server sees, sets their options.
  */
-export class VirtualTypeScript {
-	private virtual = new Map<string, { code: string; version: number }>();
-	/** Never reused, even for a forgotten file: TypeScript keeps what it parsed for a version. */
-	private version = 0;
-	private root?: string;
-	private service: ts.LanguageService;
+export class TypeScriptServer {
+	private connection?: Connection;
+	private ready?: Promise<unknown>;
+	private opened = new Map<string, Opened>();
+	/** The files to check in each directory, with the options and the project's other files. */
+	private configs = new Map<
+		string,
+		{ files: Set<string>; options: ts.CompilerOptions; others: string[] }
+	>();
+	/** Files on disk with unsaved text in the editor. */
+	private unsaved = new Set<string>();
+	/** When files on disk that the server read were changed. */
+	private times = new Map<string, number>();
 
 	constructor(
-		document: (file: string) => { text: string; version: number } | undefined,
-		/** The options to check the focused file with. */
-		options: (root: string | undefined) => ts.CompilerOptions = () => virtualOptions,
-		/** Other files of the project, which auto-imports can come from. */
-		files: () => string[] = () => [],
-	) {
-		const read = (file: string) =>
-			this.virtual.get(file)?.code ?? document(file)?.text ?? ts.sys.readFile(file);
-		const host: ts.LanguageServiceHost = {
-			getScriptFileNames: () => (this.root ? [this.root, ...files()] : []),
-			getScriptVersion: (file) => {
-				const virtual = this.virtual.get(file);
-				if (virtual) return 'virtual:' + virtual.version;
-				const open = document(file);
-				if (open) return 'document:' + open.version;
-				if (file.startsWith(libraries)) return 'library';
-				try {
-					return 'file:' + statSync(file).mtimeMs;
-				} catch {
-					return 'missing';
-				}
-			},
-			getScriptSnapshot: (file) => {
-				const text = read(file);
-				return text === undefined ? undefined : ts.ScriptSnapshot.fromString(text);
-			},
-			getCurrentDirectory: () => (this.root ? dirname(this.root) : process.cwd()),
-			getCompilationSettings: () => options(this.root),
-			getDefaultLibFileName: (options) => ts.getDefaultLibFilePath(options),
-			fileExists: (file) => this.virtual.has(file) || !!document(file) || ts.sys.fileExists(file),
-			readFile: read,
-			directoryExists: ts.sys.directoryExists,
-			// Completes import paths.
-			readDirectory: ts.sys.readDirectory,
-			getDirectories: ts.sys.getDirectories,
-			realpath: ts.sys.realpath,
-			// Without this, TypeScript lowercases paths, which then don't exist on Linux.
-			useCaseSensitiveFileNames: () => ts.sys.useCaseSensitiveFileNames,
-		};
-		this.service = ts.createLanguageService(
-			host,
-			ts.createDocumentRegistry(ts.sys.useCaseSensitiveFileNames),
+		/** Answers to the server's questions about the editor's settings, by section. */
+		private settings: Record<string, any> = {},
+		private log: (message: string) => void = () => {},
+	) {}
+
+	private start() {
+		if (this.ready && !this.connection?.stopped) return this.ready;
+		this.opened.clear();
+		const manifest = createRequire(import.meta.url).resolve('typescript/package.json');
+		const connection = new Connection({
+			label: 'TypeScript',
+			command: process.execPath,
+			args: [resolve(dirname(manifest), 'bin/tsc'), '--lsp', '--stdio'],
+			// It logs its progress.
+			log: () => {},
+			setting: (section) => section && this.settings[section],
+		});
+		this.connection = connection;
+		this.ready = connection
+			.request('initialize', {
+				processId: process.pid,
+				rootUri: null,
+				capabilities: {
+					workspace: { configuration: true, didChangeConfiguration: {} },
+					textDocument: {
+						completion: {
+							completionItem: {
+								documentationFormat: ['markdown'],
+								labelDetailsSupport: true,
+								resolveSupport: { properties: ['documentation', 'detail', 'additionalTextEdits'] },
+							},
+						},
+						hover: { contentFormat: ['markdown'] },
+						codeAction: {
+							codeActionLiteralSupport: { codeActionKind: { valueSet: ['quickfix', 'source'] } },
+							dataSupport: true,
+							resolveSupport: { properties: ['edit'] },
+						},
+					},
+				},
+			})
+			.then((result) => {
+				if (!result) this.log('TypeScript language server initialization failed.');
+				connection.notify('initialized', {});
+			});
+		// It may start in tests and commands that end without `dispose`.
+		connection.unref();
+		return this.ready;
+	}
+
+	/** Change the answers to the server's questions about settings. */
+	configure(settings: Record<string, any>) {
+		if (JSON.stringify(settings) === JSON.stringify(this.settings)) return;
+		this.settings = settings;
+		this.connection?.notify('workspace/didChangeConfiguration', { settings });
+	}
+
+	private open(file: string, text: string) {
+		const uri = pathToFileURL(file).href;
+		const known = this.opened.get(file);
+		if (known?.text === text) return;
+		const version = (known?.version ?? 0) + 1;
+		this.opened.set(file, { text, version });
+		if (known)
+			this.connection!.notify('textDocument/didChange', {
+				textDocument: { uri, version },
+				contentChanges: [{ text }],
+			});
+		else {
+			const languageId = LANGUAGES[file.slice(file.lastIndexOf('.') + 1)] ?? 'typescript';
+			this.connection!.notify('textDocument/didOpen', {
+				textDocument: { uri, version, languageId, text },
+			});
+		}
+	}
+
+	/** Have the server know generated files, by path, and check them with `options`. */
+	async use(files: Map<string, string>, options: ts.CompilerOptions, others: string[] = []) {
+		await this.start();
+		const directory = dirname(files.keys().next().value!);
+		let config = this.configs.get(directory);
+		if (!config) this.configs.set(directory, (config = { files: new Set(), options, others }));
+		config.options = options;
+		config.others = others;
+		for (const [file, text] of files) {
+			config.files.add(file);
+			this.open(file, text);
+		}
+		this.writeConfig(directory);
+	}
+
+	/** Have the server know the unsaved text of files on disk, and only of these. */
+	edit(files: ReadonlyMap<string, string>) {
+		for (const file of this.unsaved)
+			if (!files.has(file)) {
+				this.closeFile(file);
+				this.unsaved.delete(file);
+			}
+		for (const [file, text] of files) {
+			this.open(file, text);
+			this.unsaved.add(file);
+		}
+	}
+
+	private writeConfig(directory: string) {
+		const { files, options, others } = this.configs.get(directory)!;
+		this.open(
+			resolve(directory, 'tsconfig.json'),
+			JSON.stringify({
+				compilerOptions: configOptions(options),
+				files: [...[...files].map((file) => './' + basename(file)), ...others],
+			}),
 		);
 	}
 
-	/**
-	 * Focus the service on one virtual file with the given code. Call this again after any
-	 * `await`: another request may have focused a different file in between.
-	 */
-	use(file: string, code: string): ts.LanguageService {
-		if (this.virtual.get(file)?.code !== code)
-			this.virtual.set(file, { code, version: ++this.version });
-		this.root = file;
-		return this.service;
+	/** Ask about a file that the server knows. */
+	request(method: string, file: string, params: object = {}): Promise<any> {
+		return this.connection!.request(method, {
+			textDocument: { uri: pathToFileURL(file).href },
+			...params,
+		});
 	}
 
-	/** Give a file that the focused one imports its content. */
-	provide(file: string, code: string) {
-		const root = this.root;
-		this.use(file, code);
-		this.root = root;
+	resolve(method: 'codeAction/resolve' | 'completionItem/resolve', item: unknown): Promise<any> {
+		return this.connection!.request(method, item);
 	}
 
-	forget(file: string) {
-		this.virtual.delete(file);
-		if (this.root === file) this.root = undefined;
+	/** Ask about a file of its own, outside any project. */
+	async once(file: string, text: string, method: string, params: object): Promise<any> {
+		await this.start();
+		this.open(file, text);
+		const answer = await this.request(method, file, params);
+		this.closeFile(file);
+		return answer;
+	}
+
+	/** Tell the server which of the files on disk changed, for editors that do not. */
+	refresh(files: string[]) {
+		const changes = files.flatMap((file) => {
+			let time = 0;
+			try {
+				time = statSync(file).mtimeMs;
+			} catch {
+				// Deleted.
+			}
+			const known = this.times.get(file);
+			this.times.set(file, time);
+			return known === undefined || known === time
+				? []
+				: [{ uri: pathToFileURL(file).href, type: time ? (known ? 2 : 1) : 3 }];
+		});
+		if (changes.length) this.changed(changes);
+	}
+
+	changed(changes: { uri: string; type: number }[]) {
+		this.connection?.notify('workspace/didChangeWatchedFiles', { changes });
+	}
+
+	private closeFile(file: string) {
+		if (this.opened.delete(file))
+			this.connection?.notify('textDocument/didClose', {
+				textDocument: { uri: pathToFileURL(file).href },
+			});
+	}
+
+	forget(...files: string[]) {
+		for (const file of files) {
+			const directory = dirname(file);
+			const config = this.configs.get(directory);
+			this.closeFile(file);
+			if (!config?.files.delete(file) || this.connection?.stopped) continue;
+			if (config.files.size) this.writeConfig(directory);
+			else {
+				this.configs.delete(directory);
+				this.closeFile(resolve(directory, 'tsconfig.json'));
+			}
+		}
+	}
+
+	dispose() {
+		this.connection?.dispose();
 	}
 }
 
-let domStyle: { checker: ts.TypeChecker; type: ts.Type } | undefined;
+/** A range of `text` as offsets. */
+export const spanOf = (text: string, { start, end }: Range) => {
+	const from = offsetAt(text, start);
+	return { start: from, length: offsetAt(text, end) - from };
+};
+
+let domStyle: ts.Type | undefined;
 /**
  * Declarations of a CSS property in the DOM library's CSSStyleDeclaration, where MDN documents
  * it. Templates are checked without the DOM, so this looks it up in a separate program, built once.
  */
-export function cssPropertyDeclarations(key: string): ts.Declaration[] {
+export function cssPropertyDeclarations(key: string): ts.Node[] {
 	if (key.startsWith('--')) return [];
 	if (!domStyle) {
-		const file = '/__xph_dom__.ts';
-		const options = { ...virtualOptions, lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'] };
-		const host = ts.createCompilerHost(options);
-		const read = host.getSourceFile;
-		host.getSourceFile = (name, version, ...rest) =>
-			name === file
-				? ts.createSourceFile(name, 'export {};', version)
-				: read(name, version, ...rest);
-		const checker = ts.createProgram([file], options, host).getTypeChecker();
-		const symbol = checker.resolveName(
-			'CSSStyleDeclaration',
-			undefined,
-			ts.SymbolFlags.Type,
-			false,
-		);
+		dom ??= ts.createProgram(new Map([['/__xph_dom__.ts', 'export {};']]), {
+			...virtualOptions,
+			lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'],
+		});
+		const symbol = dom.checker.resolveName('CSSStyleDeclaration', ts.SymbolFlags.Type);
 		if (!symbol) return [];
-		domStyle = { checker, type: checker.getDeclaredTypeOfSymbol(symbol) };
+		domStyle = dom.checker.getDeclaredTypeOfSymbol(symbol);
 	}
 	const kebab = (name: string) => name.replace(/[A-Z]/g, (letter) => '-' + letter.toLowerCase());
-	const property = domStyle.type
+	const property = domStyle
 		.getProperties()
 		.find((symbol) => symbol.name === key || kebab(symbol.name) === key);
-	return property?.getDeclarations() ?? [];
+	return declarationsOf(property);
 }
+/** Kept, since its types are only valid while it is. */
+let dom: ts.Program | undefined;
+
+export const declarationsOf = (symbol: ts.Symbol | undefined): ts.Node[] =>
+	symbol?.declarations.flatMap((handle) => handle.resolve() ?? []) ?? [];

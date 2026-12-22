@@ -59,6 +59,8 @@ export {
 	isRuntimeImport as isGoRuntimeImport,
 	splitImports as splitGoImports,
 } from './go/emit.js';
+/** The TypeScript that xph runs, for its language server. */
+export * as ts from './ts-api.js';
 export { serverModuleOf, serverOptions, type ServerModule } from './js/check.js';
 export type { ServerBlockLanguage, TargetBackend, Manifest } from './target.js';
 export type * from './types.js';

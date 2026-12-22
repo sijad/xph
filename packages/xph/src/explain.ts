@@ -358,27 +358,25 @@ export function explain(d: Diagnostic, source?: string): Diagnostic {
 /** Every rule's code, for documentation and tests. */
 export const diagnosticCodes = rules.map((rule) => rule.code);
 
-/** xph errors that follow from a TypeScript error at the same place, such as an unresolved name. */
-const FOLLOW_ON =
-	/^(?:Only scalar values can be rendered|Dynamic element names must have string type)/;
+/**
+ * xph errors about the type of an expression. TypeScript gives an expression it reports an error
+ * in, such as an unknown property, a type that fails these rules too.
+ */
+const TYPE_RULES =
+	/^(?:Only scalar values can be rendered|Dynamic element names must have string type|Template literals can insert only|Style requires a string|Style properties require|Spread attributes require an object|Addition requires|This operator requires numeric|Strict comparisons support|Unsupported unary operator|Unsupported call: \.map\(\)|Only declared Server methods|Unknown property )/;
 
 /**
- * Explain each diagnostic and drop follow-on xph errors at the place of a TypeScript error,
- * which says why the value has no usable type.
+ * Explain each diagnostic and drop xph errors about the type of an expression that contains a
+ * TypeScript error, which says why it has no usable type.
  */
 export function explainAll(
 	diagnostics: Diagnostic[],
 	sourceOf: (d: Diagnostic) => string | undefined,
 ): Diagnostic[] {
-	const typeErrors = new Set(
-		diagnostics.filter((d) => d.source === 'typescript').map((d) => `${d.filename}:${d.start}`),
-	);
+	const typeErrors = diagnostics.filter((d) => d.source === 'typescript');
+	const followsOn = (d: Diagnostic) =>
+		typeErrors.some((e) => e.filename === d.filename && e.start >= d.start && e.start < d.end);
 	return diagnostics
-		.filter(
-			(d) =>
-				d.source !== 'xph' ||
-				!FOLLOW_ON.test(d.message) ||
-				!typeErrors.has(`${d.filename}:${d.start}`),
-		)
+		.filter((d) => d.source !== 'xph' || !TYPE_RULES.test(d.message) || !followsOn(d))
 		.map((d) => explain(d, sourceOf(d)));
 }

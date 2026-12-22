@@ -1,16 +1,13 @@
-import { createRequire } from 'node:module';
+import fs, { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
+import { ts } from '../packages/xph/src/index.js';
 import {
 	nativeTagDefinition,
 	nativeAttributeDefinition,
 } from '../packages/language-server/src/html.js';
 
 it('loads shared declarations once across tag and attribute lookups', () => {
-	const require = createRequire(
-		new URL('../packages/language-server/package.json', import.meta.url),
-	);
-	const ts = require('typescript');
-	const read = vi.spyOn(ts.sys, 'readFile');
+	const read = vi.spyOn(fs, 'readFileSync');
 	try {
 		const div = nativeTagDefinition('div');
 		expect(div?.uri).toMatch(/\/xph\.d\.ts$/);
@@ -36,20 +33,13 @@ it('loads shared declarations once across tag and attribute lookups', () => {
 });
 
 it('ships declarations without TypeScript errors', () => {
-	const require = createRequire(
-		new URL('../packages/language-server/package.json', import.meta.url),
-	);
-	const ts = require('typescript');
 	const filename = new URL('../packages/language-server/src/xph.d.ts', import.meta.url).pathname;
-	const program = ts.createProgram([filename], { noEmit: true, skipLibCheck: false, types: [] });
-	expect(program.getSemanticDiagnostics(program.getSourceFile(filename))).toEqual([]);
+	const options = { noEmit: true, skipLibCheck: false, types: [] };
+	const program = ts.createProgram(new Map([[filename, readFileSync(filename, 'utf8')]]), options);
+	expect(program.diagnostics(filename)).toEqual({ syntax: [], types: [] });
 });
 
 it('types native attribute values while allowing HTML strings and custom token lists', () => {
-	const require = createRequire(
-		new URL('../packages/language-server/package.json', import.meta.url),
-	);
-	const ts = require('typescript');
 	const filename = new URL('../packages/language-server/src/attribute-test.ts', import.meta.url)
 		.pathname;
 	const source = `
@@ -74,16 +64,7 @@ const invalidRows: Elements['textarea'] = { rows: false };
 const invalidDisabled: Elements['input'] = { disabled: 1 };
 `;
 	const options = { noEmit: true, strict: true, types: [] };
-	const host = ts.createCompilerHost(options);
-	const original = host.getSourceFile;
-	host.getSourceFile = (name: string, ...args: any[]) =>
-		name === filename
-			? ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true)
-			: original(name, ...args);
-	const program = ts.createProgram([filename], options, host);
-	expect(
-		ts
-			.getPreEmitDiagnostics(program)
-			.map((diagnostic: any) => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')),
-	).toEqual([]);
+	const program = ts.createProgram(new Map([[filename, source]]), options);
+	const { syntax, types } = program.diagnostics(filename);
+	expect([...syntax, ...types].map(ts.message)).toEqual([]);
 });

@@ -1,5 +1,5 @@
 import { basename } from 'node:path';
-import ts from 'typescript';
+import * as ts from '../ts.js';
 import { Expressions, ReportedError, type ExpressionInput } from '../expressions.js';
 import type { SharedExpressionPrograms } from '../typescript-host.js';
 import type { Mapping } from '../types.js';
@@ -72,20 +72,19 @@ export class RustExpressions extends Expressions {
 		return (this.serverType ??= this.local('Server', 'server'));
 	}
 	private local(name: 'Props' | 'Server', binding: string): Extract<RT, { k: 'local' }> {
+		const hint = name === 'Props' ? this.hint : this.hint + name;
+		// Most components declare no Server, and many no Props.
+		if (this.declaresNothing(name))
+			return { k: 'local', name, of: { k: 'struct', fields: [], hint, name } };
 		let declaration: ts.VariableDeclaration | undefined;
 		for (const statement of this.file.statements)
 			if (ts.isVariableStatement(statement))
 				for (const d of statement.declarationList.declarations)
 					if (ts.isIdentifier(d.name) && d.name.text === binding && !d.initializer) declaration = d;
 		const rt = declaration
-			? typeOf(
-					this.checker,
-					this.checker.getTypeAtLocation(declaration.name),
-					name === 'Props' ? this.hint : this.hint + name,
-					{
-						location: declaration,
-					},
-				)
+			? typeOf(this.checker, this.checker.getTypeAtLocation(declaration.name), hint, {
+					location: declaration,
+				})
 			: undefined;
 		if (rt && rt.k !== 'struct') throw new UnsupportedType(`${name} must be an object type.`);
 		return { k: 'local', name, of: rt ?? { k: 'struct', fields: [], hint: name } };
@@ -517,8 +516,10 @@ export class RustExpressions extends Expressions {
 			n.expression.expression.text === 'server'
 		) {
 			const method = n.expression.name.text;
-			const root = this.checker.getSymbolAtLocation(n.expression.expression)?.valueDeclaration;
-			if (!this.serverMethods.has(method) || (root && ts.isParameter(root)))
+			const root = this.checker.declaration(
+				this.checker.getSymbolAtLocation(n.expression.expression),
+			);
+			if (!this.serverMethods.has(method) || (root && ts.isParameterDeclaration(root)))
 				return this.fail(n, 'Only declared Server methods can be called.');
 			if (
 				ts.isOptionalChain(n) ||
@@ -572,8 +573,8 @@ export class RustExpressions extends Expressions {
 		if (n.kind === ts.SyntaxKind.FalseKeyword) return this.literal(false);
 		if (n.kind === ts.SyntaxKind.NullKeyword) return this.literal(null);
 		if (ts.isIdentifier(n)) {
-			const declaration = this.bindingSymbol(n)?.valueDeclaration;
-			if (declaration && ts.isParameter(declaration)) {
+			const declaration = this.checker.declaration(this.bindingSymbol(n));
+			if (declaration && ts.isParameterDeclaration(declaration)) {
 				const name = this.parameterName(declaration);
 				const { rt, ref } = this.parameter(declaration);
 				return { code: ref ? `(*${name})` : name, rt, place: true };
