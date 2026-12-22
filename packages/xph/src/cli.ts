@@ -9,8 +9,8 @@ import { build, createBuilder, outDirOf, stylesOnly, type BuildResult } from './
 import { check } from './check.js';
 import { findConfig, loadConfig } from './config.js';
 import { readDocs } from './docs.js';
-import { unifiedDiff } from './diff.js';
-import { init, updateAgents, type FileEdit, type InitResult } from './init.js';
+import { init, updateAgents } from './init.js';
+import { formatNext, formatPlan, formatResult } from './init-output.js';
 import { templateNames } from './templates.js';
 import { formatComponents, inspectComponents } from './inspect.js';
 import { renderComponent } from './render.js';
@@ -97,22 +97,32 @@ async function main() {
 				`Choose a template: xph init ${paths[0] ?? '[directory]'} --template=<name>\nTemplates: ${templateNames.join(', ')}`,
 			);
 		const directory = resolve(paths[0] ?? '.');
-		let unasked = 0;
+		const fromHere = relative(process.cwd(), directory);
+		const where = fromHere.startsWith('..') ? directory : fromHere || '.';
+		const interactive = process.stdin.isTTY && process.stdout.isTTY;
+		let answer: boolean | undefined;
 		const result = await init(directory, {
 			template,
-			async confirm(edits) {
-				if (flags.has('yes')) return true;
-				if (!process.stdin.isTTY || !process.stdout.isTTY) {
-					unasked = edits.length;
-					return false;
-				}
-				return confirmEdits(edits);
-			},
+			confirm: flags.has('yes')
+				? () => true
+				: interactive
+					? async (edits, kept) => {
+							console.log(formatPlan(where === '.' ? 'this directory' : where, edits, kept) + '\n');
+							return (answer = await askToContinue());
+						}
+					: undefined,
 		});
-		console.log(describeInit(directory, result));
-		if (unasked)
+		if (answer === false) {
+			console.log('Cancelled. Nothing was changed.');
+			return;
+		}
+		console.log(
+			`${answer ? '\n' : ''}${formatResult(result, answer === true)}\n\n` +
+				formatNext([...(where === '.' ? [] : [`cd ${where}`]), ...result.next]),
+		);
+		if (result.pending.length)
 			console.log(
-				`\nRun again with --yes to have xph make the changes above to ${unasked === 1 ? '1 file' : `${unasked} files`}.`,
+				`\nRun again with --yes to have xph make the changes to ${result.pending.join(', ')} itself.`,
 			);
 		return;
 	}
@@ -261,19 +271,7 @@ async function main() {
 	}
 }
 
-/** Show the changes init would make to existing files, and ask before making them. */
-async function confirmEdits(edits: FileEdit[]): Promise<boolean> {
-	const color = (code: number, text: string) => `\x1b[${code}m${text}\x1b[0m`;
-	const lines = ['xph will make these changes:'];
-	for (const edit of edits) {
-		lines.push('', color(1, edit.before === undefined ? `${edit.path} (new file)` : edit.path));
-		for (const line of unifiedDiff(edit.before ?? '', edit.after))
-			lines.push(
-				'  ' +
-					(line[0] === '+' ? color(32, line) : line[0] === '-' ? color(31, line) : color(2, line)),
-			);
-	}
-	console.log(lines.join('\n') + '\n');
+async function askToContinue(): Promise<boolean> {
 	const { createInterface } = await import('node:readline/promises');
 	const prompt = createInterface({
 		input: process.stdin,
@@ -285,18 +283,6 @@ async function confirmEdits(edits: FileEdit[]): Promise<boolean> {
 	} finally {
 		prompt.close();
 	}
-}
-
-/** What init did, and what to do next. */
-function describeInit(directory: string, result: InitResult) {
-	const fromHere = relative(process.cwd(), directory);
-	const where = fromHere.startsWith('..') ? directory : fromHere || '.';
-	const lines = [`From ${result.source}`];
-	for (const file of result.created) lines.push(`  created  ${file}`);
-	for (const file of result.updated) lines.push(`  updated  ${file}`);
-	for (const file of result.skipped) lines.push(`  kept     ${file} (already exists)`);
-	const next = [...(where === '.' ? [] : [`cd ${where}`]), ...result.next];
-	return `${lines.join('\n')}\n\nNext:\n${next.map((line) => '  ' + line).join('\n')}`;
 }
 
 /** `port` when it is set and free, so a restarted dev server keeps the URL that open pages load. */
