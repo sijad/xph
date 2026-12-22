@@ -1,0 +1,22 @@
+---
+import Layout from "../components/Layout.xph";
+
+export interface Server {
+  posts: { slug: string; title: string }[];
+}
+---
+
+<script is:server>
+  import { allPosts } from "../lib/posts.ts";
+
+  return { posts: await allPosts() };
+</script>
+
+<Layout title="xph on Cloudflare Workers">
+  <h1>xph on Cloudflare Workers</h1>
+  <ul>
+    {server.posts.map((post) => <li>
+      <a href={`/blog/${post.slug}`}>{post.title}</a>
+    </li>)}
+  </ul>
+</Layout>

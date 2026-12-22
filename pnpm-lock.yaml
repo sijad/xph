@@ -41,6 +41,9 @@ importers:
       prettier-plugin-astro:
         specifier: ^1.1.1
         version: 1.1.1(@emnapi/core@1.11.3)(@emnapi/runtime@1.11.3)(prettier@3.9.10)
+      prettier-plugin-xph:
+        specifier: workspace:*
+        version: link:packages/prettier-plugin-xph
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -194,6 +197,12 @@ importers:
       xph-dev:
         specifier: workspace:^
         version: link:../xph-dev
+
+  packages/xph-cloudflare:
+    devDependencies:
+      xph:
+        specifier: workspace:^
+        version: link:../xph
 
   packages/xph-dev:
     dependencies:

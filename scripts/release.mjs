@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 // Publishes every package whose package.json version is not on npm yet, then tags and releases it.
-// Order matters: xph-wordpress and prettier-plugin-xph peer on xph.
+// Order matters: xph-wordpress, xph-cloudflare and prettier-plugin-xph peer on xph.
 // The Rust runtime (packages/xph-rust) is published to crates.io the same way, when its
 // Cargo.toml version is not there yet, and tagged `xph-rust@X.Y.Z`, since `xph@` is npm's.
 // The Go runtime (packages/xph-go) has no registry: Go fetches it from this repository, so a
@@ -14,7 +14,7 @@ import { execFileSync } from 'node:child_process';
 // is not there yet, and is tagged `xph-vscode@X.Y.Z`. It comes last, so that a Marketplace failure
 // holds back nothing else. Its trusted publishing policy names this repository and ci.yml.
 const root = resolve(import.meta.dirname, '..');
-const packages = ['xph', 'xph-wordpress', 'prettier-plugin-xph'];
+const packages = ['xph', 'xph-wordpress', 'xph-cloudflare', 'prettier-plugin-xph'];
 const dryRun = process.argv.includes('--dry-run');
 const run = (command, args, options = {}) =>
 	execFileSync(command, args, { cwd: root, stdio: 'inherit', ...options });

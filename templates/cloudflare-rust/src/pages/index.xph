@@ -1,0 +1,33 @@
+---
+import Layout from "../components/Layout.xph";
+
+interface PostLink {
+  slug: string;
+  title: string;
+}
+
+export interface Server {
+  posts: PostLink[];
+}
+---
+
+<script is:server>
+  Server {
+    posts: crate::posts::POSTS
+      .iter()
+      .map(|post| types::PostLink {
+        slug: post.slug.into(),
+        title: post.title.into(),
+      })
+      .collect(),
+  }
+</script>
+
+<Layout title="xph on Cloudflare Workers">
+  <h1>xph on Cloudflare Workers</h1>
+  <ul>
+    {server.posts.map((post) => <li>
+      <a href={`/blog/${post.slug}`}>{post.title}</a>
+    </li>)}
+  </ul>
+</Layout>

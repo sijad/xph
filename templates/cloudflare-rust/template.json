@@ -1,0 +1,64 @@
+{
+  "description": "A Cloudflare Worker in Rust: every .xph file in src/pages has a URL, routed as Astro routes its pages, compiled to WebAssembly.",
+  "files": [
+    ".prettierrc",
+    "Cargo.toml",
+    "public/favicon.svg",
+    "src/components/Layout.xph",
+    "src/lib.rs",
+    "src/pages/404.xph",
+    "src/pages/blog/[slug].xph",
+    "src/pages/index.xph",
+    "src/posts.rs",
+    "wrangler.jsonc",
+    "xph.config.ts"
+  ],
+  "target": "rust",
+  "cli": "xph-cloudflare",
+  "srcDir": "src",
+  "output": "`src/views/` and `src/router.rs`, then `build/` (worker-build) and `dist/client/` (static files)",
+  "skip": {
+    "Cargo.toml": [
+      "Cargo.toml"
+    ],
+    "src/lib.rs": [
+      "src/lib.rs"
+    ],
+    "wrangler.jsonc": [
+      "wrangler.jsonc",
+      "wrangler.json",
+      "wrangler.toml"
+    ]
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "build": "xph-cloudflare build",
+    "check": "xph-cloudflare check",
+    "deploy": "wrangler deploy",
+    "components": "xph components",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "xph-cloudflare": "^0.1.0",
+    "wrangler": "^4.0.0",
+    "prettier": "^3.9.10",
+    "prettier-plugin-xph": "^0.2.0"
+  },
+  "gitignore": [
+    "node_modules/",
+    "target/",
+    "build/",
+    "dist/",
+    ".wrangler/",
+    "src/views/",
+    "src/router.rs"
+  ],
+  "agents": "### Cloudflare Workers (Rust)\n\n- Every `.xph` file in `src/pages` is a page, routed as Astro routes its pages: `index.xph` is `/`, `blog/[slug].xph` is `/blog/:slug`, `docs/[...path].xph` catches the rest. Names starting with `_` get no URL. Components live outside `src/pages`.\n- Route parameters arrive as string props of the same name; a rest parameter is `None` when it matches no segments, so declare it optional. Load other data in the server block, which is async: read bindings (KV, D1, secrets) with `crate::router::env()`, `.await` them, use `?` on any error, and `return Err(crate::router::not_found())` to answer with `404.xph`. `500.xph` gets `error`.\n- `npx wrangler dev` runs `xph-cloudflare build` (which writes `src/views` and `src/router.rs`) and `worker-build`, and rebuilds on changes. Don't edit the generated files. Check with `npx xph-cloudflare check`. `public/` is served as is.",
+  "next": [
+    "rustup target add wasm32-unknown-unknown",
+    "npm install",
+    "npx wrangler dev   # http://localhost:8787",
+    "npx wrangler deploy   # when you're ready, to your Cloudflare account"
+  ]
+}

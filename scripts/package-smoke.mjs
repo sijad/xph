@@ -2,11 +2,15 @@ import { mkdtemp, readFile, readdir, writeFile, cp, rm, mkdir } from 'node:fs/pr
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 const root = resolve(import.meta.dirname, '..');
 const dir = await mkdtemp(join(tmpdir(), 'xph-package-'));
 const compiler = JSON.parse(await readFile(join(root, 'packages/xph/package.json'), 'utf8'));
 const wordpress = JSON.parse(
 	await readFile(join(root, 'packages/xph-wordpress/package.json'), 'utf8'),
+);
+const cloudflare = JSON.parse(
+	await readFile(join(root, 'packages/xph-cloudflare/package.json'), 'utf8'),
 );
 const prettierPlugin = JSON.parse(
 	await readFile(join(root, 'packages/prettier-plugin-xph/package.json'), 'utf8'),
@@ -16,6 +20,7 @@ const run = (args, cwd = root) => execFileSync(pnpm, args, { cwd, stdio: 'inheri
 try {
 	run(['--filter', 'xph', 'pack', '--pack-destination', dir]);
 	run(['--filter', 'xph-wordpress', 'pack', '--pack-destination', dir]);
+	run(['--filter', 'xph-cloudflare', 'pack', '--pack-destination', dir]);
 	run(['--filter', 'prettier-plugin-xph', 'pack', '--pack-destination', dir]);
 	const project = join(dir, 'app');
 	await mkdir(project);
@@ -27,6 +32,7 @@ try {
 			dependencies: {
 				xph: `file:${join(dir, `${compiler.name}-${compiler.version}.tgz`)}`,
 				'xph-wordpress': `file:${join(dir, `${wordpress.name}-${wordpress.version}.tgz`)}`,
+				'xph-cloudflare': `file:${join(dir, `${cloudflare.name}-${cloudflare.version}.tgz`)}`,
 				'prettier-plugin-xph': `file:${join(dir, `${prettierPlugin.name}-${prettierPlugin.version}.tgz`)}`,
 				prettier: '^3.9.10',
 			},
@@ -67,6 +73,18 @@ try {
 	});
 	await cp(join(root, 'examples/wordpress-blocks/xph.config.ts'), join(wpProject, 'xph.config.ts'));
 	run(['exec', 'xph-wordpress', 'build', join(wpProject, 'xph.config.ts')], project);
+	// The packed Cloudflare router builds the cloudflare-js template; wrangler is not run here.
+	const cfProject = join(project, 'cloudflare');
+	await cp(join(root, 'templates/cloudflare-js'), cfProject, { recursive: true });
+	run(['exec', 'xph-cloudflare', 'build', join(cfProject, 'xph.config.ts')], project);
+	const worker = await readFile(join(cfProject, 'dist/server/worker.js'), 'utf8');
+	if (!worker.includes("from 'xph-cloudflare/runtime'") || !worker.includes('/blog/[slug]'))
+		throw new Error('Packed xph-cloudflare wrote an incorrect worker.js.');
+	const { createWorker } = await import(
+		pathToFileURL(join(project, 'node_modules/xph-cloudflare/dist/runtime.js')).href
+	);
+	if (typeof createWorker !== 'function')
+		throw new Error('Packed xph-cloudflare/runtime is missing createWorker.');
 	const block = JSON.parse(
 		await readFile(join(wpProject, 'dist/blocks/xph-example/card/block.json'), 'utf8'),
 	);

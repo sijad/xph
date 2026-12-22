@@ -2,7 +2,7 @@
 
 > xph is a fast, typesafe template engine built for both humans and LLMs. It compiles typed Astro-like components to JavaScript, PHP, Rust or Go, scoped CSS, and bundled JavaScript.
 
-Start a project with `npx xph init --template=<js|php|rust|go|laravel|laravel-rust|laravel-go|wordpress-theme|wordpress-blocks>`,
+Start a project with `npx xph init --template=<js|php|rust|go|laravel|laravel-rust|laravel-go|wordpress-theme|wordpress-blocks|cloudflare-js|cloudflare-rust>`,
 or install with `npm install --save-dev xph` and set `target` in `xph.config.ts` (it has no
 default). Write `.xph` components in `srcDir`, run `npx xph build`, or `npx xph dev` to rebuild
 on changes. Rendering depends on the target:
@@ -46,6 +46,7 @@ Commands for agents:
 ## Integrations
 
 - [WordPress](https://raw.githubusercontent.com/sijad/xph/main/packages/xph-wordpress/README.md): WordPress integration.
+- [Cloudflare Workers](https://raw.githubusercontent.com/sijad/xph/main/packages/xph-cloudflare/README.md): File-based routing on Cloudflare Workers, in JavaScript or Rust.
 - [Laravel](https://github.com/sijad/xph-laravel): Laravel integration repository.
 - [Rust crate](https://github.com/sijad/xph/tree/main/packages/xph-rust): The `xph` runtime crate for the Rust target.
 - [Go module](https://github.com/sijad/xph/tree/main/packages/xph-go): The `xph` runtime package for the Go target.

@@ -1,0 +1,38 @@
+{
+	"name": "xph-cloudflare",
+	"version": "0.1.0",
+	"description": "File-based routing for XPH pages on Cloudflare Workers, in JavaScript or Rust",
+	"homepage": "https://xph.js.org/",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/sijad/xph.git",
+		"directory": "packages/xph-cloudflare"
+	},
+	"bin": {
+		"xph-cloudflare": "dist/cli.js"
+	},
+	"files": [
+		"dist"
+	],
+	"type": "module",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		},
+		"./runtime": {
+			"types": "./dist/runtime.d.ts",
+			"import": "./dist/runtime.js"
+		}
+	},
+	"scripts": {
+		"build": "node ../../scripts/clean.mjs && tsc -p tsconfig.json"
+	},
+	"devDependencies": {
+		"xph": "workspace:^"
+	},
+	"peerDependencies": {
+		"xph": "workspace:^"
+	}
+}

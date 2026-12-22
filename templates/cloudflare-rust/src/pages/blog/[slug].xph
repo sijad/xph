@@ -1,0 +1,33 @@
+---
+import Layout from "../../components/Layout.xph";
+
+// The [slug] in the file name: /blog/hello-world gives slug "hello-world".
+export interface Props {
+  slug: string;
+}
+
+export interface Server {
+  title: string;
+  body: string;
+}
+---
+
+<script is:server>
+  use crate::router::not_found;
+
+  let Some(post) = crate::posts::find(&props.slug) else {
+    return Err(not_found()); // answers with src/pages/404.xph
+  };
+  Server {
+    title: post.title.into(),
+    body: post.body.into(),
+  }
+</script>
+
+<Layout title={server.title}>
+  <article>
+    <h1>{server.title}</h1>
+    <p>{server.body}</p>
+  </article>
+  <a href="/">All posts</a>
+</Layout>
