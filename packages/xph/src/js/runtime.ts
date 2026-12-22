@@ -112,6 +112,8 @@ export function failedIn(error: unknown, id: string): RenderError {
 	return failure;
 }
 
+type Html = string | Promise<string>;
+
 /** Slots as functions, without a prototype: a slot named `constructor` is empty unless given. */
 export function slotFunctions(slots: Slots = {}): SlotFunctions {
 	const functions: SlotFunctions = Object.create(null);
@@ -119,6 +121,14 @@ export function slotFunctions(slots: Slots = {}): SlotFunctions {
 		if (content != null) functions[name] = typeof content === 'string' ? () => content : content;
 	return functions;
 }
+
+const NO_SLOTS = slotFunctions();
+
+/**
+ * How components render each other: without a promise unless there is something to wait for, as
+ * a page may render thousands. It may throw, unlike the public `render()`, which rejects.
+ */
+const internal = new WeakMap<Component<any>, (props: Data, slots?: SlotFunctions) => Html>();
 
 /** Internal: a component, from its generated module. */
 export function component(definition: {
@@ -128,25 +138,40 @@ export function component(definition: {
 	uses: Component<any>[];
 	/** Its server block. */
 	server?: (props: Data) => unknown;
-	render: ($: object, props: Data, server: Data, slots: SlotFunctions) => Promise<string>;
+	render: ($: object, props: Data, server: Data, slots: SlotFunctions) => Html;
 }): Component<any> {
 	const { id, assets, server, render } = definition;
+	const failed = (error: unknown): never => {
+		throw failedIn(error, id);
+	};
+	const renderHtml = (props: Data, slots: SlotFunctions = NO_SLOTS): Html => {
+		if (server) return renderWithServer(server, props, slots).catch(failed);
+		try {
+			const html = render($, props, {}, slots);
+			return typeof html === 'string' ? html : html.catch(failed);
+		} catch (error) {
+			return failed(error);
+		}
+	};
+	const renderWithServer = async (
+		load: NonNullable<typeof server>,
+		props: Data,
+		slots: SlotFunctions,
+	) => render($, props, ((await load(props)) ?? {}) as Data, slots);
 	const self: Component<any> = {
 		id,
 		assets,
 		async render(props: Data = {}, slots?: Slots) {
-			try {
-				const data = ((await server?.(props)) ?? {}) as Data;
-				return await render($, props, data, slotFunctions(slots));
-			} catch (error) {
-				throw failedIn(error, id);
-			}
+			return renderHtml(props, slotFunctions(slots));
 		},
 	};
-	const components = new Map([self, ...definition.uses].map((item) => [item.id, item]));
+	internal.set(self, renderHtml);
+	const components = new Map(
+		[self, ...definition.uses].map((item) => [item.id, internal.get(item)!]),
+	);
 	const $ = {
 		...helpers,
-		render: (id: string, props: Data, slots: Slots) => components.get(id)!.render(props, slots),
+		render: (id: string, props: Data, slots?: SlotFunctions) => components.get(id)!(props, slots),
 	};
 	return self;
 }

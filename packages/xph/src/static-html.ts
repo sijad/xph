@@ -1,9 +1,11 @@
 /** Compile-time equivalents of the runtime's HTML serialization. */
 export function escapeHTML(value: unknown): string {
-	if (value == null || typeof value === 'boolean') return '';
-	if (typeof value !== 'string' && typeof value !== 'number')
+	if (typeof value !== 'string') {
+		if (value == null || typeof value === 'boolean') return '';
+		if (typeof value === 'number') return String(value);
 		throw new Error('Only scalar values can be escaped');
-	const text = String(value);
+	}
+	const text = value;
 	let next = text.search(/[&<>"']/);
 	if (next < 0) return text;
 	// A loop over the characters, as replace() with a function takes several times longer.

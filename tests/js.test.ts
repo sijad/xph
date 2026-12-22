@@ -431,6 +431,48 @@ export interface Props { names: string[] }
 		).toBe('<div><header>h</header><p>d</p>f<em>r1</em></div>');
 	});
 
+	it('awaits only what is asynchronous', async () => {
+		const { root, load: module } = await load({
+			'src/Leaf.xph':
+				'---\nexport interface Props { item: { n: number } }\n---\n<b>{"await"}{props.item.n}</b>',
+			'src/Wait.xph': server(
+				'{ text: string }',
+				'await new Promise((done) => setTimeout(done, 5));\nreturn { text: props.name };',
+				'<i>{server.text}</i>',
+			),
+			'src/Box.xph':
+				'---\nexport interface Props { head: string }\n---\n<div><em set:html={props.head} /><slot /></div>',
+			'src/Page.xph': `---
+import Box from './Box.xph';
+import Leaf from './Leaf.xph';
+import Wait from './Wait.xph';
+export interface Props { items: { n: number }[] }
+---
+{props.items.map((item) => <Box head={<u>{item.n}</u>}><Leaf item={item} /><Wait name="w" /><Leaf item={item} /></Box>)}`,
+		});
+		const code = (name: string) => readFile(join(root, 'views/components', name + '.js'), 'utf8');
+		expect(await code('Leaf')).not.toContain('async');
+		expect(await code('Page')).toContain('(__xph_markup_0(');
+		const { default: Page } = await module('components/Page.js');
+		const box = (n: number) =>
+			`<div><em><u>${n}</u></em><b>await${n}</b><i>w</i><b>await${n}</b></div>`;
+		expect(await Page.render({ items: [{ n: 1 }, { n: 2 }] })).toBe(box(1) + box(2));
+
+		// A component that needs no promise still rejects, rather than throwing.
+		const { default: Leaf } = await module('components/Leaf.js');
+		const rendering = Leaf.render({ item: null });
+		expect(rendering).toBeInstanceOf(Promise);
+		await expect(rendering).rejects.toMatchObject({ components: ['Leaf'] });
+		await expect(Page.render({ items: [{ n: 1 }, { n: {} }] })).rejects.toMatchObject({
+			message: 'Render failed for component Page.xph',
+			cause: { message: 'Only scalar values can be escaped' },
+		});
+		const { default: Box } = await module('components/Box.js');
+		await expect(
+			Box.render({ head: '' }, { default: () => Promise.reject(new Error('late')) }),
+		).rejects.toMatchObject({ components: ['Box'], cause: { message: 'late' } });
+	});
+
 	it('reads present, missing, inherited and nullish properties', async () => {
 		const { load: module } = await load({
 			'src/A.xph': `---
