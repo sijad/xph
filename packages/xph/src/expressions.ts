@@ -377,16 +377,14 @@ export abstract class Expressions {
 	/** `xph.slots.render(name, args?)` with the request-time `xph` and no spreads. */
 	protected isSlotRender(n: ts.CallExpression): boolean {
 		const callee = n.expression;
-		if (
-			!(
-				ts.isPropertyAccessExpression(callee) &&
-				ts.isPropertyAccessExpression(callee.expression) &&
-				ts.isIdentifier(callee.expression.expression) &&
-				callee.expression.expression.text === 'xph' &&
-				callee.expression.name.text === 'slots' &&
-				callee.name.text === 'render'
-			)
-		)
+		if (!(
+			ts.isPropertyAccessExpression(callee) &&
+			ts.isPropertyAccessExpression(callee.expression) &&
+			ts.isIdentifier(callee.expression.expression) &&
+			callee.expression.expression.text === 'xph' &&
+			callee.expression.name.text === 'slots' &&
+			callee.name.text === 'render'
+		))
 			return false;
 		const root = this.checker.declaration(
 			this.checker.getSymbolAtLocation(callee.expression.expression),

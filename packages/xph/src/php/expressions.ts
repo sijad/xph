@@ -298,9 +298,9 @@ export class PhpExpressions extends Expressions {
 			if (op === ts.SyntaxKind.PlusToken) {
 				if (this.is(n.left, ts.TypeFlags.StringLike) && this.is(n.right, ts.TypeFlags.StringLike))
 					token = '.';
-				else if (
-					!(this.is(n.left, ts.TypeFlags.NumberLike) && this.is(n.right, ts.TypeFlags.NumberLike))
-				)
+				else if (!(
+					this.is(n.left, ts.TypeFlags.NumberLike) && this.is(n.right, ts.TypeFlags.NumberLike)
+				))
 					return this.fail(n, 'Addition requires two numbers or two strings.');
 			} else if (
 				[
@@ -314,9 +314,9 @@ export class PhpExpressions extends Expressions {
 					ts.SyntaxKind.GreaterThanEqualsToken,
 				].includes(op)
 			) {
-				if (
-					!(this.is(n.left, ts.TypeFlags.NumberLike) && this.is(n.right, ts.TypeFlags.NumberLike))
-				)
+				if (!(
+					this.is(n.left, ts.TypeFlags.NumberLike) && this.is(n.right, ts.TypeFlags.NumberLike)
+				))
 					return this.fail(n, 'This operator requires numeric operands.');
 				if (op === ts.SyntaxKind.AsteriskAsteriskToken)
 					return '\\Xph\\pow(' + this.emit(n.left) + ', ' + this.emit(n.right) + ')';

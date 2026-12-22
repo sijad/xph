@@ -32,15 +32,15 @@
 		"build": "node ../../scripts/clean.mjs && tsc -p tsconfig.json && node ../../scripts/bundle-lsp.mjs && node ../../scripts/bundle-dev.mjs && node ../../scripts/copy-docs.mjs"
 	},
 	"dependencies": {
-		"@astrojs/compiler-rs": "^0.5.2",
-		"chokidar": "^6.0.0",
-		"entities": "^8.1.0",
+		"@astrojs/compiler-rs": "^0.6.0",
+		"chokidar": "^6.0.1",
+		"entities": "^9.0.0",
 		"lightningcss": "^1.33.0",
-		"postcss": "^8.5.31",
+		"postcss": "^8.5.35",
 		"postcss-import": "^17.0.1",
 		"postcss-load-config": "^6.0.1",
-		"postcss-selector-parser": "^7.1.7",
-		"rolldown": "^1.4.0",
+		"postcss-selector-parser": "^7.2.1",
+		"rolldown": "^1.5.1",
 		"typescript": "^7.1.2"
 	},
 	"devDependencies": {
