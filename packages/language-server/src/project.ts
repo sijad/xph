@@ -1,7 +1,6 @@
 import { resolve, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import ts from 'typescript';
-import { createBuilder, type CompileResult, type Config } from 'xph';
+import { createBuilder, ts, type CompileResult, type Config } from 'xph';
 
 /** The project's directory: the config's, or the one the editor opened. */
 export const projectRoot = (config: Partial<Config>, rootUri?: string) =>
@@ -99,7 +98,7 @@ export function contractSpan(
 	const front = /^---[^\S\r\n]*\r?\n([\s\S]*?)^---/m.exec(source);
 	if (front?.index !== 0) return;
 	const offset = front[0].indexOf('\n') + 1;
-	const file = ts.createSourceFile('frontmatter.ts', front[1], ts.ScriptTarget.Latest, true);
+	const file = ts.parse('/frontmatter.ts', front[1]);
 	for (const statement of file.statements) {
 		if (!ts.isInterfaceDeclaration(statement) && !ts.isTypeAliasDeclaration(statement)) continue;
 		if (statement.name.text !== type) continue;
@@ -109,10 +108,9 @@ export function contractSpan(
 				? statement.type.members
 				: [];
 		const name = matches
-			? members.find(
-					({ name }) =>
-						name && (ts.isIdentifier(name) || ts.isStringLiteral(name)) && matches(name.text),
-				)?.name
+			? members
+					.flatMap((member) => (member as { name?: ts.PropertyName }).name ?? [])
+					.find((name) => (ts.isIdentifier(name) || ts.isStringLiteral(name)) && matches(name.text))
 			: statement.name;
 		return name && { start: offset + name.getStart(file), end: offset + name.end };
 	}

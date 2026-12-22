@@ -221,18 +221,18 @@ function scopeStyles(css: Root, ctx: CompileContext) {
 				: `:where(.${scopeClass})`;
 	css.walkRules((rule) => {
 		if (rule.parent?.type === 'atrule' && /keyframes$/i.test((rule.parent as any).name)) return;
-		rule.selector = selectorParser((selectors) => {
+		rule.selector = selectorParser((selectors: any) => {
 			// `.a .b:hover` becomes `.a[m] .b[m]:hover`: the marker goes before the first
 			// pseudo of each compound, and compounds that are only `:global(...)` are left alone.
 			// So is a compound with `&`, like Astro: the parent rule is already scoped or global.
-			selectors.each((sel) => {
+			selectors.each((sel: any) => {
 				let compound: any[] = [];
 				const finish = () => {
 					if (
 						!compound.some((node) => node.type === 'nesting') &&
 						compound.some((node) => node.type !== 'pseudo' || node.value !== ':global')
 					) {
-						const marker = selectorParser().astSync(markerSelector).first.first.clone();
+						const marker = (selectorParser().astSync(markerSelector) as any).first.first.clone();
 						const pseudo = compound.find((node) => node.type === 'pseudo');
 						if (pseudo) sel.insertBefore(pseudo, marker);
 						else sel.insertAfter(compound.at(-1), marker);
@@ -252,7 +252,7 @@ function scopeStyles(css: Root, ctx: CompileContext) {
 			// specificity (unlike :is()). Repeat until no :global remains, innermost included.
 			while (true) {
 				let global: any;
-				selectors.walkPseudos((node) => {
+				selectors.walkPseudos((node: any) => {
 					if (!global && node.value === ':global') global = node;
 				});
 				if (!global) break;

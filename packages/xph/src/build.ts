@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir, realpath } from 'node:fs/promises';
 import { resolve, relative, sep, join } from 'node:path';
 import { build as bundle } from 'rolldown';
-import type ts from 'typescript';
 import { compile, finish, prepare, type Prepared } from './compiler.js';
 import { SharedExpressionPrograms } from './typescript-host.js';
 import { bundleInputs, cssPlugin, errorInputs } from './bundle.js';
@@ -84,9 +83,6 @@ interface CachedComponent {
 	/** The target's clean check of this output, reused while the output is unchanged. */
 	checked?: Diagnostic[];
 }
-
-/** The shared expression program of a builder's previous build, reused when it may be. */
-const programs = new WeakMap<Map<string, CachedComponent>, ts.Program>();
 
 /** Keep compilation results between builds of one fixed project configuration. */
 export function createBuilder(config: Config) {
@@ -212,7 +208,7 @@ async function buildProject(
 	// 2. Prepare every component whose virtual TypeScript file may have changed, so one
 	// program type-checks them all. Child props are known from discovery; whether a child
 	// renders nothing is only known once it is compiled, and only lowering reads it.
-	const shared = new SharedExpressionPrograms(cache && programs.get(cache));
+	const shared = new SharedExpressionPrograms();
 	const prepared = new Map<string, Prepared>();
 	for (const file of order) {
 		const bindings: Record<string, ComponentBinding> = {};
@@ -270,11 +266,7 @@ async function buildProject(
 		components.set(file, result);
 		diagnostics.push(...result.diagnostics.map((d) => ({ ...d, filename: file })));
 	}
-	if (cache) {
-		const program = shared.reusable;
-		if (program) programs.set(cache, program);
-		else programs.delete(cache);
-	}
+	shared.dispose();
 	if (cache) {
 		cache.clear();
 		for (const [file, entry] of nextCache) cache.set(file, entry);

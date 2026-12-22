@@ -40,7 +40,7 @@
 		"postcss-load-config": "^6.0.1",
 		"postcss-selector-parser": "^7.1.7",
 		"rolldown": "^1.4.0",
-		"typescript": "npm:@typescript/typescript6@^6.0.2"
+		"typescript": "^7.1.2"
 	},
 	"devDependencies": {
 		"xph-dev": "workspace:^"

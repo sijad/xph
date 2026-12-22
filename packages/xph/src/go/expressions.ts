@@ -1,5 +1,5 @@
 import { basename } from 'node:path';
-import ts from 'typescript';
+import * as ts from '../ts.js';
 import { Expressions, ReportedError, type ExpressionInput } from '../expressions.js';
 import type { SharedExpressionPrograms } from '../typescript-host.js';
 import type { Mapping } from '../types.js';
@@ -503,8 +503,10 @@ export class GoExpressions extends Expressions {
 			n.expression.expression.text === 'server'
 		) {
 			const method = n.expression.name.text;
-			const root = this.checker.getSymbolAtLocation(n.expression.expression)?.valueDeclaration;
-			if (!this.serverMethods.has(method) || (root && ts.isParameter(root)))
+			const root = this.checker.declaration(
+				this.checker.getSymbolAtLocation(n.expression.expression),
+			);
+			if (!this.serverMethods.has(method) || (root && ts.isParameterDeclaration(root)))
 				return this.fail(n, 'Only declared Server methods can be called.');
 			if (
 				ts.isOptionalChain(n) ||
@@ -556,8 +558,8 @@ export class GoExpressions extends Expressions {
 		if (n.kind === ts.SyntaxKind.FalseKeyword) return this.literal(false);
 		if (n.kind === ts.SyntaxKind.NullKeyword) return this.literal(null);
 		if (ts.isIdentifier(n)) {
-			const declaration = this.bindingSymbol(n)?.valueDeclaration;
-			if (declaration && ts.isParameter(declaration))
+			const declaration = this.checker.declaration(this.bindingSymbol(n));
+			if (declaration && ts.isParameterDeclaration(declaration))
 				return { code: this.parameterName(declaration), rt: this.parameter(declaration) };
 			if (n.text === 'undefined') return this.literal(undefined);
 			if (n.text === 'props') return { code: 'props', rt: this.props };

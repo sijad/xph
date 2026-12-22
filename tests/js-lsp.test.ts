@@ -114,6 +114,13 @@ describe('JavaScript server blocks in the editor', () => {
 		]);
 	});
 
+	it('completes optional props', async () => {
+		const text = source.replace('title: string }', 'title: string; size?: number }');
+		const { query } = open(text.replace('shout(props.title);', 'props.;'));
+		const items = (await query('completion', 'props.;', 6)).items;
+		expect(items.map((i: any) => i.insertText ?? i.label)).toEqual(['title', 'size']);
+	});
+
 	it('organizes imports again after the block changes', async () => {
 		const organize = async (server: LanguageServer, text: string, version: number) => {
 			server.documents.set(uri, { text, version });

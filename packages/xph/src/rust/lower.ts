@@ -1,4 +1,4 @@
-import ts from 'typescript';
+import * as ts from '../ts.js';
 import { Lowering } from '../lower.js';
 import type { IR } from '../types.js';
 import { dataLiteral } from './data.js';
@@ -122,7 +122,7 @@ export class RustLowering extends Lowering {
 		if (ts.isConditionalExpression(node))
 			return `(if ${rx.condition(node.condition)} { ::xph::to_data(&(${this.classCode(node.whenTrue)})) } else { ::xph::to_data(&(${this.classCode(node.whenFalse)})) })`;
 		const type = checker.getTypeAtLocation(node);
-		const types = type.isUnion() ? type.types : [type];
+		const types = ts.members(type);
 		const list = (t: ts.Type) => checker.isArrayType(t) || checker.isTupleType(t);
 		const object =
 			!types.some(list) && types.some((t) => !!(t.flags & ts.TypeFlags.Object) && !list(t));

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import ts from 'typescript';
+import * as ts from './ts.js';
 import type { Contract } from './types.js';
 
 /*
@@ -164,7 +164,7 @@ export interface TypeModel {
 	 * for values computed in templates rather than declared by a contract.
 	 */
 	typeOf(
-		checker: ts.TypeChecker,
+		checker: ts.Checker,
 		type: ts.Type,
 		hint: string,
 		options?: { widen?: boolean; location?: ts.Node },
@@ -249,7 +249,7 @@ export function typeModel(language: string): TypeModel {
 	 * values computed in templates rather than declared by a contract.
 	 */
 	function typeOf(
-		checker: ts.TypeChecker,
+		checker: ts.Checker,
 		type: ts.Type,
 		hint: string,
 		options: { widen?: boolean; location?: ts.Node } = {},
@@ -267,24 +267,26 @@ export function typeModel(language: string): TypeModel {
 			return { k: 'string' };
 		if (f & ts.TypeFlags.NumberLike) return { k: 'number' };
 		if (f & ts.TypeFlags.BooleanLike) return { k: 'bool' };
-		if (type.isIntersection()) {
+		if (type.isIntersectionType()) {
 			// Branded primitives, such as JSX.Element (`string & { __xphMarkup }`), are primitives.
-			const primitive = type.types.find(
-				(part) =>
-					!!(
-						part.flags &
-						(ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)
-					),
-			);
+			const primitive = type
+				.getTypes()
+				.find(
+					(part) =>
+						!!(
+							part.flags &
+							(ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)
+						),
+				);
 			if (primitive) return typeOf(checker, primitive, hint, { ...options, widen: true }, seen);
 		}
 		if (seen.has(type))
 			throw new UnsupportedType(`Recursive types are unsupported by the ${language} target.`);
 		const next = new Set(seen).add(type);
-		const alias = type.aliasSymbol?.name;
-		if (type.isUnion())
+		const alias = type.getAliasSymbol()?.name;
+		if (type.isUnionType())
 			return unionType(
-				type.types.map((t) => typeOf(checker, t, alias ?? hint, options, next)),
+				type.getTypes().map((t) => typeOf(checker, t, alias ?? hint, options, next)),
 				alias ?? hint,
 				alias,
 			);
@@ -304,22 +306,17 @@ export function typeModel(language: string): TypeModel {
 			};
 		if (checker.isTupleType(type))
 			throw new UnsupportedType(`Tuples are unsupported by the ${language} target.`);
-		if (f & ts.TypeFlags.Object || type.isIntersection()) {
+		if (f & ts.TypeFlags.Object || type.isIntersectionType()) {
 			const signatures = type.getCallSignatures();
 			if (signatures.length) {
 				const signature = signatures[0];
-				const declaration = signature.getDeclaration();
+				const parameters = signature.getParameters();
+				const types = checker.getTypesOfSymbols(parameters);
 				return {
 					k: 'fn',
-					params: signature.parameters.map((p) => ({
+					params: parameters.map((p, i) => ({
 						name: p.name,
-						rt: typeOf(
-							checker,
-							checker.getTypeOfSymbolAtLocation(p, declaration ?? options.location!),
-							hint + pascal(p.name),
-							options,
-							next,
-						),
+						rt: typeOf(checker, types[i], hint + pascal(p.name), options, next),
 					})),
 					returns: typeOf(checker, signature.getReturnType(), hint + 'Result', options, next),
 				};
@@ -329,15 +326,13 @@ export function typeModel(language: string): TypeModel {
 			const indexes = checker.getIndexInfosOfType(type);
 			const properties = type.getProperties();
 			const extra = indexes.length
-				? typeOf(checker, indexes[0].type, (name ?? hint) + 'Value', options, next)
+				? typeOf(checker, indexes[0].valueType, (name ?? hint) + 'Value', options, next)
 				: undefined;
 			if (extra && !properties.length) return { k: 'map', of: extra };
-			const fields: Field[] = properties.map((property) => {
+			const types = checker.getTypesOfSymbols(properties);
+			const fields: Field[] = properties.map((property, i) => {
 				const optional = !!(property.flags & ts.SymbolFlags.Optional);
-				let value = checker.getTypeOfSymbolAtLocation(
-					property,
-					property.valueDeclaration ?? options.location!,
-				);
+				let value = types[i];
 				if (optional) value = checker.getNonNullableType(value);
 				// Declared fields keep literal types so they become enums.
 				return {

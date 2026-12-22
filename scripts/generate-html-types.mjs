@@ -1,37 +1,32 @@
 import { createRequire } from 'node:module';
-import { readFile, writeFile } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { writeFile } from 'node:fs/promises';
+// Needs a build of xph.
+import { ts } from '../packages/xph/dist/index.js';
 
 const require = createRequire(new URL('../packages/language-server/package.json', import.meta.url));
 const { getDefaultHTMLDataProvider } = require('vscode-html-languageservice');
-const ts = require('typescript');
+const dom = ts.createProgram(new Map([['/__xph_dom__.ts', 'export {};']]), {
+	target: ts.ScriptTarget.ES2022,
+	lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'],
+	types: [],
+	noEmit: true,
+});
 
 // Template expressions render on the server, so the editor type-checks them without the DOM
 // library, like the compiler. List CSSStyleDeclaration's string properties here instead.
 function cssPropertyNames() {
-	const file = '/__xph_css__.ts';
-	const options = { lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'], types: [], noEmit: true };
-	const host = ts.createCompilerHost(options);
-	const read = host.getSourceFile;
-	host.getSourceFile = (name, version, ...rest) =>
-		name === file ? ts.createSourceFile(name, 'export {};', version) : read(name, version, ...rest);
-	const checker = ts.createProgram([file], options, host).getTypeChecker();
-	const declaration = checker.resolveName(
-		'CSSStyleDeclaration',
-		undefined,
-		ts.SymbolFlags.Type,
-		false,
-	);
+	const { checker } = dom;
+	const declaration = checker.resolveName('CSSStyleDeclaration', ts.SymbolFlags.Type);
 	const type = checker.getDeclaredTypeOfSymbol(declaration);
 	return type
 		.getProperties()
 		.filter((property) => {
-			const name = property.getName();
+			const name = property.name;
 			if (name === 'cssText' || name === 'cssFloat') return false;
 			const value = checker.getTypeOfSymbol(property);
 			return !!(value.flags & ts.TypeFlags.String);
 		})
-		.map((property) => property.getName())
+		.map((property) => property.name)
 		.sort();
 }
 const provider = getDefaultHTMLDataProvider();
@@ -98,19 +93,12 @@ for (const tag of provider.provideTags()) {
 		attributes.map((attribute) => '\t' + property(attribute, tag.name)).join('') +
 		'\t};\n';
 }
-const filename = resolve(dirname(ts.getDefaultLibFilePath({})), 'lib.dom.d.ts');
-const dom = ts.createSourceFile(
-	filename,
-	await readFile(filename, 'utf8'),
-	ts.ScriptTarget.Latest,
-	true,
-);
-const svg = dom.statements.find(
-	(node) => ts.isInterfaceDeclaration(node) && node.name.text === 'SVGElementTagNameMap',
-);
+const [svg] = dom.checker
+	.resolveName('SVGElementTagNameMap', ts.SymbolFlags.Type)
+	.declarations.map((declaration) => declaration.resolve());
 source += '}\n\nexport interface SVGElements {\n';
-for (const member of svg?.members ?? []) {
-	if (ts.isPropertySignature(member) && ts.isStringLiteral(member.name))
+for (const member of svg.members) {
+	if (ts.isPropertySignatureDeclaration(member) && ts.isStringLiteral(member.name))
 		source += `\t${JSON.stringify(member.name.text)}: HTMLAttributes & {};\n`;
 }
 await writeFile(

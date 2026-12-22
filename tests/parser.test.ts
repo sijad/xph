@@ -49,18 +49,10 @@ it('reports parser errors at their source spans without lowering a recovery AST'
 
 it('measures template expressions in bounded windows exactly as a full parse would', async () => {
 	const { expressionLength } = await import('../packages/xph/src/source.js');
-	// The compiler's TypeScript 6 (the workspace root has TypeScript 7, which has no JS API).
-	const { createRequire } = await import('node:module');
-	const ts = createRequire(new URL('../packages/xph/package.json', import.meta.url))('typescript');
+	const ts = await import('../packages/xph/src/ts.js');
 	const full = (text: string) => {
 		const prefix = 'const __ = (';
-		const file = ts.createSourceFile(
-			'e.tsx',
-			prefix + text,
-			ts.ScriptTarget.Latest,
-			true,
-			ts.ScriptKind.TSX,
-		);
+		const file = ts.parse('/e.tsx', prefix + text);
 		const init = (file.statements[0] as any)?.declarationList?.declarations[0]?.initializer;
 		const expression = init && ts.isParenthesizedExpression(init) ? init.expression : init;
 		return expression && expression.end - prefix.length;

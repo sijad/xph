@@ -122,8 +122,8 @@ const languages: Record<Target, ServerLanguage> = {
 			'No Go language server is configured or detected by the editor. Configure go.languageServer in xph.config.ts or install gopls. Go contents are preserved exactly.',
 	},
 	js: {
-		// In-process: xph already runs TypeScript.
-		client: (config, host) => new JsClient(projectRoot(config, host.rootUri)),
+		// Always there: xph itself needs TypeScript.
+		client: (config, host) => new JsClient(projectRoot(config, host.rootUri), host.log),
 	},
 };
 

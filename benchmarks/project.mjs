@@ -57,7 +57,7 @@ try {
 		text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 	const expected = `<main>${data.items.map((item) => `<article data-id="${item.id}"><h2>${escaped(item.title)}</h2><p>${escaped(item.title)}</p></article>`).join('')}</main>`;
 	await writeFile(join(root, 'fixture.json'), JSON.stringify({ data, expected }));
-	const config = { root, debug: false, php };
+	const config = { root, target: 'php', debug: false, php: { executable: php } };
 	checked(await build(config));
 	const rebuild = createBuilder(config);
 	checked(await rebuild());

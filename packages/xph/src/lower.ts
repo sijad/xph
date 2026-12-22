@@ -1,4 +1,4 @@
-import ts from 'typescript';
+import * as ts from './ts.js';
 import { decodeHTMLAttribute } from 'entities';
 import {
 	isTemplateElement,
@@ -607,7 +607,7 @@ export abstract class Lowering {
 		const { expressions } = this;
 		const { checker } = expressions;
 		const type = checker.getTypeAtLocation(node);
-		for (const t of type.isUnion() ? type.types : [type]) {
+		for (const t of ts.members(type)) {
 			if (
 				!(t.flags & ts.TypeFlags.Object) ||
 				checker.isArrayType(t) ||
@@ -617,10 +617,10 @@ export abstract class Lowering {
 				return expressions.fail(node, 'Spread attributes require an object.');
 			if (component) continue;
 			for (const property of t.getProperties()) {
-				const name = property.getName();
+				const name = property.name;
 				if (!/^[a-zA-Z_][\w.-]*$/.test(name) || /^on/i.test(name) || name === 'slot')
 					return expressions.fail(node, 'Unsupported spread attribute ' + name);
-				const value = checker.getTypeOfSymbolAtLocation(property, node);
+				const value = checker.getTypeOfSymbol(property);
 				if (name.toLowerCase() === 'style') {
 					expressions.styleType(value, node);
 					continue;
@@ -631,7 +631,7 @@ export abstract class Lowering {
 					ts.TypeFlags.BooleanLike |
 					ts.TypeFlags.Null |
 					ts.TypeFlags.Undefined;
-				if ((value.isUnion() ? value.types : [value]).some((v) => !(v.flags & scalar)))
+				if (ts.members(value).some((v) => !(v.flags & scalar)))
 					return expressions.fail(
 						node,
 						'Only scalar values can be rendered as text or attributes.',

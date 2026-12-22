@@ -1,4 +1,4 @@
-import ts from 'typescript';
+import * as ts from '../ts.js';
 import { phpLiteral } from '../contracts.js';
 import { Expressions } from '../expressions.js';
 import { serializable } from '../literal.js';
@@ -44,8 +44,8 @@ export class PhpExpressions extends Expressions {
 		if (constant) return [constant.value];
 		if (ts.isParenthesizedExpression(node)) return this.serializedValues(node.expression, seen);
 		if (!ts.isIdentifier(node)) return;
-		const parameter = this.checker.getSymbolAtLocation(node)?.valueDeclaration;
-		if (!parameter || !ts.isParameter(parameter)) return;
+		const parameter = this.checker.declaration(this.checker.getSymbolAtLocation(node));
+		if (!parameter || !ts.isParameterDeclaration(parameter)) return;
 		const arrow = parameter.parent;
 		if (!ts.isArrowFunction(arrow) || arrow.parameters[0] !== parameter) return;
 		const call = arrow.parent;
@@ -135,8 +135,13 @@ export class PhpExpressions extends Expressions {
 			ts.isIdentifier(n.expression.expression) &&
 			n.expression.expression.text === 'server'
 		) {
-			const root = this.checker.getSymbolAtLocation(n.expression.expression)?.valueDeclaration;
-			if (!this.serverMethods.has(n.expression.name.text) || (root && ts.isParameter(root)))
+			const root = this.checker.declaration(
+				this.checker.getSymbolAtLocation(n.expression.expression),
+			);
+			if (
+				!this.serverMethods.has(n.expression.name.text) ||
+				(root && ts.isParameterDeclaration(root))
+			)
 				return this.fail(n, 'Only declared Server methods can be called.');
 			if (
 				ts.isOptionalChain(n) ||
@@ -187,8 +192,9 @@ export class PhpExpressions extends Expressions {
 		if (n.kind === ts.SyntaxKind.NullKeyword) return 'null';
 		if (ts.isIdentifier(n)) {
 			const symbol = this.bindingSymbol(n),
-				declaration = symbol?.valueDeclaration;
-			if (declaration && ts.isParameter(declaration)) return '$' + this.parameterName(declaration);
+				declaration = this.checker.declaration(symbol);
+			if (declaration && ts.isParameterDeclaration(declaration))
+				return '$' + this.parameterName(declaration);
 			if (n.text === 'undefined') return '\\Xph\\Undefined::value()';
 			if (n.text === 'props' || n.text === 'server') return '$' + n.text;
 			this.constantNamesUsed.add(n.text);

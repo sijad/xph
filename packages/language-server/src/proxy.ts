@@ -1,6 +1,5 @@
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import {
 	position,
 	offsetAt as offset,
@@ -19,6 +18,7 @@ import {
 	type Range,
 	type TextEdit,
 } from './edits.js';
+import { Connection } from './connection.js';
 import { contractSpan } from './project.js';
 import type { CheckedComponent, ServerLanguageClient } from './server-language.js';
 
@@ -54,14 +54,9 @@ export interface VirtualDocument {
  * through the verbatim spans. Subclasses say what the generated document is.
  */
 export abstract class ProxyClient implements ServerLanguageClient {
-	private child?: ChildProcessWithoutNullStreams;
+	private connection?: Connection;
 	private ready?: Promise<unknown>;
 	protected sequence = 0;
-	private buffer = Buffer.alloc(0);
-	private pending = new Map<
-		number,
-		{ resolve: (value: any) => void; timer: ReturnType<typeof setTimeout> }
-	>();
 	/** Virtual documents by their URI. */
 	private documents = new Map<string, Virtual>();
 	/** Component URI → its virtual document's URI. */
@@ -163,25 +158,11 @@ export abstract class ProxyClient implements ServerLanguageClient {
 		private diagnostics: (uri: string, version: number, items: any[]) => void,
 		protected log: (message: string) => void,
 	) {}
-	protected send(method: string, params: any, id?: number) {
-		const body = JSON.stringify({
-			jsonrpc: '2.0',
-			method,
-			params,
-			...(id === undefined ? {} : { id }),
-		});
-		this.child?.stdin.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+	protected send(method: string, params: any) {
+		this.connection?.notify(method, params);
 	}
-	protected request(method: string, params: any, timeout = 10_000): Promise<any> {
-		return new Promise((resolve) => {
-			const id = ++this.sequence;
-			const timer = setTimeout(() => {
-				this.pending.delete(id);
-				resolve(null);
-			}, timeout);
-			this.pending.set(id, { resolve, timer });
-			this.send(method, params, id);
-		});
+	protected request(method: string, params: any, timeout?: number): Promise<any> {
+		return this.connection?.request(method, params, timeout) ?? Promise.resolve(null);
 	}
 	start() {
 		if (this.stopped)
@@ -189,38 +170,16 @@ export abstract class ProxyClient implements ServerLanguageClient {
 				new Error(`${this.label} language server has stopped. Restart xph lsp to reconnect.`),
 			);
 		if (this.ready) return this.ready;
-		this.child = spawn(this.config.command, this.config.args ?? this.defaultArgs, {
-			shell: false,
+		this.connection = new Connection({
+			label: this.label,
+			command: this.config.command,
+			args: this.config.args ?? this.defaultArgs,
 			cwd: this.rootUri?.startsWith('file:') ? fileURLToPath(this.rootUri) : undefined,
-		});
-		this.child.stdin.on('error', () => {});
-		this.child.stderr.on('data', (chunk) => this.log(chunk.toString()));
-		this.child.on('error', (error) => {
-			this.log(`${this.label} language server: ${error.message}`);
-			this.dispose();
-		});
-		this.child.on('exit', () => this.dispose());
-		this.child.stdout.on('data', (chunk: Buffer) => {
-			this.buffer = Buffer.concat([this.buffer, chunk]);
-			while (true) {
-				const end = this.buffer.indexOf('\r\n\r\n');
-				if (end < 0) return;
-				const length = Number(
-					/Content-Length:\s*(\d+)/i.exec(this.buffer.subarray(0, end).toString())?.[1],
-				);
-				if (!Number.isFinite(length)) {
-					this.dispose();
-					return;
-				}
-				if (this.buffer.length < end + 4 + length) return;
-				const body = this.buffer.subarray(end + 4, end + 4 + length).toString();
-				this.buffer = this.buffer.subarray(end + 4 + length);
-				try {
-					this.receive(JSON.parse(body));
-				} catch (error) {
-					this.log(String(error));
-				}
-			}
+			log: this.log,
+			setting: (section) =>
+				section?.split('.').reduce((value: any, key: string) => value?.[key], this.config.settings),
+			received: (method, params) => this.receive(method, params),
+			closed: () => this.dispose(),
 		});
 		this.ready = this.request('initialize', {
 			processId: process.pid,
@@ -264,35 +223,16 @@ export abstract class ProxyClient implements ServerLanguageClient {
 		});
 		return this.ready;
 	}
-	private receive(message: any) {
-		if (message.method && message.id !== undefined) {
+	private receive(method: string, params: any) {
+		if (method === 'workspace/diagnostic/refresh') {
 			// The workspace changed, so every open document's diagnostics may have.
-			if (message.method === 'workspace/diagnostic/refresh')
-				for (const uri of this.documents.keys()) void this.pullDiagnostics(uri);
-			const result =
-				message.method === 'workspace/configuration'
-					? message.params.items.map(
-							(item: any) =>
-								item.section
-									?.split('.')
-									.reduce((value: any, key: string) => value?.[key], this.config.settings) ?? null,
-						)
-					: null;
-			const body = JSON.stringify({ jsonrpc: '2.0', id: message.id, result });
-			this.child?.stdin.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
-		} else if (message.id !== undefined) {
-			const pending = this.pending.get(message.id);
-			if (pending) {
-				clearTimeout(pending.timer);
-				pending.resolve(message.result ?? null);
-				this.pending.delete(message.id);
-			}
-		} else if (message.method === 'textDocument/publishDiagnostics') {
-			const { uri, version, diagnostics } = message.params;
+			for (const uri of this.documents.keys()) void this.pullDiagnostics(uri);
+		} else if (method === 'textDocument/publishDiagnostics') {
+			const { uri, version, diagnostics } = params;
 			const doc = this.documents.get(uri);
 			if (doc && (version === undefined || version === doc.revision))
 				this.publishDiagnostics(doc, diagnostics);
-		} else if (message.method) this.notification(message.method, message.params);
+		} else this.notification(method, params);
 	}
 	private publishDiagnostics(doc: Virtual, diagnostics: any[]) {
 		doc.diagnostics = diagnostics;
@@ -658,7 +598,7 @@ export abstract class ProxyClient implements ServerLanguageClient {
 	/** Re-index files changed on disk, such as generated code. */
 	filesChanged(changes: { uri: string; type: number }[]) {
 		changes = changes.filter((change) => this.watches(change.uri));
-		if (this.child && changes.length)
+		if (this.connection && changes.length)
 			// A failed start is reported where `ready` is awaited; don't reject unhandled here.
 			this.ready?.then(
 				() => this.send('workspace/didChangeWatchedFiles', { changes }),
@@ -677,14 +617,7 @@ export abstract class ProxyClient implements ServerLanguageClient {
 	}
 	dispose() {
 		this.stopped = true;
-		const child = this.child;
-		this.child = undefined;
-		child?.kill();
-		for (const pending of this.pending.values()) {
-			clearTimeout(pending.timer);
-			pending.resolve(null);
-		}
-		this.pending.clear();
+		this.connection?.dispose();
 		this.documents.clear();
 		this.companions.clear();
 		this.virtuals.clear();

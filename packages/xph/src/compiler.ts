@@ -141,6 +141,16 @@ export async function prepare(
 /** Stages 3–5 of `compile`: type-check, run build-time code, lower and emit. */
 export async function finish(prepared: Prepared): Promise<CompileResult> {
 	if (prepared.done) return prepared.result;
+	try {
+		return await finishPrepared(prepared);
+	} finally {
+		prepared.expressions.dispose();
+	}
+}
+
+async function finishPrepared(
+	prepared: Extract<Prepared, { done: false }>,
+): Promise<CompileResult> {
 	const { result, ctx, ast, fm, extracted, refs, expressions, target } = prepared;
 	const { diagnostics, error, options } = ctx;
 	const hasErrors = () => diagnostics.some((d) => d.severity === 'error');

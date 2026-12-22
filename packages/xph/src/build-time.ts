@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
-import ts from 'typescript';
+import * as ts from './ts.js';
 import { build as bundle } from 'rolldown';
 import { bundleInputs, errorInputs } from './bundle.js';
 import { addInputs, type CompileContext } from './context.js';
@@ -24,7 +24,7 @@ export function buildTimeCalls(
 	// Reading the checker creates the TypeScript program; a template without expressions has
 	// no calls, so it never needs one.
 	if (!expressions.nodes.length) return calls;
-	const { checker, file } = expressions;
+	const { checker } = expressions;
 	const isArrayMap = (node: ts.CallExpression) =>
 		ts.isPropertyAccessExpression(node.expression) &&
 		node.expression.name.text === 'map' &&
@@ -38,9 +38,9 @@ export function buildTimeCalls(
 		)
 			root = root.expression;
 		if (!ts.isIdentifier(root) || root.text === 'xph' || isArrayMap(node)) return false;
-		const binding = checker.getSymbolAtLocation(root)?.declarations?.[0];
+		const binding = checker.firstDeclaration(checker.getSymbolAtLocation(root));
 		// The callee must be declared by the frontmatter part of the virtual file.
-		if (!binding || binding.getSourceFile() !== file || binding.end >= prefixLength) return false;
+		if (!binding || binding.end >= prefixLength) return false;
 		let result = true;
 		function check(child: ts.Node) {
 			if (ts.isJsxElement(child) || ts.isJsxSelfClosingElement(child) || ts.isJsxFragment(child))
@@ -49,8 +49,8 @@ export function buildTimeCalls(
 				const symbol = ts.isShorthandPropertyAssignment(child.parent)
 					? checker.getShorthandAssignmentValueSymbol(child.parent)
 					: checker.getSymbolAtLocation(child);
-				const declaration = symbol?.valueDeclaration;
-				if (declaration?.getSourceFile() === file) {
+				const declaration = checker.declaration(symbol);
+				if (declaration) {
 					// props, server and xph are declared without initializers: request-time values.
 					if (
 						(child.text === 'props' || child.text === 'server' || child.text === 'xph') &&

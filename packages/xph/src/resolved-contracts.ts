@@ -1,66 +1,86 @@
-import ts from 'typescript';
-import { compilerHost, isLibrary, typescriptName } from './typescript-host.js';
+import { readFileSync } from 'node:fs';
+import * as ts from './ts.js';
 import type { Contract } from './types.js';
 import { hasFunction } from './contracts.js';
 
 type Resolver = (name: string) => Contract;
 
-// Editor queries and rebuilds resolve the same frontmatter repeatedly; a resolver is reused while
-// every project and package file its program read is unchanged.
-const resolvers = new Map<string, { files: [string, string][]; resolve: Resolver }>();
+interface Resolved {
+	/** What the program read, and its text. */
+	files: [string, string][];
+	contracts: Map<string, Contract>;
+	/** The program, while it is one of the last used. */
+	created?: ReturnType<typeof createResolver>;
+}
+// Editor queries and rebuilds resolve the same frontmatter repeatedly; its contracts are reused
+// while every project and package file its program read is unchanged.
+const resolved = new Map<string, Resolved>();
+const live = new Set<Resolved>();
+
+const read = (name: string) => {
+	try {
+		return readFileSync(name, 'utf8');
+	} catch {
+		return undefined;
+	}
+};
 
 /** Resolve imported and computed contracts without executing their modules. */
 export function contractResolver(filename: string, code: string): Resolver {
-	filename = typescriptName(filename);
+	filename = ts.typescriptName(filename);
 	const key = filename + '\0' + code;
-	const cached = resolvers.get(key);
-	resolvers.delete(key);
-	if (cached?.files.every(([name, text]) => ts.sys.readFile(name) === text)) {
-		resolvers.set(key, cached);
-		return cached.resolve;
+	const cached = resolved.get(key);
+	resolved.delete(key);
+	if (cached?.files.every(([name, text]) => read(name) === text)) {
+		resolved.set(key, cached);
+		return resolverOf(cached, filename, code);
 	}
-	const { program, resolve } = createResolver(filename, code);
-	const root = program.getSourceFile(filename)!;
+	const created = createResolver(filename, code);
+	const { program } = created;
+	const files = program.imported.map((name) => [name, read(name) ?? ''] as [string, string]);
+	const entry: Resolved = { files, contracts: new Map(), created };
 	// An unresolved import could resolve to a file created later, so such programs are not reused.
 	// Component imports never resolve here: XPH declares them.
-	const unresolved = program
-		.getSemanticDiagnostics(root)
-		.some(
-			(d) =>
-				(d.code === 2307 || d.code === 2792) &&
-				!/\.xph['"]$/.test(code.slice(d.start, d.start! + d.length!)),
-		);
+	const unresolved = [...program.importsOf([filename])[0]].some(
+		([specifier, file]) => !file && !specifier.endsWith('.xph'),
+	);
 	if (!unresolved) {
-		resolvers.set(key, {
-			files: program
-				.getSourceFiles()
-				.filter((file) => file !== root && !isLibrary(file.fileName))
-				.map((file) => [file.fileName, file.text]),
-			resolve,
-		});
-		if (resolvers.size > 16) resolvers.delete(resolvers.keys().next().value!);
+		resolved.set(key, entry);
+		if (resolved.size > 2000) resolved.delete(resolved.keys().next().value!);
 	}
-	return resolve;
+	return resolverOf(entry, filename, code);
+}
+
+function resolverOf(entry: Resolved, filename: string, code: string): Resolver {
+	return (name) => {
+		let contract = entry.contracts.get(name);
+		if (contract) return contract;
+		entry.created ??= createResolver(filename, code);
+		live.delete(entry);
+		live.add(entry);
+		if (live.size > 16) {
+			const [oldest] = live;
+			live.delete(oldest);
+			oldest.created?.program.dispose();
+			oldest.created = undefined;
+		}
+		contract = entry.created.resolve(name);
+		entry.contracts.set(name, contract);
+		return contract;
+	};
 }
 
 function createResolver(filename: string, code: string) {
-	const options: ts.CompilerOptions = {
+	const program = ts.createProgram(new Map([[filename, code]]), {
 		strict: true,
 		target: ts.ScriptTarget.ES2022,
 		module: ts.ModuleKind.ESNext,
 		moduleResolution: ts.ModuleResolutionKind.Bundler,
 		skipLibCheck: true,
 		types: [],
-	};
-	const host = compilerHost(options);
-	const original = host.getSourceFile;
-	host.getSourceFile = (name, version, ...rest) =>
-		name === filename
-			? ts.createSourceFile(name, code, version, true)
-			: original(name, version, ...rest);
-	const program = ts.createProgram([filename], options, host);
-	const file = program.getSourceFile(filename)!;
-	const checker = program.getTypeChecker();
+	});
+	const file = program.sourceFile(filename)!;
+	const { checker } = program;
 	function convert(type: ts.Type, seen = new Set<ts.Type>()): Contract {
 		if (type.flags & ts.TypeFlags.StringLiteral)
 			return { kind: 'literal', value: (type as ts.StringLiteralType).value };
@@ -76,15 +96,17 @@ function createResolver(filename: string, code: string) {
 		if (type.flags & ts.TypeFlags.Boolean) return { kind: 'boolean' };
 		if (type.flags & ts.TypeFlags.Null) return { kind: 'null' };
 		// Symbol-only brands carry TypeScript metadata, not runtime object fields.
-		if (type.isIntersection()) {
-			const primitive = type.types.find(
-				(part) =>
-					!!(
-						part.flags &
-						(ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)
-					),
-			);
-			const brands = type.types.filter((part) => part !== primitive);
+		if (type.isIntersectionType()) {
+			const primitive = type
+				.getTypes()
+				.find(
+					(part) =>
+						!!(
+							part.flags &
+							(ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)
+						),
+				);
+			const brands = type.getTypes().filter((part) => part !== primitive);
 			if (
 				primitive &&
 				brands.length &&
@@ -96,8 +118,8 @@ function createResolver(filename: string, code: string) {
 						!checker.getIndexInfosOfType(brand).length &&
 						brand.getProperties().length > 0 &&
 						brand.getProperties().every((property) =>
-							property.declarations?.every((declaration) => {
-								const name = (declaration as ts.NamedDeclaration).name;
+							property.declarations.every((handle) => {
+								const { name } = handle.resolve() as { name?: ts.Node };
 								return (
 									name &&
 									ts.isComputedPropertyName(name) &&
@@ -112,7 +134,8 @@ function createResolver(filename: string, code: string) {
 
 		if (seen.has(type)) throw new Error('Recursive contracts are unsupported.');
 		const next = new Set(seen).add(type);
-		if (type.isUnion()) return { kind: 'union', types: type.types.map((t) => convert(t, next)) };
+		if (type.isUnionType())
+			return { kind: 'union', types: type.getTypes().map((t) => convert(t, next)) };
 		if (
 			checker.isArrayType(type) ||
 			(type.getSymbol()?.name === 'ReadonlyArray' && type.flags & ts.TypeFlags.Object)
@@ -122,11 +145,13 @@ function createResolver(filename: string, code: string) {
 				element: convert(checker.getTypeArguments(type as ts.TypeReference)[0], next),
 			};
 		}
-		if (type.flags & ts.TypeFlags.Object || type.isIntersection()) {
+		if (type.flags & ts.TypeFlags.Object || type.isIntersectionType()) {
 			const signatures = type.getCallSignatures();
 			if (signatures.length) {
 				const signature = signatures[0];
-				const declaration = signature.getDeclaration();
+				const declaration = signature.declaration?.resolve() as ts.SignatureDeclaration | undefined;
+				const parameters = signature.getParameters();
+				const types = checker.getTypesOfSymbols(parameters);
 				if (
 					signatures.length !== 1 ||
 					signature.typeParameters?.length ||
@@ -137,9 +162,9 @@ function createResolver(filename: string, code: string) {
 					);
 				const callable: Extract<Contract, { kind: 'function' }> = {
 					kind: 'function',
-					parameters: signature.parameters.map((p) => ({
+					parameters: parameters.map((p, i) => ({
 						name: p.name,
-						type: convert(checker.getTypeOfSymbolAtLocation(p, declaration ?? file), next),
+						type: convert(types[i], next),
 					})),
 					returns: convert(signature.getReturnType(), next),
 				};
@@ -149,7 +174,7 @@ function createResolver(filename: string, code: string) {
 			}
 			if (checker.isTupleType(type)) throw new Error('Tuples are unsupported in contracts.');
 			const indexes = checker.getIndexInfosOfType(type);
-			if (indexes.length > 1 && indexes.some((index) => index.type !== indexes[0].type))
+			if (indexes.length > 1 && indexes.some((index) => index.valueType !== indexes[0].valueType))
 				throw new Error('Contracts do not support different string and number index values.');
 			if (
 				indexes.some(
@@ -160,14 +185,13 @@ function createResolver(filename: string, code: string) {
 			const index =
 				indexes.find((index) => !!(index.keyType.flags & ts.TypeFlags.String)) ?? indexes[0];
 			const fields: Extract<Contract, { kind: 'object' }>['fields'] = Object.create(null);
-			for (const property of type.getProperties()) {
+			const properties = type.getProperties();
+			const types = checker.getTypesOfSymbols(properties);
+			for (const [i, property] of properties.entries()) {
 				const optional = !!(property.flags & ts.SymbolFlags.Optional);
-				const value = checker.getTypeOfSymbolAtLocation(
-					property,
-					property.valueDeclaration ?? file,
-				);
-				if (optional && value.isUnion()) {
-					const types = value.types.filter((t) => !(t.flags & ts.TypeFlags.Undefined));
+				const value = types[i];
+				if (optional && value.isUnionType()) {
+					const types = value.getTypes().filter((t) => !(t.flags & ts.TypeFlags.Undefined));
 					fields[property.name] = {
 						optional,
 						type:
@@ -187,7 +211,7 @@ function createResolver(filename: string, code: string) {
 									index.keyType.flags & ts.TypeFlags.String
 										? ('string' as const)
 										: ('number' as const),
-								value: convert(index.type, next),
+								value: convert(index.valueType, next),
 							},
 						}
 					: {}),
@@ -201,15 +225,9 @@ function createResolver(filename: string, code: string) {
 		);
 		if (!declaration) throw new Error(`Unknown contract ${name}.`);
 		const errors = program
-			.getSemanticDiagnostics(file)
-			.filter(
-				(d) =>
-					d.start !== undefined && d.start >= declaration.getStart() && d.start < declaration.end,
-			);
-		if (errors.length)
-			throw new Error(
-				errors.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n')).join('\n'),
-			);
+			.diagnostics(filename)
+			.types.filter((d) => d.pos >= declaration.getStart() && d.pos < declaration.end);
+		if (errors.length) throw new Error(errors.map(ts.message).join('\n'));
 		return convert(checker.getTypeAtLocation(declaration));
 	};
 	return { program, resolve };

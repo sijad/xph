@@ -1,6 +1,6 @@
-import { dirname } from 'node:path';
+import { readdirSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import ts from 'typescript';
 import {
 	extractServerScript,
 	offsetAt,
@@ -8,11 +8,13 @@ import {
 	serverModuleOf,
 	serverOptions,
 	targetOf,
+	ts,
 	type CompileResult,
 	type Mapping,
 	type ServerModule,
 } from 'xph';
 import {
+	applyEdits,
 	deletion,
 	formattedBlock,
 	insertImports,
@@ -24,7 +26,7 @@ import {
 } from './edits.js';
 import { formatScript } from './format.js';
 import type { ServerLanguageClient } from './server-language.js';
-import { VirtualTypeScript } from './typescript.js';
+import { spanOf, TypeScriptServer } from './typescript.js';
 
 interface Document {
 	uri: string;
@@ -36,35 +38,6 @@ interface Document {
 	typeMappings: Mapping[];
 }
 
-const COMPLETION_KINDS: Record<string, number> = {
-	method: 2,
-	function: 3,
-	'local function': 3,
-	constructor: 4,
-	property: 10,
-	getter: 10,
-	setter: 10,
-	class: 7,
-	interface: 8,
-	type: 8,
-	module: 9,
-	'external module name': 9,
-	enum: 13,
-	'enum member': 20,
-	keyword: 14,
-	script: 17,
-	directory: 19,
-	string: 12,
-	const: 21,
-};
-
-/** The fixes TypeScript's own editor integration applies to a whole file. */
-const FIX_ALL = [
-	'fixClassIncorrectlyImplementsInterface',
-	'fixAwaitInSyncFunction',
-	'fixUnreachableCode',
-];
-
 /** How many of the project's files auto-imports can come from, besides those already in use. */
 const PROJECT_FILES = 2000;
 
@@ -72,38 +45,42 @@ const PROJECT_FILES = 2000;
 const IMPORTS =
 	/^(?:\s*import\s[^;]*?(?:from\s*)?(?:"[^"\n]*"|'[^'\n]*')[^\S\n]*;?[^\S\n]*(?:\n|$))+\s*$/;
 
+/** The name that an error about an unknown one suggests. */
+const SPELLING = /Did you mean '([\w$]+)'\?/;
+
+/** Directories whose files are not the project's own. */
+const EXCLUDED = /^(?:node_modules|dist|vendor|\..*)$/;
+
 /**
- * TypeScript for the server blocks of the JavaScript target, in this process. It answers from the
- * modules that `xph check` type-checks, whose diagnostics come with the component's own.
+ * TypeScript's language server for the server blocks of the JavaScript target. It sees the modules
+ * that `xph check` type-checks, whose diagnostics come with the component's own.
  */
 export class JsClient implements ServerLanguageClient {
 	private documents = new Map<string, Document>();
-	/** Compiler options by directory, read again when a document changes. */
-	private options = new Map<string, ts.CompilerOptions>();
 	/** The project's own TypeScript and JavaScript files, which auto-imports can come from. */
 	private files?: string[];
-	private typescript = new VirtualTypeScript(
-		() => undefined,
-		(root) => {
-			const directory = root ? dirname(root) : process.cwd();
-			let options = this.options.get(directory);
-			if (!options) this.options.set(directory, (options = serverOptions(directory)));
-			return options;
-		},
-		() => (this.files ??= this.projectFiles()),
-	);
+	private typescript: TypeScriptServer;
+	/** The items of the last completion, as the server gave them. */
+	private completion?: { id: number; doc: Document; items: any[] };
+	private completions = 0;
 
-	constructor(private root: string) {}
+	constructor(
+		private root: string,
+		log: (message: string) => void,
+	) {
+		this.typescript = new TypeScriptServer({}, log);
+	}
 
 	async start() {}
 
 	async sync(uri: string, source: string, version: number, result: CompileResult) {
-		this.options.clear();
 		const module = uri.startsWith('file:')
 			? serverModuleOf(fileURLToPath(uri), source, result)
 			: undefined;
 		const block = extractServerScript(source, targetOf('js').serverBlock).blocks[0];
-		if (module && block)
+		if (module && block) {
+			const previous = this.documents.get(uri);
+			if (previous && previous.module.file !== module.file) this.close(uri);
 			this.documents.set(uri, {
 				uri,
 				source,
@@ -112,7 +89,7 @@ export class JsClient implements ServerLanguageClient {
 				block,
 				typeMappings: result.virtual.mappings,
 			});
-		else this.close(uri);
+		} else this.close(uri);
 	}
 
 	/** With the project's Prettier, or else TypeScript's own formatter. */
@@ -127,7 +104,7 @@ export class JsClient implements ServerLanguageClient {
 			if (!block.code.trim()) continue;
 			const formatted =
 				(await formatScript(block.code, fileURLToPath(uri), options)) ??
-				formatWithTypeScript(block.code, options);
+				(await this.formatBlock(block.code, fileURLToPath(uri) + '.format.ts', options));
 			const edit = formattedBlock(source, block, formatted, options, (lines) =>
 				scriptLiteralLines(lines.join('\n')),
 			);
@@ -136,7 +113,7 @@ export class JsClient implements ServerLanguageClient {
 		return edits;
 	}
 
-	/** TypeScript's quick fixes, refactorings and import cleanup, when they only edit the block. */
+	/** TypeScript's quick fixes and import cleanup, when they only edit the block. */
 	async codeActions(uri: string, range: Range, context: any, version: number) {
 		const doc = this.documents.get(uri);
 		if (!doc || doc.version !== version) return [];
@@ -156,23 +133,17 @@ export class JsClient implements ServerLanguageClient {
 		};
 		const start = offsetAt(doc.source, range.start),
 			end = offsetAt(doc.source, range.end);
-		if (wants('quickfix')) this.quickFixes(doc, start, end, add);
-		if (wants('refactor') || context?.only?.some((only: string) => only.startsWith('refactor.')))
-			this.refactorings(doc, start, end, wants, add);
+		if (wants('quickfix')) await this.quickFixes(doc, start, end, add);
 		if (wants('source.fixAll')) {
-			const service = this.focus(doc);
-			for (const fixId of FIX_ALL) {
-				const { changes } = service.getCombinedCodeFix(
-					{ type: 'file', fileName: doc.module.file },
-					fixId,
-					this.formatting(doc),
-					this.preferences(doc),
-				);
-				add('Fix all fixable problems', 'source.fixAll', this.blockEdits(doc, changes));
-			}
+			await this.focus(doc);
+			const { file, code } = doc.module;
+			for (const { edits } of await this.actions(file, code, 'source.fixAll'))
+				add('Fix all fixable problems', 'source.fixAll', this.blockEdits(doc, edits));
 		}
 		if (wants('source.organizeImports'))
-			add('Organize imports', 'source.organizeImports', this.organizeImports(doc));
+			add('Organize imports', 'source.organizeImports', await this.organizeImports(doc));
+		// The component changed meanwhile.
+		if (this.documents.get(uri) !== doc) return [];
 		return wantsWholeBlock(context) || this.inBlock(doc, start, end) ? [...actions.values()] : [];
 	}
 
@@ -180,70 +151,67 @@ export class JsClient implements ServerLanguageClient {
 		return start >= block.contentStart && end <= block.contentStart + block.code.length;
 	}
 
-	private quickFixes(
-		doc: Document,
-		start: number,
-		end: number,
-		add: (title: string, kind: string, edits: TextEdit[] | undefined) => void,
-	) {
-		const { file } = doc.module;
-		const service = this.focus(doc);
-		for (const diagnostic of [
-			...service.getSyntacticDiagnostics(file),
-			...service.getSemanticDiagnostics(file),
-			...service.getSuggestionDiagnostics(file),
-		]) {
-			if (diagnostic.start === undefined || diagnostic.length === undefined) continue;
-			const at = this.toSource(doc, diagnostic.start, diagnostic.length);
-			if (at === undefined || at > end || at + diagnostic.length < start) continue;
-			for (const fix of service.getCodeFixesAtPosition(
-				file,
-				diagnostic.start,
-				diagnostic.start + diagnostic.length,
-				[diagnostic.code],
-				this.formatting(doc),
-				this.preferences(doc),
-			))
-				if (!fix.commands?.length)
-					add(fix.description, 'quickfix', this.blockEdits(doc, fix.changes));
-		}
+	/** The server's code actions for a file, with the edits of those that only change it. */
+	private async actions(
+		file: string,
+		code: string,
+		kind: string,
+		diagnostics: { range: Range }[] = [],
+	): Promise<{ title: string; edits: TextEdit[] }[]> {
+		const whole = { start: position(code, 0), end: position(code, code.length) };
+		const found = await this.typescript.request('textDocument/codeAction', file, {
+			range: diagnostics[0]?.range ?? whole,
+			context: { diagnostics, only: [kind] },
+		});
+		const uri = pathToFileURL(file).href;
+		const actions = await Promise.all(
+			(found ?? []).map(async (action: any) => {
+				if (!action.edit && action.data !== undefined)
+					action = await this.typescript.resolve('codeAction/resolve', action);
+				if (!action?.edit || action.command || action.disabled) return [];
+				const changes: [string, TextEdit[]][] = [
+					...Object.entries<TextEdit[]>(action.edit.changes ?? {}),
+					...(action.edit.documentChanges ?? []).map((change: any) => [
+						change.textDocument?.uri,
+						change.edits,
+					]),
+				];
+				if (changes.some(([changed]) => changed !== uri)) return [];
+				return [{ title: action.title, edits: changes.flatMap(([, edits]) => edits) }];
+			}),
+		);
+		return actions.flat();
 	}
 
-	private refactorings(
+	private async quickFixes(
 		doc: Document,
 		start: number,
 		end: number,
-		wants: (kind: string) => boolean,
 		add: (title: string, kind: string, edits: TextEdit[] | undefined) => void,
 	) {
-		const { file } = doc.module;
-		const pos = this.toGenerated(doc, start),
-			to = this.toGenerated(doc, end);
-		if (pos === undefined || to === undefined || to < pos) return;
-		const service = this.focus(doc);
-		const range = { pos, end: to };
-		for (const refactor of service.getApplicableRefactors(file, range, this.preferences(doc)))
-			for (const action of refactor.actions) {
-				const kind = action.kind ?? 'refactor';
-				if (action.notApplicableReason || !wants(kind)) continue;
-				const result = service.getEditsForRefactor(
-					file,
-					this.formatting(doc),
-					range,
-					refactor.name,
-					action.name,
-					this.preferences(doc),
-				);
-				if (result && !result.commands?.length && !result.notApplicableReason)
-					add(action.description, kind, this.blockEdits(doc, result.edits));
-			}
+		const { file, code } = doc.module;
+		await this.focus(doc);
+		const report = await this.typescript.request('textDocument/diagnostic', file);
+		for (const diagnostic of report?.items ?? []) {
+			const spelling = SPELLING.exec(diagnostic.message)?.[1];
+			const span = spanOf(code, diagnostic.range);
+			const at = this.toSource(doc, span.start, span.length);
+			if (at === undefined || at > end || at + span.length < start) continue;
+			// TypeScript's language server has no fix for these.
+			if (spelling && /^[\w$]+$/.test(code.slice(span.start, span.start + span.length)))
+				add(`Change spelling to '${spelling}'`, 'quickfix', [
+					sourceEdit(doc.source, at, at + span.length, spelling),
+				]);
+			for (const { title, edits } of await this.actions(file, code, 'quickfix', [diagnostic]))
+				add(title, 'quickfix', this.blockEdits(doc, edits));
+		}
 	}
 
 	/**
 	 * Sort the block's imports and remove unused ones. This looks at the imports without those that
 	 * the module has for the frontmatter's types, which TypeScript would merge and remove too.
 	 */
-	private organizeImports(doc: Document): TextEdit[] | undefined {
+	private async organizeImports(doc: Document): Promise<TextEdit[] | undefined> {
 		const { block } = doc;
 		const { mappings, file } = doc.module;
 		const last = mappings.at(-2);
@@ -252,15 +220,13 @@ export class JsClient implements ServerLanguageClient {
 		const body = mappings.at(-1)!;
 		const code = `${head}\nexport async function server(props: any) {${doc.module.code.slice(body.generatedStart, body.generatedEnd)}\n}\n`;
 		const alone = file.replace(/\.server\.ts$/, '.imports.ts');
-		const changes = this.typescript
-			.use(alone, code)
-			.organizeImports(
-				{ type: 'file', fileName: alone },
-				this.formatting(doc),
-				this.preferences(doc),
-			);
+		await this.focus(doc, new Map([[alone, code]]));
+		const [action] = await this.actions(alone, code, 'source.organizeImports');
 		this.typescript.forget(alone);
-		const edits = changes.flatMap(({ textChanges }) => textChanges);
+		const edits = (action?.edits ?? []).map(({ range, newText }) => ({
+			span: spanOf(code, range),
+			newText,
+		}));
 		if (edits.some(({ span }) => span.start > head.length)) return;
 		const result = edits.map(({ span, newText }) => {
 			const start = block.contentStart + span.start;
@@ -303,198 +269,182 @@ export class JsClient implements ServerLanguageClient {
 	 * Changes of the module as edits of the block; undefined when they reach outside it. An import
 	 * added beside those of the module goes after the block's own.
 	 */
-	private blockEdits(
-		doc: Document,
-		changes: readonly ts.FileTextChanges[],
-	): TextEdit[] | undefined {
+	private blockEdits(doc: Document, changes: TextEdit[]): TextEdit[] | undefined {
 		const edits: TextEdit[] = [];
-		for (const { fileName, textChanges } of changes) {
-			if (fileName !== doc.module.file) return;
-			for (const { span, newText } of textChanges) {
-				if (newText.includes('__xph_')) return;
-				const at = this.toSource(doc, span.start, span.length);
-				const imports = !span.length && IMPORTS.test(newText);
-				if (imports) {
-					const { mappings } = doc.module;
-					edits.push(
-						insertImports(
-							doc.source,
-							doc.block,
-							newText.trim().split(/\r?\n/),
-							mappings.length > 1 ? mappings.at(-2)!.sourceEnd - doc.block.contentStart : undefined,
-						),
-					);
-				} else if (at === undefined) return;
-				else edits.push(sourceEdit(doc.source, at, at + span.length, newText));
-			}
+		for (const { range, newText } of changes) {
+			const { start, length } = spanOf(doc.module.code, range);
+			if (newText.includes('__xph_')) return;
+			const at = this.toSource(doc, start, length);
+			if (!length && IMPORTS.test(newText)) {
+				const { mappings } = doc.module;
+				edits.push(
+					insertImports(
+						doc.source,
+						doc.block,
+						newText.trim().split(/\r?\n/),
+						mappings.length > 1 ? mappings.at(-2)!.sourceEnd - doc.block.contentStart : undefined,
+					),
+				);
+			} else if (at === undefined) return;
+			else edits.push(sourceEdit(doc.source, at, at + length, newText));
 		}
 		return edits;
 	}
 
-	private formatting({ source, block }: Document): ts.FormatCodeSettings {
+	/** How to write code in a block: like the rest of it. */
+	private settings({ block }: Document) {
 		const indent = /\n([ \t]+)\S/.exec(block.code)?.[1] ?? '\t';
+		const size = indent.includes('\t') ? 4 : Math.min(indent.length, 4);
 		return {
-			...ts.getDefaultFormatCodeSettings(source.includes('\r\n') ? '\r\n' : '\n'),
-			convertTabsToSpaces: !indent.includes('\t'),
-			indentSize: indent.includes('\t') ? 4 : Math.min(indent.length, 4),
-		};
-	}
-
-	private preferences({ block }: Document): ts.UserPreferences {
-		return {
-			// The module's own imports have double quotes, whatever the block's have.
-			quotePreference:
-				/'[^'"\n]*'/.test(block.code) || !block.code.includes('"') ? 'single' : 'double',
-			includeCompletionsForModuleExports: true,
-			includeCompletionsWithInsertText: true,
-			allowIncompleteCompletions: true,
-			allowTextChangesInNewFiles: false,
-			provideRefactorNotApplicableReason: false,
+			editor: { tabSize: size, insertSpaces: !indent.includes('\t') },
+			typescript: {
+				preferences: {
+					// The module's own imports have double quotes, whatever the block's have.
+					quoteStyle:
+						/'[^'"\n]*'/.test(block.code) || !block.code.includes('"') ? 'single' : 'double',
+				},
+			},
 		};
 	}
 
 	/** The files of the project's tsconfig.json, or those in its directory. */
 	private projectFiles(): string[] {
-		const config = ts.findConfigFile(this.root, ts.sys.fileExists);
-		const files = config
-			? ts.parseJsonConfigFileContent(
-					ts.readConfigFile(config, ts.sys.readFile).config ?? {},
-					ts.sys,
-					dirname(config),
-				).fileNames
-			: ts.sys.readDirectory(
-					this.root,
-					['.ts', '.mts', '.js', '.mjs'],
-					['**/node_modules', '**/.*', '**/dist', '**/vendor'],
-				);
-		return files.length > PROJECT_FILES ? [] : files;
+		const config = ts.findConfig(this.root);
+		if (config) {
+			const { fileNames } = ts.api().parseConfigFile(config);
+			return fileNames.length > PROJECT_FILES ? [] : [...fileNames];
+		}
+		const files: string[] = [];
+		const directories = [this.root];
+		for (let directory; (directory = directories.pop());) {
+			let entries;
+			try {
+				entries = readdirSync(directory, { withFileTypes: true });
+			} catch {
+				continue;
+			}
+			for (const entry of entries) {
+				if (EXCLUDED.test(entry.name)) continue;
+				const path = resolve(directory, entry.name);
+				if (entry.isDirectory()) directories.push(path);
+				else if (/\.m?[jt]s$/.test(entry.name)) files.push(ts.typescriptName(path));
+			}
+			if (files.length > PROJECT_FILES) return [];
+		}
+		return files;
 	}
 
-	private focus({ module: { file, code, types } }: Document): ts.LanguageService {
-		this.typescript.provide(types.file, types.code);
-		return this.typescript.use(file, code);
+	/** Have the server know a component's module as it is now. */
+	private async focus(doc: Document, others = new Map<string, string>()) {
+		const { file, code, types } = doc.module;
+		const files = (this.files ??= this.projectFiles());
+		this.typescript.configure(this.settings(doc));
+		this.typescript.refresh(files);
+		await this.typescript.use(
+			new Map([[types.file, types.code], [file, code], ...others]),
+			serverOptions(dirname(file)),
+			files,
+		);
 	}
 
 	async query(method: string, uri: string, point: Point, version: number): Promise<unknown> {
 		const doc = this.documents.get(uri);
 		if (!doc || doc.version !== version) return null;
-		const { file, types, mappings } = doc.module;
+		const { file, types, mappings, code } = doc.module;
 		const at = this.toGenerated(doc, offsetAt(doc.source, point));
 		if (at === undefined) return null;
-		const service = this.focus(doc);
+		await this.focus(doc);
+		const response = await this.typescript.request(method, file, { position: position(code, at) });
+		if (!response || this.documents.get(uri) !== doc) return null;
 		if (method === 'textDocument/completion') {
-			const typed = /[\w$]*$/.exec(doc.module.code.slice(0, at))![0].toLowerCase();
-			const completions = service.getCompletionsAtPosition(file, at, this.preferences(doc));
+			const typed = /[\w$]*$/.exec(code.slice(0, at))![0].toLowerCase();
+			const found: any[] = response.items ?? response;
+			const completion = { id: ++this.completions, doc, items: found };
+			this.completion = completion;
 			let imports = false;
-			const items = (completions?.entries ?? []).flatMap((entry) => {
-				if (entry.name.startsWith('__xph_')) return [];
-				if (entry.source && entry.hasAction) {
+			const items = found.flatMap((item, index) => {
+				if (item.label.startsWith('__xph_')) return [];
+				if (item.data?.autoImport) {
 					imports = true;
 					// There are thousands, so they follow what is typed.
-					if (!typed || !entry.name.toLowerCase().startsWith(typed)) return [];
+					if (!typed || !item.label.toLowerCase().startsWith(typed)) return [];
 				}
-				const span = entry.replacementSpan ?? completions!.optionalReplacementSpan;
-				const from = span && this.toSource(doc, span.start, span.length);
-				if (entry.replacementSpan && from === undefined) return [];
-				const newText = entry.insertText ?? entry.name;
-				return [
-					{
-						label: entry.name,
-						kind: COMPLETION_KINDS[entry.kind] ?? 6,
-						sortText: entry.sortText,
-						...(entry.insertText ? { insertText: entry.insertText } : {}),
-						...(entry.replacementSpan
-							? { textEdit: sourceEdit(doc.source, from!, from! + span!.length, newText) }
-							: {}),
-						...(entry.sourceDisplay
-							? { labelDetails: { description: ts.displayPartsToString(entry.sourceDisplay) } }
-							: {}),
-						data: { uri, version, at, name: entry.name, source: entry.source, entry: entry.data },
-					},
-				];
+				const mapped = this.mapCompletion(doc, item);
+				return mapped ? [{ ...mapped, data: { uri, completion: completion.id, index } }] : [];
 			});
-			return { isIncomplete: imports || !!completions?.isIncomplete, items };
+			return { isIncomplete: imports || !!response.isIncomplete, items };
 		}
 		if (method === 'textDocument/hover') {
-			const info = service.getQuickInfoAtPosition(file, at);
-			if (!info) return null;
-			const signature = ts.displayPartsToString(info.displayParts).replaceAll('__xph_', '');
-			const documentation = ts.displayPartsToString(info.documentation);
-			const from = this.toSource(doc, info.textSpan.start, info.textSpan.length);
+			const { contents, range } = response;
+			const span = range && spanOf(code, range);
+			const from = span && this.toSource(doc, span.start, span.length);
 			return {
-				contents: {
-					kind: 'markdown',
-					value: '```typescript\n' + signature + '\n```\n' + documentation,
-				},
+				contents: { ...contents, value: contents.value.replaceAll('__xph_', '') },
 				range:
 					from === undefined
 						? undefined
-						: sourceEdit(doc.source, from, from + info.textSpan.length, '').range,
+						: sourceEdit(doc.source, from, from + span.length, '').range,
 			};
 		}
 		if (method === 'textDocument/definition') {
-			const program = service.getProgram()!;
-			const locations = (service.getDefinitionAtPosition(file, at) ?? []).flatMap((definition) => {
-				const { start, length } = definition.textSpan;
-				const spans =
-					definition.fileName === file
-						? mappings
-						: definition.fileName === types.file
-							? doc.typeMappings
-							: undefined;
-				if (spans) {
-					const span = spans.find((m) => start >= m.generatedStart && start < m.generatedEnd);
-					if (!span) return [];
-					const from = span.sourceStart + start - span.generatedStart;
-					return [
-						{
-							uri,
-							range: {
-								start: position(doc.source, from),
-								end: position(doc.source, Math.min(span.sourceEnd, from + length)),
-							},
-						},
-					];
-				}
-				const text = program.getSourceFile(definition.fileName)?.text;
-				if (text === undefined) return [];
-				return [
-					{
-						uri: pathToFileURL(definition.fileName).href,
-						range: { start: position(text, start), end: position(text, start + length) },
-					},
-				];
+			const locations = [response].flat().flatMap((definition: any) => {
+				const own = definition.uri === pathToFileURL(file).href;
+				if (!own && definition.uri !== pathToFileURL(types.file).href)
+					return [{ uri: definition.uri, range: definition.range }];
+				const { start, length } = spanOf(own ? code : types.code, definition.range);
+				const span = (own ? mappings : doc.typeMappings).find(
+					(m) => start >= m.generatedStart && start < m.generatedEnd,
+				);
+				if (!span) return [];
+				const from = span.sourceStart + start - span.generatedStart;
+				const range = {
+					start: position(doc.source, from),
+					end: position(doc.source, Math.min(span.sourceEnd, from + length)),
+				};
+				return [{ uri, range }];
 			});
 			return locations.length ? locations : null;
 		}
 		return null;
 	}
 
+	/** A completion of the module as one of the block; undefined when it has no place there. */
+	private mapCompletion(doc: Document, item: any): any {
+		const { textEdit, additionalTextEdits, data: _data, command: _command, ...rest } = item;
+		if (textEdit) {
+			const span = spanOf(doc.module.code, textEdit.range ?? textEdit.replace);
+			const from = this.toSource(doc, span.start, span.length);
+			if (from === undefined) return;
+			rest.textEdit = sourceEdit(doc.source, from, from + span.length, textEdit.newText);
+		}
+		if (additionalTextEdits?.length)
+			rest.additionalTextEdits = this.blockEdits(doc, additionalTextEdits);
+		if (rest.detail) rest.detail = rest.detail.replaceAll('__xph_', '');
+		return rest;
+	}
+
 	/** A completion's signature, documentation and the import it adds. */
 	async resolve(item: any) {
-		const { uri, version, at, name, source, entry } = item.data ?? {};
-		const doc = this.documents.get(uri);
-		if (!doc || doc.version !== version) return item;
-		const details = this.focus(doc).getCompletionEntryDetails(
-			doc.module.file,
-			at,
-			name,
-			this.formatting(doc),
-			source,
-			this.preferences(doc),
-			entry,
-		);
-		if (!details) return item;
-		const changes = details.codeActions?.flatMap((action) => action.changes) ?? [];
-		return {
-			...item,
-			detail: ts.displayPartsToString(details.displayParts).replaceAll('__xph_', ''),
-			documentation: {
-				kind: 'markdown',
-				value: ts.displayPartsToString(details.documentation),
-			},
-			...(changes.length ? { additionalTextEdits: this.blockEdits(doc, changes) } : {}),
-		};
+		const { uri, completion, index } = item.data ?? {};
+		const known = this.completion;
+		const original = known?.id === completion ? known?.items[index] : undefined;
+		if (!known || !original || this.documents.get(uri) !== known.doc) return item;
+		const resolved = await this.typescript.resolve('completionItem/resolve', original);
+		const mapped = resolved && this.mapCompletion(known.doc, resolved);
+		return mapped ? { ...mapped, data: item.data } : item;
+	}
+
+	/** Format with TypeScript, which needs no project dependencies but only adjusts white space. */
+	private async formatBlock(code: string, file: string, options: any) {
+		// As a function's body, where `return` is valid.
+		const text = `async function server() {\n${code.replace(/\r\n/g, '\n')}\n}`;
+		// An import is an error there, but is still parsed as one.
+		if (ts.syntaxErrors(text).some(({ code }) => code !== 1232)) return;
+		const edits = await this.typescript.once(file, text, 'textDocument/formatting', { options });
+		if (!edits) return;
+		const formatted = applyEdits(text, edits);
+		if (formatted === undefined) return;
+		return formatted.slice(formatted.indexOf('\n') + 1, formatted.lastIndexOf('}'));
 	}
 
 	/** `xph check` reports TypeScript's diagnostics itself. */
@@ -502,8 +452,8 @@ export class JsClient implements ServerLanguageClient {
 		return new Map<string, never>();
 	}
 
-	/** The language service checks files' modification times itself, but not which files there are. */
 	filesChanged(changes: { uri: string; type: number }[]) {
+		this.typescript.changed(changes);
 		if (changes.some(({ uri, type }) => type !== 2 || uri.endsWith('/tsconfig.json')))
 			this.files = undefined;
 	}
@@ -512,52 +462,19 @@ export class JsClient implements ServerLanguageClient {
 		const doc = this.documents.get(uri);
 		if (!doc) return;
 		this.documents.delete(uri);
-		this.typescript.forget(doc.module.file);
-		this.typescript.forget(doc.module.types.file);
+		this.typescript.forget(doc.module.file, doc.module.types.file);
 	}
 
 	dispose() {
 		this.documents.clear();
+		this.typescript.dispose();
 	}
-}
-
-/** Format with TypeScript, which needs no project dependencies but only adjusts white space. */
-function formatWithTypeScript(code: string, options: { tabSize: number; insertSpaces: boolean }) {
-	const file = '/server.ts';
-	// As a function's body, where `return` is valid.
-	const before = 'async function server() {\n';
-	const text = `${before}${code.replace(/\r\n/g, '\n')}\n}`;
-	const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-	const { parseDiagnostics = [] } = source as { parseDiagnostics?: ts.Diagnostic[] };
-	// An import is an error there, but is still parsed as one.
-	if (parseDiagnostics.some(({ code }) => code !== 1232)) return;
-	const service = ts.createLanguageService({
-		getScriptFileNames: () => [file],
-		getScriptVersion: () => '1',
-		getScriptSnapshot: (name) => (name === file ? ts.ScriptSnapshot.fromString(text) : undefined),
-		getCurrentDirectory: () => '/',
-		getCompilationSettings: () => ({ noLib: true }),
-		getDefaultLibFileName: () => '',
-		fileExists: (name) => name === file,
-		readFile: (name) => (name === file ? text : undefined),
-	});
-	const edits = service.getFormattingEditsForDocument(file, {
-		...ts.getDefaultFormatCodeSettings('\n'),
-		indentSize: options.tabSize,
-		tabSize: options.tabSize,
-		convertTabsToSpaces: options.insertSpaces,
-	});
-	let formatted = text;
-	for (const { span, newText } of [...edits].sort((a, b) => b.span.start - a.span.start))
-		formatted =
-			formatted.slice(0, span.start) + newText + formatted.slice(span.start + span.length);
-	return formatted.slice(formatted.indexOf('\n') + 1, formatted.lastIndexOf('}'));
 }
 
 /** Lines that start inside a template literal, or a string continued with a backslash. */
 export function scriptLiteralLines(code: string) {
 	const literal = new Set<number>();
-	const file = ts.createSourceFile('server.ts', code, ts.ScriptTarget.Latest, true);
+	const file = ts.parse('/server.ts', code);
 	const visit = (node: ts.Node) => {
 		if (
 			ts.isStringLiteral(node) ||

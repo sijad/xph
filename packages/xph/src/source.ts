@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import ts from 'typescript';
+import * as ts from './ts.js';
 import type { Diagnostic } from './types.js';
 import type { ServerBlockLanguage } from './target.js';
 export function position(source: string, offset: number) {
@@ -51,15 +51,18 @@ export function byteOffset(source: string, bytes: number) {
 	return offset;
 }
 const EXPRESSION_PREFIX = 'const __ = (';
-const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.JSX);
+const scanner = ts.createScanner(true, ts.LanguageVariant.JSX);
+/** Lengths by text. A component is parsed more than once, and again after each edit elsewhere in it. */
+const lengths = new Map<string, number | undefined>();
 function parsedLength(text: string): number | undefined {
-	const parsed = ts.createSourceFile(
-		'expression.tsx',
-		EXPRESSION_PREFIX + text,
-		ts.ScriptTarget.Latest,
-		true,
-		ts.ScriptKind.TSX,
-	);
+	if (lengths.has(text)) return lengths.get(text);
+	const length = parseLength(text);
+	lengths.set(text, length);
+	if (lengths.size > 5000) lengths.delete(lengths.keys().next().value!);
+	return length;
+}
+function parseLength(text: string): number | undefined {
+	const parsed = ts.parse('/expression.tsx', EXPRESSION_PREFIX + text);
 	const statement = parsed.statements[0];
 	if (!statement || !ts.isVariableStatement(statement)) return;
 	const init = statement.declarationList.declarations[0]?.initializer;
