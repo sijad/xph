@@ -3,7 +3,7 @@
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
-		<meta name="theme-color" content="#f6f5ef" />
+		<meta name="theme-color" content="#171c14" />
 		<title>xph — blazing-fast, typesafe templates for humans and LLMs</title>
 		<meta
 			name="description"
@@ -27,7 +27,7 @@
 		<meta property="og:image:height" content="630" />
 		<meta
 			property="og:image:alt"
-			content="The xph home page: “Write JSX. Ship native.” beside the code for a Welcome.xph component."
+			content="The xph home page: “Write JSX. Ship native.” beside an X made of lime particles."
 		/>
 		<meta name="twitter:card" content="summary_large_image" />
 		<link rel="icon" href="./favicon.svg" type="image/svg+xml" />
@@ -41,151 +41,69 @@
 					document.documentElement.dataset.target = target;
 			} catch {}
 		</script>
+		<script src="./lenis.js" defer></script>
 		<script src="./site.js" defer></script>
+		<script src="./particles.js" type="module"></script>
 	</head>
 	<body>
 		<a class="skip" href="#main">Skip to content</a>
+		<canvas class="particles" aria-hidden="true"></canvas>
 		<header class="header wrap">
-			<a class="wordmark" href="./" aria-label="xph home">xph<span> /</span></a>
+			<a class="wordmark" href="./" aria-label="xph home">xph</a>
 			<nav aria-label="Main navigation">
-				<a href="#get-started">Getting started</a><a href="#performance">Performance</a
-				><a href="#syntax">Syntax</a><a href="#ecosystem">Integrations</a
-				><a href="https://github.com/sijad/xph">GitHub <span aria-hidden="true">↗</span></a>
+				<a href="#get-started">Get started</a>
+				<a href="#performance">Performance</a>
+				<a href="#syntax">Syntax</a>
+				<a href="#ecosystem">Integrations</a>
 			</nav>
+			<a class="github" href="https://github.com/sijad/xph"
+				>GitHub <span aria-hidden="true">↗</span></a
+			>
 		</header>
 		<main id="main">
-			<section class="hero wrap">
-				<div class="hero-copy">
-					<p class="eyebrow"><span class="dot"></span> Built for humans &amp; LLMs</p>
-					<h1><strong>Write JSX.</strong><br />Ship <span class="serif">native.</span></h1>
+			<section class="hero">
+				<div class="hero-glyph"></div>
+				<div class="hero-copy wrap">
+					<h1>Write JSX.<br />Ship <em>native.</em></h1>
 					<p class="lede">
 						The fastest<sup
 							><a href="#performance"
 								><span class="sr-only">See the benchmarks</span><span aria-hidden="true">↗</span></a
 							></sup
 						>
-						type-safe templates, compiled to native JavaScript, PHP, Rust or Go. Docs and
-						diagnostics your coding agent reads as well as you do.
-						<span class="nowrap">Auto-escaped by default.</span>
+						type-safe templates, compiled to native JavaScript, PHP, Rust or Go. Built for humans
+						and the coding agents they work with.
 					</p>
-					<div class="actions">
-						<a class="button" href="#get-started">
-							Start building <span aria-hidden="true">↗</span>
-						</a>
+					<div class="target-switch on-dark" role="group" aria-label="Server language">
+						<button type="button" data-target-choice="js" aria-pressed="true">JavaScript</button>
+						<button type="button" data-target-choice="php" aria-pressed="false">PHP</button>
+						<button type="button" data-target-choice="rust" aria-pressed="false">Rust</button>
+						<button type="button" data-target-choice="go" aria-pressed="false">Go</button>
 					</div>
-					<p class="hero-note">
-						<span data-except="js">No Node.js in production.</span
-						><span data-only="js">No dependencies in production.</span>
-					</p>
-				</div>
-				<div class="editor" id="component">
-					<div class="editor-bar">
-						<span><i></i><i></i><i></i></span><span>Welcome.xph</span>
-						<div class="target-switch" role="group" aria-label="Server language">
-							<button type="button" data-target-choice="js" aria-pressed="true">JS</button
-							><button type="button" data-target-choice="php" aria-pressed="false">PHP</button
-							><button type="button" data-target-choice="rust" aria-pressed="false">Rust</button
-							><button type="button" data-target-choice="go" aria-pressed="false">Go</button>
-						</div>
+					<div class="command" data-only="js">
+						<code>npx xph init my-site --template=js</code
+						><button type="button" data-copy>Copy</button>
 					</div>
-					<pre data-only="php"><code data-language="xph" data-theme="dark">---
-export interface Props {
-	name: string;
-}
-
-export interface Server {
-	greeting: string;
-}
----
-
-&lt;script is:server&gt;
-	return [
-		'greeting' =&gt; 'Hello, ' . $props['name'],
-	];
-&lt;/script&gt;
-
-&lt;h1&gt;{server.greeting}&lt;/h1&gt;
-
-&lt;style&gt;
-	h1 {
-		color: olive;
-	}
-&lt;/style&gt;</code></pre>
-					<pre data-only="rust"><code data-language="xph-rust" data-theme="dark">---
-export interface Props {
-	name: string;
-}
-
-export interface Server {
-	greeting: string;
-}
----
-
-&lt;script is:server&gt;
-	Server {
-		greeting: format!("Hello, {}", props.name),
-	}
-&lt;/script&gt;
-
-&lt;h1&gt;{server.greeting}&lt;/h1&gt;
-
-&lt;style&gt;
-	h1 {
-		color: olive;
-	}
-&lt;/style&gt;</code></pre>
-					<pre data-only="go"><code data-language="xph-go" data-theme="dark">---
-export interface Props {
-	name: string;
-}
-
-export interface Server {
-	greeting: string;
-}
----
-
-&lt;script is:server&gt;
-	return Server{
-		Greeting: "Hello, " + props.Name,
-	}
-&lt;/script&gt;
-
-&lt;h1&gt;{server.greeting}&lt;/h1&gt;
-
-&lt;style&gt;
-	h1 {
-		color: olive;
-	}
-&lt;/style&gt;</code></pre>
-					<pre data-only="js"><code data-language="xph-js" data-theme="dark">---
-export interface Props {
-	name: string;
-}
-
-export interface Server {
-	greeting: string;
-}
----
-
-&lt;script is:server&gt;
-	return {
-		greeting: `Hello, ${props.name}`,
-	};
-&lt;/script&gt;
-
-&lt;h1&gt;{server.greeting}&lt;/h1&gt;
-
-&lt;style&gt;
-	h1 {
-		color: olive;
-	}
-&lt;/style&gt;</code></pre>
+					<div class="command" data-only="php">
+						<code>npx xph init my-site --template=php</code
+						><button type="button" data-copy>Copy</button>
+					</div>
+					<div class="command" data-only="rust">
+						<code>npx xph init my-site --template=rust</code
+						><button type="button" data-copy>Copy</button>
+					</div>
+					<div class="command" data-only="go">
+						<code>npx xph init my-site --template=go</code
+						><button type="button" data-copy>Copy</button>
+					</div>
+					<a class="button" href="#get-started" data-stir
+						>Start building <span aria-hidden="true">→</span></a
+					>
 				</div>
 			</section>
+
 			<aside class="feature-ticker" aria-label="xph features">
-				<span class="feature-ticker-label"
-					><span class="dot" aria-hidden="true"></span> Included</span
-				>
+				<span class="feature-ticker-label">Included</span>
 				<div class="feature-ticker-track">
 					<div class="feature-ticker-group">
 						<span>Single-file component</span>
@@ -211,11 +129,146 @@ export interface Server {
 					</div>
 				</div>
 			</aside>
+			<!-- xph:speedups -->
+			<section class="anatomy section" id="component-file">
+				<div data-gl-shape="box" aria-hidden="true"></div>
+				<div class="wrap anatomy-layout">
+					<div>
+						<h2>One file, <em>fully typed.</em></h2>
+						<ol class="anatomy-parts">
+							<li data-lines="2-4">
+								<h3>Typed props</h3>
+								<p>Declare them in TypeScript, and xph checks every template that uses them.</p>
+							</li>
+							<li data-lines="6-15">
+								<h3>Data in your language</h3>
+								<p>
+									Load what the page needs in JavaScript, PHP, Rust or Go, right next to the markup.
+								</p>
+							</li>
+							<li data-lines="17-17">
+								<h3>Escaped markup</h3>
+								<p>Every value is escaped unless you opt out.</p>
+							</li>
+							<li data-lines="19-23">
+								<h3>Scoped CSS</h3>
+								<p>Styles apply to this component and nothing else.</p>
+							</li>
+						</ol>
+					</div>
+					<div class="slab">
+						<div class="editor" id="component">
+							<div class="editor-bar">
+								<span>Welcome.xph</span>
+								<div class="target-switch" role="group" aria-label="Server language">
+									<button type="button" data-target-choice="js" aria-pressed="true">JS</button
+									><button type="button" data-target-choice="php" aria-pressed="false">PHP</button
+									><button type="button" data-target-choice="rust" aria-pressed="false">Rust</button
+									><button type="button" data-target-choice="go" aria-pressed="false">Go</button>
+								</div>
+							</div>
+							<pre data-only="php"><code data-language="xph" data-theme="dark">---
+export interface Props {
+	name: string;
+}
+
+export interface Server {
+	greeting: string;
+}
+---
+
+&lt;script is:server&gt;
+	return [
+		'greeting' =&gt; 'Hello, ' . $props['name'],
+	];
+&lt;/script&gt;
+
+&lt;h1&gt;{server.greeting}&lt;/h1&gt;
+
+&lt;style&gt;
+	h1 {
+		color: olive;
+	}
+&lt;/style&gt;</code></pre>
+							<pre data-only="rust"><code data-language="xph-rust" data-theme="dark">---
+export interface Props {
+	name: string;
+}
+
+export interface Server {
+	greeting: string;
+}
+---
+
+&lt;script is:server&gt;
+	Server {
+		greeting: format!("Hello, {}", props.name),
+	}
+&lt;/script&gt;
+
+&lt;h1&gt;{server.greeting}&lt;/h1&gt;
+
+&lt;style&gt;
+	h1 {
+		color: olive;
+	}
+&lt;/style&gt;</code></pre>
+							<pre data-only="go"><code data-language="xph-go" data-theme="dark">---
+export interface Props {
+	name: string;
+}
+
+export interface Server {
+	greeting: string;
+}
+---
+
+&lt;script is:server&gt;
+	return Server{
+		Greeting: "Hello, " + props.Name,
+	}
+&lt;/script&gt;
+
+&lt;h1&gt;{server.greeting}&lt;/h1&gt;
+
+&lt;style&gt;
+	h1 {
+		color: olive;
+	}
+&lt;/style&gt;</code></pre>
+							<pre data-only="js"><code data-language="xph-js" data-theme="dark">---
+export interface Props {
+	name: string;
+}
+
+export interface Server {
+	greeting: string;
+}
+---
+
+&lt;script is:server&gt;
+	return {
+		greeting: `Hello, ${props.name}`,
+	};
+&lt;/script&gt;
+
+&lt;h1&gt;{server.greeting}&lt;/h1&gt;
+
+&lt;style&gt;
+	h1 {
+		color: olive;
+	}
+&lt;/style&gt;</code></pre>
+						</div>
+					</div>
+				</div>
+			</section>
+
 			<section class="start-section" id="get-started">
+				<div data-gl-shape="asterisk" aria-hidden="true"></div>
 				<div class="wrap">
 					<div class="section-heading">
-						<p class="eyebrow">01 / Getting started</p>
-						<h2>Getting started with xph.</h2>
+						<h2>Running in <em>one command.</em></h2>
 						<p>
 							Pick a starter. <code>xph init</code> creates a project, or adds xph to one you
 							already have. When it needs to change your files, such as adding routes, it shows the
@@ -246,17 +299,15 @@ export interface Server {
 							<div>
 								<h3>A PHP site</h3>
 								<p>
-									Creates a site whose components render from <code>public/index.php</code>, served
-									by PHP’s built-in server.
+									Creates a site whose components render from
+									<code>public/index.php</code>.
 								</p>
-								<p>
-									Needs Node.js and PHP. <code>npm run dev</code> rebuilds as you edit and serves
-									the site on port 8080.
-								</p>
+								<p><a href="https://github.com/sijad/xph/blob/main/docs/php.md">Read the PHP guide ↗</a></p>
 							</div>
 							<div class="code-block">
 								<div class="code-title">
-									Terminal <button data-copy aria-label="Copy PHP site commands">Copy</button>
+									Terminal
+									<button data-copy aria-label="Copy PHP site commands">Copy</button>
 								</div>
 								<pre><code data-language="shellscript">npx xph init my-site --template=php
 cd my-site
@@ -271,18 +322,14 @@ npm run dev   # http://localhost:8080</code></pre>
 								<h3>A Rust binary</h3>
 								<p>
 									Creates a crate whose <code>build.rs</code> compiles the components on
-									<code>cargo build</code>, and a <code>src/main.rs</code> that serves them with the
-									standard library.
+									<code>cargo build</code>, and a <code>src/main.rs</code> that serves them.
 								</p>
-								<p>
-									Run it inside an existing crate to add xph there instead: <code>init</code> adds
-									the <code>xph</code> crate to <code>Cargo.toml</code> and the build step to
-									<code>build.rs</code>, after showing you the diff.
-								</p>
+								<p><a href="https://github.com/sijad/xph/blob/main/docs/rust.md">Read the Rust guide ↗</a></p>
 							</div>
 							<div class="code-block">
 								<div class="code-title">
-									Terminal <button data-copy aria-label="Copy Rust binary commands">Copy</button>
+									Terminal
+									<button data-copy aria-label="Copy Rust binary commands">Copy</button>
 								</div>
 								<pre><code data-language="shellscript">npx xph init my-site --template=rust
 cd my-site
@@ -296,17 +343,15 @@ cargo run   # http://localhost:8080</code></pre>
 							<div>
 								<h3>A Go program</h3>
 								<p>
-									Creates a module whose components compile into a typed <code>views</code> package,
-									and a <code>main.go</code> that serves them with <code>net/http</code>.
+									Creates a module whose components compile into a typed
+									<code>views</code> package, and a <code>main.go</code> that serves them.
 								</p>
-								<p>
-									Needs Node.js and Go. <code>npm run dev</code> regenerates the package as you edit
-									and restarts the server; <code>go generate ./...</code> also builds it.
-								</p>
+								<p><a href="https://github.com/sijad/xph/blob/main/docs/go.md">Read the Go guide ↗</a></p>
 							</div>
 							<div class="code-block">
 								<div class="code-title">
-									Terminal <button data-copy aria-label="Copy Go program commands">Copy</button>
+									Terminal
+									<button data-copy aria-label="Copy Go program commands">Copy</button>
 								</div>
 								<pre><code data-language="shellscript">npx xph init my-site --template=go
 cd my-site
@@ -321,17 +366,15 @@ npm run dev   # http://localhost:8080</code></pre>
 							<div>
 								<h3>A Node.js server</h3>
 								<p>
-									Creates a project whose components compile to ES modules with type declarations,
-									and a <code>server.ts</code> that serves them with <code>node:http</code>.
+									Creates a project whose components compile to ES modules, and a
+									<code>server.ts</code> that serves them.
 								</p>
-								<p>
-									Needs Node.js 22.18 or newer. <code>npm run dev</code> recompiles as you edit and
-									restarts the server. Server blocks are TypeScript, and can <code>await</code>.
-								</p>
+								<p><a href="https://github.com/sijad/xph/blob/main/docs/js.md">Read the JavaScript guide ↗</a></p>
 							</div>
 							<div class="code-block">
 								<div class="code-title">
-									Terminal <button data-copy aria-label="Copy Node.js server commands">Copy</button>
+									Terminal
+									<button data-copy aria-label="Copy Node.js server commands">Copy</button>
 								</div>
 								<pre><code data-language="shellscript">npx xph init my-site --template=js
 cd my-site
@@ -345,19 +388,16 @@ npm run dev   # http://localhost:8080</code></pre>
 							<div>
 								<h3>Laravel</h3>
 								<p>
-									Adds a component to a Laravel app, rendered from Blade with <code>@xph</code>,
-									through the
-									<a href="https://github.com/sijad/xph-laravel">xph-laravel</a> package.
-								</p>
-								<p>
-									<code>init</code> links the built assets in
-									<code>config/filesystems.php</code> and adds an <code>/xph</code> route to
-									<code>routes/web.php</code>. It shows the diff and asks before changing them.
+									Adds a component to a Laravel app, rendered from Blade with
+									<code>@xph</code>, through the
+									<a href="https://github.com/sijad/xph-laravel">xph-laravel</a>
+									package.
 								</p>
 							</div>
 							<div class="code-block">
 								<div class="code-title">
-									Terminal <button data-copy aria-label="Copy Laravel commands">Copy</button>
+									Terminal
+									<button data-copy aria-label="Copy Laravel commands">Copy</button>
 								</div>
 								<pre><code data-language="shellscript">laravel new example-app
 cd example-app
@@ -377,16 +417,11 @@ composer run dev   # then open /xph</code></pre>
 									Adds a handler to a Laravel Rust app that renders a component with typed props and
 									serves its CSS and JavaScript.
 								</p>
-								<p>
-									<code>init</code> adds the <code>xph</code> crate to <code>Cargo.toml</code>, the
-									build step to <code>build.rs</code>, the handler module to
-									<code>src/http/handlers/mod.rs</code>, and its routes to
-									<code>src/routes/web.rs</code>. It shows the diff and asks before changing them.
-								</p>
 							</div>
 							<div class="code-block">
 								<div class="code-title">
-									Terminal <button data-copy aria-label="Copy Laravel Rust commands">Copy</button>
+									Terminal
+									<button data-copy aria-label="Copy Laravel Rust commands">Copy</button>
 								</div>
 								<pre><code data-language="shellscript">laravel new example-app --rust
 cd example-app
@@ -404,15 +439,11 @@ laravel dev   # then open /xph</code></pre>
 									Adds a handler to a Laravel Go app that renders a component with typed props and
 									serves its CSS and JavaScript.
 								</p>
-								<p>
-									<code>init</code> adds the handler's routes to <code>routes/web.go</code> and an
-									<code>xph dev</code> process to <code>npm run dev</code>. It shows the diff and
-									asks before changing them.
-								</p>
 							</div>
 							<div class="code-block">
 								<div class="code-title">
-									Terminal <button data-copy aria-label="Copy Laravel Go commands">Copy</button>
+									Terminal
+									<button data-copy aria-label="Copy Laravel Go commands">Copy</button>
 								</div>
 								<pre><code data-language="shellscript">laravel new example-app --go
 cd example-app
@@ -430,7 +461,8 @@ laravel dev   # then open /xph</code></pre>
 								<h3>A WordPress theme</h3>
 								<p>
 									Creates a theme with a layout, a page template with ACF fields, and a block, built
-									by <a href="https://www.npmjs.com/package/xph-wordpress">xph-wordpress</a>.
+									by
+									<a href="https://www.npmjs.com/package/xph-wordpress">xph-wordpress</a>.
 								</p>
 								<p>
 									Point <code>outDir</code> in <code>xph.config.ts</code> at
@@ -497,11 +529,12 @@ npx xph-wordpress dev</code></pre>
 								<div>
 									<span class="step-number">01</span>
 									<h3>Install xph</h3>
-									<p>Create a project and install xph from npm as a development dependency.</p>
+									<p>Create a project and install xph.</p>
 								</div>
 								<div class="code-block">
 									<div class="code-title">
-										Terminal <button data-copy aria-label="Copy installation commands">Copy</button>
+										Terminal
+										<button data-copy aria-label="Copy installation commands">Copy</button>
 									</div>
 									<pre><code data-language="shellscript">mkdir my-xph-app
 cd my-xph-app
@@ -559,9 +592,8 @@ export interface Server {
 										project root, and set your source and output directories.
 									</p>
 									<p>
-										From your project root, run
-										<code>npx xph check</code> to check contracts and PHP syntax, then
-										<code>npx xph build</code> to generate PHP and assets. Use
+										From your project root, run <code>npx xph build</code> to generate PHP and
+										assets, or
 										<code>npx xph dev</code>
 										to rebuild as you edit.
 									</p>
@@ -588,6 +620,9 @@ export interface Server {
 										Run <code>php -S localhost:8080 -t dist</code> from your project root and open
 										<a href="http://localhost:8080">http://localhost:8080</a> to see “Hello, world”.
 										Copy <code>dist/</code> to your PHP server to deploy.
+									</p>
+									<p>
+										<a href="https://github.com/sijad/xph/blob/main/docs/php.md">Read the PHP guide ↗</a>
 									</p>
 								</div>
 								<div class="code-block">
@@ -619,11 +654,7 @@ echo $renderer-&gt;scripts();</code></pre>
 									<h3>Install xph</h3>
 									<p>
 										Create a crate, add the <code>xph</code> runtime crate, and install the xph
-										compiler from npm as a development dependency.
-									</p>
-									<p>
-										The runtime's <code>build</code> feature lets a build script compile your
-										components on <code>cargo build</code>.
+										compiler.
 									</p>
 								</div>
 								<div class="code-block">
@@ -689,11 +720,6 @@ export interface Server {
 										Create <code>xph.config.ts</code> with <code>target: 'rust'</code>, then add a
 										<code>build.rs</code> that runs xph.
 									</p>
-									<p>
-										Cargo rebuilds when a component or the config changes. xph warnings show up as
-										Cargo warnings, and errors fail the build. <code>npx xph check</code> checks
-										contracts and, with <code>rustfmt</code>, Rust syntax.
-									</p>
 								</div>
 								<div class="code-stack">
 									<div class="code-block">
@@ -709,7 +735,8 @@ export interface Server {
 									</div>
 									<div class="code-block">
 										<div class="code-title">
-											build.rs <button data-copy aria-label="Copy build script">Copy</button>
+											build.rs
+											<button data-copy aria-label="Copy build script">Copy</button>
 										</div>
 										<pre><code data-language="rust">fn main() {
     xph::build::Builder::new().build();
@@ -771,9 +798,8 @@ fn main() -&gt; xph::Result&lt;()&gt; {
 									<h3>Install xph</h3>
 									<p>
 										Create a Go module, add the <code>xph-go</code> runtime, and install the xph
-										compiler from npm as a development dependency.
+										compiler.
 									</p>
-									<p>The runtime uses only the standard library.</p>
 								</div>
 								<div class="code-block">
 									<div class="code-title">
@@ -841,8 +867,7 @@ export interface Server {
 									<p>
 										Run <code>npx xph build</code>, or <code>go generate ./...</code> with the
 										directive in <code>main.go</code>. Commit the generated package so
-										<code>go build</code> works without Node.js. <code>npx xph check</code> checks
-										contracts and, with <code>gofmt</code>, Go syntax.
+										<code>go build</code> works without Node.js.
 									</p>
 								</div>
 								<div class="code-block">
@@ -921,11 +946,7 @@ func main() {
 								<div>
 									<span class="step-number">01</span>
 									<h3>Install xph</h3>
-									<p>
-										Create a project of ES modules and install xph from npm as a development
-										dependency.
-									</p>
-									<p>The compiled components have no dependencies.</p>
+									<p>Create a project of ES modules and install xph.</p>
 								</div>
 								<div class="code-block">
 									<div class="code-title">
@@ -990,11 +1011,11 @@ export interface Server {
 									<h3>Define your build</h3>
 									<p>
 										Create <code>xph.config.ts</code> with <code>target: 'js'</code>. Components
-										compile to ES modules in <code>views/</code>, with type declarations.
+										compile to ES modules in <code>views/</code>.
 									</p>
 									<p>
-										Run <code>npx xph build</code>, which also type-checks your server blocks, or
-										<code>npx xph dev</code> to rebuild as you edit.
+										Run <code>npx xph build</code>, or <code>npx xph dev</code> to rebuild as you
+										edit.
 									</p>
 								</div>
 								<div class="code-block">
@@ -1051,10 +1072,10 @@ console.log(response.scripts());</code></pre>
 				</div>
 			</section>
 			<section class="bench-section" id="performance">
+				<div data-gl-shape="torus" aria-hidden="true"></div>
 				<div class="wrap bench-layout">
 					<div class="section-heading">
-						<p class="eyebrow">02 / Performance</p>
-						<h2>Fast where it counts.</h2>
+						<h2>Fast <em>where it counts.</em></h2>
 						<p>
 							xph does its work at build time, so each request runs plain native code. Here is how
 							long one render takes next to the template engines you would use otherwise.
@@ -1070,27 +1091,30 @@ console.log(response.scripts());</code></pre>
 				</div>
 			</section>
 			<section class="syntax-section" id="syntax">
+				<div data-gl-shape="sphere" aria-hidden="true"></div>
+				<div data-gl-shape="tetrahedron" aria-hidden="true"></div>
 				<div class="wrap">
 					<div class="section-heading">
-						<p class="eyebrow">03 / Syntax</p>
-						<h2>Syntax reference.</h2>
+						<h2>Syntax <em>reference.</em></h2>
 						<p>
 							The supported component syntax, from typed inputs to browser scripts. Snippets use
 							your declared <code>props</code>; imports and declarations are shown where needed.
 						</p>
 					</div>
 
-					<!-- xph:reference -->
+					<div class="syntax-layout">
+						<!-- xph:reference -->
+					</div>
 				</div>
 			</section>
 			<section class="section ecosystem-section" id="ecosystem">
+				<div data-gl-shape="icosahedron" aria-hidden="true"></div>
 				<div class="wrap integrations">
 					<div>
-						<p class="eyebrow">04 / In your workflow</p>
-						<h2>Bring your tools.</h2>
+						<h2>Bring your <em>tools.</em></h2>
 						<p class="lede small">
-							Use xph components in your JavaScript, PHP, Rust or Go web server, Laravel project or
-							WordPress site, with editor support for your workflow.
+							Frameworks and editors that work with xph. To render from a plain JavaScript, PHP,
+							Rust or Go server, see <a href="#get-started">Get started</a>.
 						</p>
 					</div>
 					<div class="integration-list">
@@ -1099,9 +1123,9 @@ console.log(response.scripts());</code></pre>
 							<div>
 								<h3>WordPress</h3>
 								<p>
-									Build WordPress themes and dynamic blocks with <code>xph-wordpress</code>, with
-									live reload while you develop, live PHP previews in Gutenberg, and component
-									styles and scripts included automatically.
+									Build WordPress themes and dynamic blocks with
+									<code>xph-wordpress</code>, with live reload while you develop, live PHP previews
+									in Gutenberg, and component styles and scripts included automatically.
 								</p>
 								<a href="https://www.npmjs.com/package/xph-wordpress">Set up WordPress ↗</a>
 							</div>
@@ -1111,62 +1135,14 @@ console.log(response.scripts());</code></pre>
 							<div>
 								<h3>Laravel</h3>
 								<p>
-									Render components from Blade with <code>@xph</code>. Middleware adds dependency
-									CSS and JavaScript automatically, deduplicated per request.
+									Render components from Blade with <code>@xph</code>. Their CSS and JavaScript are
+									added automatically.
 								</p>
 								<a href="https://github.com/sijad/xph-laravel">Set up Laravel ↗</a>
 							</div>
 						</article>
 						<article>
 							<span>03</span>
-							<div>
-								<h3>PHP servers</h3>
-								<p>
-									Render components from any PHP 8.0+ application with one <code>require</code>. The
-									compiled output is plain PHP files with no Composer dependencies, and needs no
-									Node.js where you deploy it.
-								</p>
-								<a href="https://github.com/sijad/xph/blob/main/docs/php.md">Set up PHP ↗</a>
-							</div>
-						</article>
-						<article>
-							<span>04</span>
-							<div>
-								<h3>Rust web servers</h3>
-								<p>
-									Render typed components from axum, actix-web, or any Rust server. The runtime has
-									no web-framework dependencies, and built assets are embedded in your binary. Add
-									serde support to turn request data into props.
-								</p>
-								<a href="https://github.com/sijad/xph/blob/main/docs/rust.md">Set up Rust ↗</a>
-							</div>
-						</article>
-						<article>
-							<span>05</span>
-							<div>
-								<h3>Go web servers</h3>
-								<p>
-									Render typed components from <code>net/http</code>, Laravel Go, or any Go router.
-									The runtime uses only the standard library, built assets are embedded with
-									<code>go:embed</code>, and generated types decode props from JSON.
-								</p>
-								<a href="https://github.com/sijad/xph/blob/main/docs/go.md">Set up Go ↗</a>
-							</div>
-						</article>
-						<article>
-							<span>06</span>
-							<div>
-								<h3>JavaScript servers</h3>
-								<p>
-									Render components from Node.js, Express, or any server that runs ES modules. The
-									compiled output has no dependencies and uses no Node.js APIs, and server blocks
-									are type-checked with your <code>tsconfig.json</code>.
-								</p>
-								<a href="https://github.com/sijad/xph/blob/main/docs/js.md">Set up JavaScript ↗</a>
-							</div>
-						</article>
-						<article>
-							<span>07</span>
 							<div>
 								<h3>VS Code</h3>
 								<p>
@@ -1181,13 +1157,12 @@ console.log(response.scripts());</code></pre>
 							</div>
 						</article>
 						<article>
-							<span>08</span>
+							<span>04</span>
 							<div>
 								<h3>Neovim</h3>
 								<p>
 									A plugin for Neovim 0.11+ with .xph detection, highlighting, and language server
-									setup. The shared language server includes contract and HTML attribute completion,
-									hover, diagnostics, and component navigation.
+									setup. It includes completion, hover, diagnostics, and component navigation.
 								</p>
 								<a href="https://github.com/sijad/xph/tree/main/packages/neovim">Set up Neovim ↗</a>
 							</div>
@@ -1196,10 +1171,20 @@ console.log(response.scripts());</code></pre>
 				</div>
 			</section>
 		</main>
-		<footer class="wrap">
-			<a class="wordmark" href="./">xph<span> /</span></a>
-			<p>fast, typesafe, for humans &amp; llms.</p>
-			<a href="https://github.com/sijad/xph/blob/main/LICENSE">MIT license ↗</a>
+		<footer class="closing">
+			<div data-gl-shape="petal" aria-hidden="true"></div>
+			<div class="wrap">
+				<h2>Keep your server. <em>Add JSX.</em></h2>
+				<a class="button" href="#get-started" data-stir
+					>Get started <span aria-hidden="true">→</span></a
+				>
+				<div class="closing-links">
+					<a class="wordmark" href="./" aria-label="xph home">xph</a>
+					<a href="https://github.com/sijad/xph">GitHub ↗</a>
+					<a href="./llms.txt">llms.txt</a>
+					<a href="https://github.com/sijad/xph/blob/main/LICENSE">MIT license ↗</a>
+				</div>
+			</div>
 		</footer>
 		<div id="copy-status" class="sr-only" role="status" aria-live="polite"></div>
 	</body>

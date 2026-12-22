@@ -58,9 +58,35 @@ export const formatTime = (us) => {
 
 const formatRatio = (ratio) => `${ratio < 10 ? ratio.toFixed(1) : Math.round(ratio)}×`;
 
+// The headline speedups for the top of the page, largest first.
+export function renderSpeedups(results) {
+	const fixture = results.fixtures.find((candidate) => candidate.name === fixtureName);
+	if (!fixture) throw new Error(`Benchmark results have no ${fixtureName} fixture.`);
+	const items = stacks
+		.map(({ engines: [[, xph], [label, incumbent]] }) => ({
+			label,
+			ratio: median(fixture.render[incumbent]) / median(fixture.render[xph]),
+		}))
+		.filter(({ ratio }) => ratio > 1)
+		.sort((a, b) => b.ratio - a.ratio)
+		.map(
+			({ label, ratio }) =>
+				`<li><strong>${formatRatio(ratio)}</strong> faster than ${escape(label)}</li>`,
+		);
+	return `<ul class="speedups wrap" aria-label="Rendering speed">${items.join('')}</ul>
+<p class="speedups-note wrap">Rendering a nested dashboard. <a href="#performance">See the benchmarks</a></p>`;
+}
+
 export function renderBenchmarks(results) {
 	const fixture = results.fixtures.find((candidate) => candidate.name === fixtureName);
 	if (!fixture) throw new Error(`Benchmark results have no ${fixtureName} fixture.`);
+	const environment = results.environment;
+	const versions = {
+		php: `PHP ${environment.php} · Blade ${environment.blade} · Twig ${environment.twig} · React ${environment.react}`,
+		rust: `Rust ${environment.rustc} · MiniJinja ${environment.minijinja} · inertia-laravel-rust ${environment.inertiaRust}`,
+		go: `Go ${environment.go} · Laravel Go ${environment.laravelGo}`,
+		js: `Node ${environment.node} · React ${environment.react}`,
+	};
 	const panels = stacks.map(({ target, engines }) => {
 		const rows = engines
 			.filter(([, key]) => fixture.render[key])
@@ -79,30 +105,13 @@ export function renderBenchmarks(results) {
 			)
 			.join('');
 		return (
-			`<div class="bench-panel" data-only="${target}">` +
+			`<div class="bench-panel" data-bench="${target}">` +
 			`<p class="bench-headline">${headline} <span>rendering a nested dashboard</span></p>` +
 			`<table class="bench-chart"><caption class="sr-only">Median time to render a nested dashboard; lower is better.</caption>` +
 			`<thead class="sr-only"><tr><th scope="col">Engine</th><th scope="col">Median time</th></tr></thead>` +
-			`<tbody>${body}</tbody></table></div>`
+			`<tbody>${body}</tbody></table>` +
+			`<p class="bench-note">Median time per render, warm caches; lower is better. ${escape(environment.cpu)} · ${escape(versions[target])}. <a href="https://github.com/sijad/xph/tree/main/benchmarks">All templates, methodology and compile times ↗</a></p></div>`
 		);
 	});
-	const environment = results.environment;
-	const versions = {
-		php: `PHP ${environment.php} · Blade ${environment.blade} · Twig ${environment.twig} · React ${environment.react}`,
-		rust: `Rust ${environment.rustc} · MiniJinja ${environment.minijinja} · inertia-laravel-rust ${environment.inertiaRust}`,
-		go: `Go ${environment.go} · Laravel Go ${environment.laravelGo}`,
-		js: `Node ${environment.node} · React ${environment.react}`,
-	};
-	const notes = Object.entries(versions)
-		.map(
-			([target, text]) =>
-				`<span data-only="${target}">${escape(environment.cpu)} · ${escape(text)}</span>`,
-		)
-		.join('');
-	return [
-		`<div class="bench">`,
-		...panels,
-		`<p class="bench-note">Median time per render, warm caches; lower is better. ${notes}. <a href="https://github.com/sijad/xph/tree/main/benchmarks">All templates, methodology and compile times ↗</a></p>`,
-		`</div>`,
-	].join('\n');
+	return `<div class="bench">${panels.join('')}</div>`;
 }

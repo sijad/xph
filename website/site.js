@@ -1,16 +1,53 @@
+// Smooth scrolling. Code blocks keep their own sideways scrolling.
+const lessMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let lenis;
+const setSmoothScroll = () => {
+	lenis?.destroy();
+	lenis =
+		window.Lenis && !lessMotion.matches
+			? new Lenis({
+					autoRaf: true,
+					lerp: 0.125,
+					syncTouch: true,
+					allowNestedScroll: true,
+				})
+			: undefined;
+};
+setSmoothScroll();
+lessMotion.addEventListener('change', setSmoothScroll);
+// Glide to links within the page. Left alone, the browser would jump there first.
+document.addEventListener('click', (event) => {
+	const link = event.target.closest('a[href^="#"]');
+	if (!lenis || !link || event.button || event.metaKey || event.ctrlKey || event.shiftKey) return;
+	const target = document.getElementById(link.hash.slice(1));
+	if (!target) return;
+	event.preventDefault();
+	if (link.hash !== location.hash) history.pushState(null, '', link.hash);
+	lenis.scrollTo(target);
+	// Continue keyboard navigation from the target, as a normal link does.
+	target.setAttribute('tabindex', '-1');
+	target.focus({ preventScroll: true });
+});
+const moveBy = (distance) => {
+	if (!distance) return;
+	if (!lenis) return scrollBy({ top: distance, behavior: 'instant' });
+	lenis.resize();
+	lenis.scrollTo(scrollY + distance, { immediate: true });
+};
+
 for (const button of document.querySelectorAll('[data-copy]')) {
 	button.addEventListener('click', async () => {
-		const code = button.closest('.code-block').querySelector('pre code').textContent;
+		const source = button.closest('.code-block, .command').querySelector('pre code, :scope > code');
 		const status = document.querySelector('#copy-status');
 		try {
-			await navigator.clipboard.writeText(code);
+			await navigator.clipboard.writeText(source.textContent);
 			button.textContent = 'Copied!';
 			status.textContent = 'Code copied to clipboard.';
 		} catch {
 			button.textContent = 'Select code';
 			const selection = window.getSelection();
 			const range = document.createRange();
-			range.selectNodeContents(button.closest('.code-block').querySelector('pre code'));
+			range.selectNodeContents(source);
 			selection.removeAllRanges();
 			selection.addRange(range);
 			status.textContent = 'Code selected. Use your keyboard to copy it.';
@@ -39,12 +76,48 @@ if (tickerTrack) {
 	};
 	new ResizeObserver(fillTicker).observe(tickerTrack);
 	document.fonts.ready.then(fillTicker);
+
+	// It drifts on its own, speeds up while the page scrolls, and turns with the scroll direction.
+	let x = 0;
+	let direction = 1;
+	let lastScroll = scrollY;
+	let last = 0;
+	let request = 0;
+	const tick = (now) => {
+		request = requestAnimationFrame(tick);
+		const frames = last ? Math.min((now - last) / (1000 / 60), 4) : 1;
+		last = now;
+		const moved = scrollY - lastScroll;
+		lastScroll = scrollY;
+		if (moved) direction = Math.sign(moved);
+		const speed = Math.min((Math.abs(moved) / frames) * 0.4, 10) + 0.5;
+		const width = group.offsetWidth;
+		x -= speed * direction * frames;
+		if (x <= -width) x += width;
+		else if (x > 0) x -= width;
+		tickerTrack.style.setProperty('--ticker-x', `${x}px`);
+	};
+	const start = () => {
+		cancelAnimationFrame(request);
+		if (lessMotion.matches || !visible) return;
+		last = 0;
+		lastScroll = scrollY;
+		request = requestAnimationFrame(tick);
+	};
+	let visible = false;
+	// One call can carry several changes when the page is busy: the last one is current.
+	new IntersectionObserver((entries) => {
+		visible = entries.at(-1).isIntersecting;
+		start();
+	}).observe(tickerTrack);
+	lessMotion.addEventListener('change', start);
 }
 
 // JS/PHP/Rust/Go switch: show one server language across the page and remember it.
 const targetButtons = document.querySelectorAll('[data-target-choice]');
 const showTarget = (target) => {
 	document.documentElement.dataset.target = target;
+	document.dispatchEvent(new CustomEvent('xph:target', { detail: target }));
 	for (const button of targetButtons) {
 		button.setAttribute('aria-pressed', String(button.dataset.targetChoice === target));
 	}
@@ -59,7 +132,10 @@ for (const button of targetButtons) {
 		// Keep the clicked switch in place when content above it changes height.
 		const top = button.getBoundingClientRect().top;
 		showTarget(button.dataset.targetChoice);
-		window.scrollBy(0, button.getBoundingClientRect().top - top);
+		// Follow with the starter, unless the open one already covers this language.
+		if (template !== 'manual' && templateTargets[template] !== button.dataset.targetChoice)
+			showTemplate(button.dataset.targetChoice);
+		moveBy(button.getBoundingClientRect().top - top);
 		try {
 			localStorage.setItem('xph-target', button.dataset.targetChoice);
 		} catch {}
@@ -79,7 +155,9 @@ const templateTargets = {
 	go: 'go',
 	'laravel-go': 'go',
 };
-const showTemplate = (template) => {
+let template;
+const showTemplate = (name) => {
+	template = name;
 	for (const button of templateButtons)
 		button.setAttribute('aria-pressed', String(button.dataset.templateChoice === template));
 	for (const panel of document.querySelectorAll('[data-template-panel]'))
@@ -88,13 +166,126 @@ const showTemplate = (template) => {
 showTemplate(initialTarget);
 for (const button of templateButtons) {
 	button.addEventListener('click', () => {
-		const template = button.dataset.templateChoice;
-		showTemplate(template);
+		showTemplate(button.dataset.templateChoice);
 		const target = templateTargets[template];
 		if (!target) return;
 		showTarget(target);
 		try {
 			localStorage.setItem('xph-target', target);
 		} catch {}
+	});
+}
+
+// Component anatomy: pointing at a part highlights its lines in the example.
+for (const part of document.querySelectorAll('[data-lines]')) {
+	const [first, last] = part.dataset.lines.split('-').map(Number);
+	const mark = (on) => {
+		for (const code of document.querySelectorAll('#component code')) {
+			code.classList.toggle('is-marked', on);
+			code.querySelectorAll('.line').forEach((line, index) => {
+				line.classList.toggle('is-lit', on && index + 1 >= first && index + 1 <= last);
+			});
+		}
+	};
+	part.addEventListener('pointerenter', () => mark(true));
+	part.addEventListener('pointerleave', () => mark(false));
+}
+
+// Syntax reference: mark the sidebar topic whose section is being read.
+const syntaxTopics = [...document.querySelectorAll('.syntax-topics a')].map((link) => ({
+	link,
+	group: document.getElementById(link.hash.slice(1))?.closest('.syntax-group'),
+}));
+const syntaxLayout = document.querySelector('.syntax-layout');
+let syntaxFrame;
+const markSyntaxTopic = () => {
+	syntaxFrame = 0;
+	// The section crossing a line a third of the way down the screen counts as being read.
+	const line = innerHeight / 3;
+	const layout = syntaxLayout.getBoundingClientRect();
+	// Before the reference its first topic stays marked, and after it its last.
+	let current = layout.bottom > line ? syntaxTopics[0] : syntaxTopics.at(-1);
+	if (layout.top <= line && layout.bottom > line) {
+		for (const topic of syntaxTopics) {
+			if (topic.group && topic.group.getBoundingClientRect().top <= line) current = topic;
+		}
+	}
+	for (const topic of syntaxTopics) {
+		if (topic === current) topic.link.setAttribute('aria-current', 'true');
+		else topic.link.removeAttribute('aria-current');
+	}
+};
+if (syntaxLayout && syntaxTopics.length) {
+	const queue = () => (syntaxFrame ||= requestAnimationFrame(markSyntaxTopic));
+	addEventListener('scroll', queue, { passive: true });
+	addEventListener('resize', queue);
+	markSyntaxTopic();
+}
+
+// Benchmark numbers count up the first time they come into view. Screen readers get the final
+// figure; the counting copy is hidden from them.
+const counters = new WeakMap();
+const prepareCount = (element) => {
+	const text = element.textContent;
+	const match = text.match(/\d[\d,]*(?:\.\d+)?/);
+	if (!match) return;
+	const decimals = match[0].split('.')[1]?.length ?? 0;
+	const format = new Intl.NumberFormat('en-US', {
+		minimumFractionDigits: decimals,
+		maximumFractionDigits: decimals,
+	});
+	const shown = document.createElement('span');
+	shown.setAttribute('aria-hidden', 'true');
+	const label = document.createElement('span');
+	label.className = 'sr-only';
+	label.textContent = text;
+	element.replaceChildren(label, shown);
+	const end = Number(match[0].replaceAll(',', ''));
+	const draw = (progress) => {
+		shown.textContent = text.replace(match[0], format.format(end * progress));
+	};
+	draw(0);
+	counters.set(element, draw);
+};
+const runCount = (element) => {
+	const draw = counters.get(element);
+	if (!draw) return;
+	counters.delete(element);
+	const start = performance.now();
+	const step = (now) => {
+		const t = Math.min((now - start) / 1400, 1);
+		draw(1 - (1 - t) ** 4);
+		if (t < 1) requestAnimationFrame(step);
+	};
+	requestAnimationFrame(step);
+};
+const countIn = (scope) => {
+	for (const element of scope.querySelectorAll('strong')) runCount(element);
+};
+const shownBench = (bench) =>
+	bench.querySelector(`[data-bench="${document.documentElement.dataset.target}"]`) ?? bench;
+const countScopes = document.querySelectorAll('.speedups, .bench');
+if (!lessMotion.matches && countScopes.length) {
+	const inView = new Set();
+	for (const scope of countScopes) {
+		for (const element of scope.querySelectorAll('strong')) prepareCount(element);
+	}
+	const countObserver = new IntersectionObserver(
+		(entries) => {
+			for (const { target, isIntersecting } of entries) {
+				if (!isIntersecting) {
+					inView.delete(target);
+					continue;
+				}
+				inView.add(target);
+				countIn(target.matches('.bench') ? shownBench(target) : target);
+			}
+		},
+		{ rootMargin: '0px 0px -15% 0px' },
+	);
+	for (const scope of countScopes) countObserver.observe(scope);
+	// A language shown for the first time while the chart is on screen counts up then.
+	document.addEventListener('xph:target', () => {
+		for (const scope of inView) if (scope.matches('.bench')) countIn(shownBench(scope));
 	});
 }

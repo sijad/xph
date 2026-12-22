@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodeHTML } from 'entities';
 import { createHighlighter } from 'shiki';
-import { renderBenchmarks } from './benchmarks-chart.mjs';
+import { renderBenchmarks, renderSpeedups } from './benchmarks-chart.mjs';
 import { readGrammar, targetGrammars } from './grammars.mjs';
 import { llmsFull } from './llms-full.mjs';
 import { renderReference } from './reference.mjs';
@@ -13,6 +13,7 @@ export const referencePath = resolve(import.meta.dirname, '../docs/reference.md'
 export const benchmarksPath = resolve(import.meta.dirname, '../benchmarks/results.json');
 
 const root = resolve(import.meta.dirname, '..');
+const lenisPath = resolve(root, 'node_modules/lenis/dist/lenis.min.js');
 
 export async function buildWebsite({
 	sourceDir = resolve(root, 'website'),
@@ -46,8 +47,10 @@ export async function buildWebsite({
 			source = source.replace(/^\t*<!-- xph:reference -->/m, () => reference);
 		}
 		if (source.includes('<!-- xph:benchmarks -->')) {
-			const chart = renderBenchmarks(JSON.parse(await readFile(benchmarksFile, 'utf8')));
-			source = source.replace(/^\t*<!-- xph:benchmarks -->/m, () => chart);
+			const results = JSON.parse(await readFile(benchmarksFile, 'utf8'));
+			source = source
+				.replace(/^\t*<!-- xph:benchmarks -->/m, () => renderBenchmarks(results))
+				.replace(/^\t*<!-- xph:speedups -->/m, () => renderSpeedups(results));
 		}
 		let count = 0;
 		const html = source.replace(
@@ -70,7 +73,7 @@ export async function buildWebsite({
 		// Bust caches: version local asset URLs by content, so a deploy never mixes old CSS/JS with new HTML.
 		const versions = Object.fromEntries(
 			await Promise.all(
-				['style.css', 'site.js', 'favicon.svg'].map(async (file) => [
+				['style.css', 'site.js', 'particles.js', 'favicon.svg'].map(async (file) => [
 					file,
 					createHash('sha256')
 						.update(await readFile(resolve(sourceDir, file)))
@@ -79,8 +82,10 @@ export async function buildWebsite({
 				]),
 			),
 		);
+		const lenis = `/*! Lenis, © darkroom.engineering, MIT license: https://github.com/darkroomengineering/lenis */\n${await readFile(lenisPath, 'utf8')}`;
+		versions['lenis.js'] = createHash('sha256').update(lenis).digest('hex').slice(0, 10);
 		const versioned = html.replace(
-			/\b(href|src)="\.\/(style\.css|site\.js|favicon\.svg)"/g,
+			/\b(href|src)="\.\/(style\.css|lenis\.js|site\.js|particles\.js|favicon\.svg)"/g,
 			(_, attribute, file) => `${attribute}="./${file}?v=${versions[file]}"`,
 		);
 		// Finish highlighting before writing, so invalid examples leave the previous build intact.
@@ -89,6 +94,7 @@ export async function buildWebsite({
 			[
 				'style.css',
 				'site.js',
+				'particles.js',
 				'favicon.svg',
 				'llms.txt',
 				'robots.txt',
@@ -97,6 +103,7 @@ export async function buildWebsite({
 			].map((file) => copyFile(resolve(sourceDir, file), resolve(outDir, file))),
 		);
 		await writeFile(resolve(outDir, 'index.html'), versioned);
+		await writeFile(resolve(outDir, 'lenis.js'), lenis);
 		await writeFile(resolve(outDir, 'llms-full.txt'), await llmsFull({ referenceFile }));
 		return { outDir, count };
 	} finally {

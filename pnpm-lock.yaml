@@ -23,6 +23,9 @@ importers:
       fflate:
         specifier: ^0.8.3
         version: 0.8.3
+      lenis:
+        specifier: 1.3.23
+        version: 1.3.23(react@19.3.1)
       oxc-transform:
         specifier: ^0.161.0
         version: 0.161.0
@@ -1677,6 +1680,20 @@ packages:
       axios: ^1.4.0
     peerDependenciesMeta:
       axios:
+        optional: true
+
+  lenis@1.3.23:
+    resolution: {integrity: sha512-YxYq3TJqj9sJNv0V9SkyQHejt14xwyIwgDaaMK89Uf9SxQfIszu+gTQSSphh6BWlLTNVKvvXAGkg+Zf+oFIevg==}
+    peerDependencies:
+      '@nuxt/kit': '>=3.0.0'
+      react: '>=17.0.0'
+      vue: '>=3.0.0'
+    peerDependenciesMeta:
+      '@nuxt/kit':
+        optional: true
+      react:
+        optional: true
+      vue:
         optional: true
 
   lightningcss-android-arm64@1.33.0:
@@ -3356,6 +3373,10 @@ snapshots:
   laravel-precognition@2.1.1:
     dependencies:
       es-toolkit: 1.53.2
+
+  lenis@1.3.23(react@19.3.1):
+    optionalDependencies:
+      react: 19.3.1
 
   lightningcss-android-arm64@1.33.0:
     optional: true
