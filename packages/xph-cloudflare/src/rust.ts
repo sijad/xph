@@ -62,7 +62,7 @@ export function rustRouter(routes: Route[], { views }: RustRouterOptions): strin
             let mut renderer = ::xph::Renderer::new(&crate::${views}::MANIFEST);
             renderer.prepare(&[${JSON.stringify(route.id)}])?;
             let html = ${module}::render(&props).await?;
-            Ok(document(html.as_str(), &renderer.styles(), &renderer.scripts()))
+            Ok(document(html.into_string(), &renderer.styles(), &renderer.scripts()))
         }`;
 		})
 		.join('\n');
@@ -148,14 +148,15 @@ async fn error_page(status: u16, message: Option<String>) -> worker::Result<Resp
 /// Answers a request with the page its path routes to.
 pub async fn handle(request: Request, env: Env) -> worker::Result<Response> {
     ENV.with(|current| *current.borrow_mut() = Some(env));
-    let url = request.url()?;
-    if let Some(location) = trailing_slash_redirect(url.path()) {
+    // Not \`request.url()\`: parsing it would add the url crate and its Unicode tables to the Worker.
+    let pathname = request.path();
+    if let Some(location) = trailing_slash_redirect(&pathname) {
         let mut response = Response::empty()?.with_status(if request.method() == worker::Method::Get { 301 } else { 308 });
-        let search = url.query().map(|query| format!("?{query}")).unwrap_or_default();
-        response.headers_mut().set("location", &format!("{location}{search}"))?;
+        let url = request.inner().url();
+        response.headers_mut().set("location", &format!("{location}{}", search(&url)))?;
         return Ok(response);
     }
-    let Some(path) = decode_pathname(url.path()) else {
+    let Some(path) = decode_pathname(&pathname) else {
         return Ok(Response::empty()?.with_status(400));
     };
     let Some((index, values)) = match_route(&path) else {
@@ -374,49 +375,54 @@ pub(crate) fn trailing_slash_redirect(path: &str) -> Option<String> {
     Some(format!("{trimmed}/"))
 }
 
-/// The position of \`<name\` followed by whitespace or \`>\` (\`close\` also allows \`/\` for \`</name>\`).
-fn tag(lower: &str, open: &str, last: bool) -> Option<usize> {
-    let mut found = None;
-    let mut from = 0;
-    while let Some(offset) = lower[from..].find(open) {
-        let at = from + offset;
-        let after = lower[at + open.len()..].chars().next();
-        if matches!(after, Some(c) if c == '>' || c.is_whitespace()) {
-            found = Some(at);
-            if !last {
-                break;
-            }
-        }
-        from = at + open.len();
+/// The query of a serialized URL with its \`?\`, empty when there is none.
+pub(crate) fn search(url: &str) -> &str {
+    let url = url.split_once('#').map_or(url, |(url, _)| url);
+    match url.find('?') {
+        Some(at) if at + 1 < url.len() => &url[at..],
+        _ => "",
     }
-    found
+}
+
+/// Whether \`html\` has the tag \`open\` at \`at\`, in any case, followed by whitespace or \`>\`.
+fn tag_at(html: &str, open: &str, at: usize) -> bool {
+    let end = at + open.len();
+    html.as_bytes().get(at..end).is_some_and(|name| name.eq_ignore_ascii_case(open.as_bytes()))
+        && matches!(html[end..].chars().next(), Some(c) if c == '>' || c.is_whitespace())
+}
+
+/// The position of the first tag \`open\`, such as \`<html\` or \`</head\`.
+fn tag(html: &str, open: &str) -> Option<usize> {
+    html.match_indices('<').map(|(at, _)| at).find(|&at| tag_at(html, open, at))
+}
+
+/// The position of the last tag \`open\`.
+fn last_tag(html: &str, open: &str) -> Option<usize> {
+    html.rmatch_indices('<').map(|(at, _)| at).find(|&at| tag_at(html, open, at))
 }
 
 /// The response's HTML: a page that renders a whole \`<html>\` document gets the styles before
 /// \`</head>\` and the scripts before \`</body>\`; any other page is put in a minimal document.
-pub(crate) fn document(html: &str, styles: &str, scripts: &str) -> String {
-    let lower = html.to_ascii_lowercase();
-    if tag(&lower, "<html", false).is_none() {
+pub(crate) fn document(mut html: String, styles: &str, scripts: &str) -> String {
+    let Some(root) = tag(&html, "<html") else {
         return format!("<!DOCTYPE html>\\n<html>\\n<head>\\n<meta charset=\\"utf-8\\">\\n<meta name=\\"viewport\\" content=\\"width=device-width, initial-scale=1\\">\\n{styles}\\n</head>\\n<body>\\n{html}\\n{scripts}\\n</body>\\n</html>\\n");
-    }
-    let mut out = html.to_string();
-    if let Some(at) = tag(&lower, "</head", false) {
-        out.insert_str(at, styles);
-    } else if let Some(at) = tag(&lower, "<body", false) {
-        out.insert_str(at, &format!("<head>{styles}</head>"));
-    } else if let Some(at) = tag(&lower, "<html", false) {
-        let end = lower[at..].find('>').map_or(out.len(), |end| at + end + 1);
-        out.insert_str(end, &format!("<head>{styles}</head>"));
-    }
-    let lower = out.to_ascii_lowercase();
-    match tag(&lower, "</body", true) {
-        Some(at) => out.insert_str(at, scripts),
-        None => out.push_str(scripts),
-    }
-    if out.trim_start().to_ascii_lowercase().starts_with("<!doctype") {
-        out
+    };
+    if let Some(at) = tag(&html, "</head") {
+        html.insert_str(at, styles);
+    } else if let Some(at) = tag(&html, "<body") {
+        html.insert_str(at, &format!("<head>{styles}</head>"));
     } else {
-        format!("<!DOCTYPE html>\\n{out}")
+        let end = html[root..].find('>').map_or(html.len(), |end| root + end + 1);
+        html.insert_str(end, &format!("<head>{styles}</head>"));
     }
+    match last_tag(&html, "</body") {
+        Some(at) => html.insert_str(at, scripts),
+        None => html.push_str(scripts),
+    }
+    let start = html.trim_start().as_bytes();
+    if !start.get(..9).is_some_and(|start| start.eq_ignore_ascii_case(b"<!doctype")) {
+        html.insert_str(0, "<!DOCTYPE html>\\n");
+    }
+    html
 }
 `;

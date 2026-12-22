@@ -1,8 +1,10 @@
 import { afterAll, describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { build, type Config } from '../packages/xph-cloudflare/src/build.js';
+import { rustMatcher } from '../packages/xph-cloudflare/src/rust.js';
 import { documentOf } from '../packages/xph-cloudflare/src/runtime.js';
 
 const roots: string[] = [];
@@ -129,25 +131,88 @@ describe('output', () => {
 	});
 });
 
+function hasRustc(): boolean {
+	try {
+		execFileSync('rustc', ['--version'], { stdio: 'ignore' });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Compiles the generated Rust helpers with a program and returns what it prints as lines. */
+async function runRust(body: string, args: string[]): Promise<string[]> {
+	const dir = await mkdtemp(join(tmpdir(), 'xph-cf-rust-'));
+	roots.push(dir);
+	await writeFile(
+		join(dir, 'main.rs'),
+		`#![allow(dead_code)]\nmod router {\n${rustMatcher([])}\n}\nfn main() {\n    for arg in std::env::args().skip(1) {\n        println!("{:?}", ${body});\n    }\n}\n`,
+	);
+	const program = join(dir, 'main');
+	execFileSync('rustc', ['--edition', '2021', '-o', program, join(dir, 'main.rs')], {
+		stdio: 'pipe',
+	});
+	const output = execFileSync(program, args, { encoding: 'utf8' });
+	return output
+		.trim()
+		.split('\n')
+		.map((line) => JSON.parse(line) as string);
+}
+
 describe('documents', () => {
-	it('puts assets into a page that renders a whole document', () => {
-		expect(
-			documentOf('<html><head><title>x</title></head><body><p>x</p></body></html>', '<S>', '<J>'),
-		).toBe(
+	const cases: [title: string, html: string, document: string][] = [
+		[
+			'puts assets into a page that renders a whole document',
+			'<html><head><title>x</title></head><body><p>x</p></body></html>',
 			'<!DOCTYPE html>\n<html><head><title>x</title><S></head><body><p>x</p><J></body></html>',
-		);
-		expect(documentOf('<!doctype html><HTML><BODY>x</BODY></HTML>', '<S>', '<J>')).toBe(
+		],
+		[
+			'finds tags in any case and keeps a doctype',
+			'<!doctype html><HTML><BODY>x</BODY></HTML>',
 			'<!doctype html><HTML><head><S></head><BODY>x<J></BODY></HTML>',
-		);
-	});
-
-	it('adds a head to a document with neither </head> nor <body>', () => {
-		expect(documentOf('<html lang="en"><main>x</main></html>', '<S>', '<J>')).toBe(
+		],
+		[
+			'adds a head to a document with neither </head> nor <body>',
+			'<html lang="en"><main>x</main></html>',
 			'<!DOCTYPE html>\n<html lang="en"><head><S></head><main>x</main></html><J>',
-		);
+		],
+		[
+			'uses the first </head> and the last </body>, and no longer names',
+			'<html><head></head ><body><headers></headers>é</body>ü</body\n></html>',
+			'<!DOCTYPE html>\n<html><head><S></head ><body><headers></headers>é</body>ü<J></body\n></html>',
+		],
+		[
+			'wraps any other page',
+			'<htmlx>é</htmlx>',
+			'<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<S>\n</head>\n<body>\n<htmlx>é</htmlx>\n<J>\n</body>\n</html>\n',
+		],
+	];
+
+	it.each(cases)('%s', (_, html, document) => {
+		expect(documentOf(html, '<S>', '<J>')).toBe(document);
 	});
 
-	it('wraps any other page', () => {
-		expect(documentOf('<p>x</p>', '<S>', '<J>')).toContain('<S>\n</head>\n<body>\n<p>x</p>\n<J>');
-	});
+	it.skipIf(!hasRustc())(
+		'does the same in Rust',
+		async () => {
+			const html = cases.map(([, input]) => input);
+			expect(await runRust('router::document(arg, "<S>", "<J>")', html)).toEqual(
+				cases.map(([, , document]) => document),
+			);
+		},
+		60_000,
+	);
+});
+
+describe('redirects in Rust', () => {
+	it.skipIf(!hasRustc())(
+		'keeps the query as URL.search does',
+		async () => {
+			const urls = ['', '?', '?a=1', '?a=1?b#c?d', '#c?d'].map((end) => 'https://x.test/a//' + end);
+			expect(await runRust('router::search(&arg)', urls)).toEqual(
+				urls.map((url) => new URL(url).search),
+			);
+		},
+		60_000,
+	);
 });
