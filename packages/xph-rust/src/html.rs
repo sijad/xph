@@ -1,6 +1,8 @@
 //! HTML serialization shared by generated templates. The rules mirror the PHP runtime and the
 //! compiler's static serialization, so a component renders the same HTML on every target.
 
+use std::fmt::Write;
+
 use crate::data::{Data, ToData};
 use crate::value::{Value, ValueRef, truthy};
 use crate::{Error, Html, Result};
@@ -104,49 +106,33 @@ pub fn escape(text: &str) -> String {
     out
 }
 
+/// Append JavaScript's `Number.prototype.toString()` of `value`.
+fn number_into(out: &mut String, value: f64) {
+    let abs = value.abs();
+    // Writing to a string does not fail.
+    let _ = if abs <= 9_007_199_254_740_992.0 && value.trunc() == value {
+        // Up to 2^53, where integers are exact, digits need no formatting. This covers -0 too.
+        write!(out, "{}", value as i64)
+    } else if value.is_nan() {
+        out.write_str("NaN")
+    } else if value.is_infinite() {
+        out.write_str(if value < 0.0 { "-Infinity" } else { "Infinity" })
+    } else if (1e-6..1e21).contains(&abs) {
+        // The shortest digits that round-trip, as JavaScript prints.
+        write!(out, "{value}")
+    } else if abs < 1.0 {
+        write!(out, "{value:e}")
+    } else {
+        // JavaScript writes the sign of a positive exponent, and Rust does not.
+        let text = format!("{value:e}");
+        out.write_str(&text.replace('e', "e+"))
+    };
+}
+
 /// JavaScript's `Number.prototype.toString()`.
 pub fn number_text(value: f64) -> String {
-    if value.is_nan() {
-        return "NaN".to_owned();
-    }
-    if value.is_infinite() {
-        return if value < 0.0 { "-Infinity" } else { "Infinity" }.to_owned();
-    }
-    if value == 0.0 {
-        return "0".to_owned();
-    }
-    // Rust's exponent formatting prints the shortest digits that round-trip.
-    let formatted = format!("{:e}", value.abs());
-    let (mantissa, exponent) = formatted.split_once('e').unwrap_or((&formatted, "0"));
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    let exponent: i32 = exponent.parse().unwrap_or(0);
-    let k = digits.len() as i32;
-    let n = exponent + 1;
     let mut text = String::new();
-    if value < 0.0 {
-        text.push('-');
-    }
-    if k <= n && n <= 21 {
-        text.push_str(&digits);
-        text.push_str(&"0".repeat((n - k) as usize));
-    } else if 0 < n && n <= 21 {
-        text.push_str(&digits[..n as usize]);
-        text.push('.');
-        text.push_str(&digits[n as usize..]);
-    } else if -6 < n && n <= 0 {
-        text.push_str("0.");
-        text.push_str(&"0".repeat((-n) as usize));
-        text.push_str(&digits);
-    } else {
-        text.push_str(&digits[..1]);
-        if k > 1 {
-            text.push('.');
-            text.push_str(&digits[1..]);
-        }
-        text.push('e');
-        text.push(if n > 0 { '+' } else { '-' });
-        text.push_str(&(n - 1).abs().to_string());
-    }
+    number_into(&mut text, value);
     text
 }
 
@@ -493,7 +479,7 @@ impl Out {
     pub fn text(&mut self, value: &(impl Value + ?Sized)) {
         match value.value() {
             ValueRef::Str(text) => escape_into(&mut self.buffer, text),
-            ValueRef::Num(value) => self.buffer.push_str(&number_text(value)),
+            ValueRef::Num(value) => number_into(&mut self.buffer, value),
             _ => {}
         }
     }
@@ -502,7 +488,7 @@ impl Out {
     pub fn html(&mut self, value: &(impl Value + ?Sized)) {
         match value.value() {
             ValueRef::Str(markup) => self.buffer.push_str(markup),
-            ValueRef::Num(value) => self.buffer.push_str(&number_text(value)),
+            ValueRef::Num(value) => number_into(&mut self.buffer, value),
             ValueRef::Bool(true) => self.buffer.push('1'),
             _ => {}
         }
@@ -604,6 +590,16 @@ mod tests {
             (f64::NEG_INFINITY, "-Infinity"),
             (2e-7, "2e-7"),
             (1.7976931348623157e308, "1.7976931348623157e+308"),
+            (-42.0, "-42"),
+            (9007199254740992.0, "9007199254740992"),
+            (-9007199254740992.0, "-9007199254740992"),
+            (1152921504606846976.0, "1152921504606847000"),
+            (-123456789012345680000.0, "-123456789012345680000"),
+            (-1.2345678901234567e-6, "-0.0000012345678901234567"),
+            (9.99e-7, "9.99e-7"),
+            (5e-324, "5e-324"),
+            (-1.5e-10, "-1.5e-10"),
+            (1.5e300, "1.5e+300"),
         ];
         for (value, text) in cases {
             assert_eq!(number_text(value), text, "{value}");

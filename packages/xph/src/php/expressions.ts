@@ -7,6 +7,8 @@ import { serializable } from '../literal.js';
 export class PhpExpressions extends Expressions {
 	/** Emitted code whose checked type is a string, which output can escape without the runtime helper. */
 	readonly stringValues = new Set<string>();
+	/** Generated code of number-typed expressions. */
+	readonly numberValues = new Set<string>();
 	override condition(node: ts.Expression): string {
 		if (this.is(node, ts.TypeFlags.BooleanLike)) return this.emit(node);
 		const code = this.emit(node);
@@ -19,6 +21,7 @@ export class PhpExpressions extends Expressions {
 		// Validate every operand before folding, including unreachable branches.
 		const code = this.emitDynamic(n);
 		if (this.is(n, ts.TypeFlags.StringLike)) this.stringValues.add(code);
+		else if (this.is(n, ts.TypeFlags.NumberLike)) this.numberValues.add(code);
 		if (!this.foldConstants) return code;
 		const constant = this.staticValue(n);
 		if (!constant) return code;

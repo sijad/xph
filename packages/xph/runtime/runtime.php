@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Xph;
 
+// Imported, so that PHP compiles the calls directly rather than looking in this namespace first.
+use function array_values, htmlspecialchars, is_array, is_bool, is_callable, is_float, is_int, is_scalar, is_string;
+
 /** JavaScript's undefined. It has no keys, so generated `$value['key'] ?? \Xph\get(...)` falls back to get(). */
 final class Undefined implements \ArrayAccess {
   private static ?self $instance = null;
@@ -107,8 +110,8 @@ function recordRuntimeError(\Throwable $error, string $component, array $locatio
 
 function escape(mixed $value): string {
   if (is_string($value)) return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-  if ($value === null || $value === Undefined::value() || is_bool($value)) return '';
   if (is_int($value) || is_float($value)) return numberText($value);
+  if ($value === null || $value === Undefined::value() || is_bool($value)) return '';
   if (!is_scalar($value)) throw new \InvalidArgumentException('Only scalar values can be escaped');
   return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }

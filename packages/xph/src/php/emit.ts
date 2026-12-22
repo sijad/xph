@@ -75,7 +75,7 @@ export function emitPHP(
 	block: ServerBlock | undefined,
 ): string {
 	const { source, options, debug, result, error } = ctx;
-	const { staticValues, stringValues } = expressions;
+	const { staticValues, stringValues, numberValues } = expressions;
 	const textAttributeKinds = new Set<number>([AttributeKind.Text, AttributeKind.AriaData]);
 	// Unchecked props can still hold other values, so string-typed output keeps the helper as a fallback.
 	const escapeString = (code: string, wrap: (escaped: string) => string, fallback: string) =>
@@ -365,6 +365,12 @@ export function emitPHP(
 					else if (stringValues.has(n.code))
 						append(
 							`echo ${escapeString(n.code, (escaped) => escaped, '\\Xph\\escape($__xph_value)')};\n`,
+							n,
+						);
+					else if (numberValues.has(n.code))
+						// Integers up to 2^53 print as JavaScript does; the helper formats the rest.
+						append(
+							`echo (\\is_int($__xph_value = ${n.code}) && $__xph_value <= 9007199254740992 && $__xph_value >= -9007199254740992 ? $__xph_value : \\Xph\\escape($__xph_value));\n`,
 							n,
 						);
 					else append(`echo \\Xph\\escape(${n.code});\n`, n);

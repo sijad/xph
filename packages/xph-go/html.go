@@ -64,60 +64,42 @@ func Escape(text string) string {
 	return out.String()
 }
 
+// appendNumber appends JavaScript's Number.prototype.toString().
+func appendNumber(out []byte, value float64) []byte {
+	// Up to 2^53, where integers are exact, digits need no formatting. This covers -0 too.
+	if integer := int64(value); math.Abs(value) <= 1<<53 && float64(integer) == value {
+		return strconv.AppendInt(out, integer, 10)
+	}
+	switch abs := math.Abs(value); {
+	case math.IsNaN(value):
+		return append(out, "NaN"...)
+	case math.IsInf(value, 1):
+		return append(out, "Infinity"...)
+	case math.IsInf(value, -1):
+		return append(out, "-Infinity"...)
+	case abs >= 1e-6 && abs < 1e21:
+		// The shortest digits that round-trip, as JavaScript prints.
+		return strconv.AppendFloat(out, value, 'f', -1, 64)
+	}
+	out = strconv.AppendFloat(out, value, 'e', -1, 64)
+	// Go pads the exponent to two digits, and JavaScript does not.
+	if n := len(out); out[n-2] == '0' && (out[n-3] == '-' || out[n-3] == '+') {
+		out[n-2] = out[n-1]
+		out = out[:n-1]
+	}
+	return out
+}
+
 // NumberText is JavaScript's Number.prototype.toString().
 func NumberText(value float64) string {
-	switch {
-	case math.IsNaN(value):
-		return "NaN"
-	case math.IsInf(value, 1):
-		return "Infinity"
-	case math.IsInf(value, -1):
-		return "-Infinity"
-	case value == 0:
-		return "0"
-	}
-	// The shortest digits that round-trip, as JavaScript prints.
-	formatted := strconv.FormatFloat(math.Abs(value), 'e', -1, 64)
-	mantissa, exponentText, _ := strings.Cut(formatted, "e")
-	digits := strings.Replace(mantissa, ".", "", 1)
-	exponent, _ := strconv.Atoi(exponentText)
-	k := len(digits)
-	n := exponent + 1
-	var text strings.Builder
-	if value < 0 {
-		text.WriteByte('-')
-	}
-	switch {
-	case k <= n && n <= 21:
-		text.WriteString(digits)
-		text.WriteString(strings.Repeat("0", n-k))
-	case 0 < n && n <= 21:
-		text.WriteString(digits[:n])
-		text.WriteByte('.')
-		text.WriteString(digits[n:])
-	case -6 < n && n <= 0:
-		text.WriteString("0.")
-		text.WriteString(strings.Repeat("0", -n))
-		text.WriteString(digits)
-	default:
-		text.WriteString(digits[:1])
-		if k > 1 {
-			text.WriteByte('.')
-			text.WriteString(digits[1:])
-		}
-		text.WriteByte('e')
-		if n > 0 {
-			text.WriteByte('+')
-		} else {
-			text.WriteByte('-')
-		}
-		e := n - 1
-		if e < 0 {
-			e = -e
-		}
-		text.WriteString(strconv.Itoa(e))
-	}
-	return text.String()
+	var buffer [32]byte
+	return string(appendNumber(buffer[:0], value))
+}
+
+// numberInto appends a number to out without an intermediate string.
+func numberInto(out *strings.Builder, value float64) {
+	var buffer [32]byte
+	out.Write(appendNumber(buffer[:0], value))
 }
 
 func isAlpha(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
@@ -469,7 +451,7 @@ func (o *Out) Text(value any) {
 	case kStr:
 		escapeInto(&o.buffer, s.s)
 	case kNum:
-		o.buffer.WriteString(NumberText(s.n))
+		numberInto(&o.buffer, s.n)
 	}
 }
 
@@ -483,7 +465,7 @@ func (o *Out) HTML(value any) {
 	case kStr:
 		o.buffer.WriteString(s.s)
 	case kNum:
-		o.buffer.WriteString(NumberText(s.n))
+		numberInto(&o.buffer, s.n)
 	case kBool:
 		if s.b {
 			o.buffer.WriteByte('1')
