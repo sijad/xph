@@ -62,11 +62,15 @@ const builds = {
 		await bundle(cwd);
 	},
 };
-/** Builds the Workers for production. */
-export async function buildWorkers() {
-	// Astro and the Cloudflare tools have their own package.json: nothing else here needs them.
+/** Installs Astro and the Cloudflare tools, which have their own package.json. */
+export async function installTools() {
 	if (!existsSync(join(directory, 'node_modules')))
 		await run('npm', ['ci', '--no-audit', '--no-fund'], directory);
+}
+
+/** Builds the Workers for production. */
+export async function buildWorkers() {
+	await installTools();
 	console.log('Building the Workers…');
 	await Promise.all(Object.entries(builds).map(([name, build]) => build(join(directory, name))));
 }

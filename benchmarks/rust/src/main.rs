@@ -2,14 +2,16 @@
 //! Laravel for Rust's default HTML views, and Inertia for Rust rendering through the
 //! Inertia SSR server. Run by `../run.mjs`, which prints the results.
 //!
-//! Usage: `xph-bench <fixtures.json> <ssr url> <iterations> <samples> <renders>`
+//! It times one engine, so that none affects another.
+//!
+//! Usage: `xph-bench <xph|minijinja|inertia> <fixtures.json> <ssr url> <warmup ms> <iterations> <samples> <renders>`
 
 mod views;
 
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use http::{HeaderMap, Method, Uri};
 use inertia::{Config, Inertia, Request, ssr::HttpGateway};
@@ -96,6 +98,17 @@ fn measure(count: usize, mut operation: impl FnMut()) -> f64 {
     start.elapsed().as_secs_f64() * 1e6 / count as f64
 }
 
+/// Warms an operation up, then measures it `samples` times.
+fn sample(warmup: Duration, samples: usize, count: usize, mut operation: impl FnMut()) -> Vec<f64> {
+    let start = Instant::now();
+    while start.elapsed() < warmup {
+        operation();
+    }
+    (0..samples)
+        .map(|_| measure(count, &mut operation))
+        .collect()
+}
+
 async fn measure_async<F: Future<Output = String>>(count: usize, operation: impl Fn() -> F) -> f64 {
     let start = Instant::now();
     for _ in 0..count {
@@ -118,77 +131,98 @@ fn inertia_app(document: &str) -> String {
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let [_, fixtures, ssr, iterations, samples, renders] = args.as_slice() else {
-        panic!("usage: xph-bench <fixtures.json> <ssr url> <iterations> <samples> <renders>");
+    let [
+        _,
+        engine,
+        fixtures,
+        ssr,
+        warmup,
+        iterations,
+        samples,
+        renders,
+    ] = args.as_slice()
+    else {
+        panic!(
+            "usage: xph-bench <engine> <fixtures.json> <ssr url> <warmup ms> <iterations> <samples> <renders>"
+        );
     };
     let count = |value: &str| value.parse::<usize>().expect("a positive count");
+    let warmup = Duration::from_millis(count(warmup) as u64);
     let (iterations, samples, renders) = (count(iterations), count(samples), count(renders));
     let fixtures: Vec<serde_json::Value> =
         serde_json::from_str(&std::fs::read_to_string(fixtures).expect("fixtures"))
             .expect("fixtures JSON");
 
-    let config = Arc::new(Config::new().ssr(HttpGateway::new().url(ssr.as_str()).watch(false)));
-    let request = || Request::new(Method::GET, &Uri::from_static("/"), HeaderMap::new());
-
     let mut results = BTreeMap::new();
     for fixture in &fixtures {
         let name = fixture["name"].as_str().expect("a fixture name");
         let data = &fixture["data"];
-        let source = fixture["jinja"].as_str().expect("a MiniJinja template");
-
-        let xph = xph_renderer(name, data);
-        let mut templates = environment();
-        templates
-            .add_template_owned(name.to_owned(), source.to_owned())
-            .expect("a valid template");
-        let template = templates.get_template(name).expect("the template");
-        let context = Value::from_serialize(data);
-        let minijinja = || template.render(&context).expect("MiniJinja render");
-        let compiler = environment();
-        let compile = || {
-            compiler
-                .template_from_str(source)
-                .expect("a valid template");
+        let (html, compile_times, render_times) = match engine.as_str() {
+            "xph" => {
+                let render = xph_renderer(name, data);
+                let html = render();
+                (
+                    html,
+                    Vec::new(),
+                    sample(warmup, samples, renders, || drop(render())),
+                )
+            }
+            "minijinja" => {
+                let source = fixture["jinja"].as_str().expect("a MiniJinja template");
+                let mut templates = environment();
+                templates
+                    .add_template_owned(name.to_owned(), source.to_owned())
+                    .expect("a valid template");
+                let template = templates.get_template(name).expect("the template");
+                let context = Value::from_serialize(data);
+                let render = || template.render(&context).expect("MiniJinja render");
+                let compiler = environment();
+                let compile = || {
+                    compiler
+                        .template_from_str(source)
+                        .expect("a valid template");
+                };
+                let html = render();
+                let compile_times = sample(warmup, samples, iterations, compile);
+                (
+                    html,
+                    compile_times,
+                    sample(warmup, samples, renders, || drop(render())),
+                )
+            }
+            "inertia" => {
+                let gateway = HttpGateway::new().url(ssr.as_str()).watch(false);
+                let config = Arc::new(Config::new().ssr(gateway));
+                let request =
+                    || Request::new(Method::GET, &Uri::from_static("/"), HeaderMap::new());
+                let render = || async {
+                    let response = Inertia::new(config.clone(), request())
+                        .render(name, data)
+                        .into_http()
+                        .await;
+                    assert!(
+                        response.status().is_success(),
+                        "Inertia responded {}",
+                        response.status()
+                    );
+                    inertia_app(response.body())
+                };
+                let html = render().await;
+                let start = Instant::now();
+                while start.elapsed() < warmup {
+                    render().await;
+                }
+                let mut times = Vec::new();
+                for _ in 0..samples {
+                    times.push(measure_async(renders, render).await);
+                }
+                (html, Vec::new(), times)
+            }
+            _ => panic!("unknown engine {engine}"),
         };
-        let inertia = || async {
-            let response = Inertia::new(config.clone(), request())
-                .render(name, data)
-                .into_http()
-                .await;
-            assert!(
-                response.status().is_success(),
-                "Inertia responded {}",
-                response.status()
-            );
-            inertia_app(response.body())
-        };
-
-        let html = json!({ "xph": xph(), "minijinja": minijinja(), "inertia": inertia().await });
-        for _ in 0..10 {
-            xph();
-            minijinja();
-            compile();
-            inertia().await;
-        }
-        let (mut xph_times, mut minijinja_times, mut compile_times, mut inertia_times) =
-            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for _ in 0..samples {
-            compile_times.push(measure(iterations, compile));
-            xph_times.push(measure(renders, || {
-                xph();
-            }));
-            minijinja_times.push(measure(renders, || {
-                minijinja();
-            }));
-            inertia_times.push(measure_async(renders, inertia).await);
-        }
         results.insert(
             name.to_owned(),
-            json!({
-                "html": html,
-                "compile": { "minijinja": compile_times },
-                "render": { "xph": xph_times, "minijinja": minijinja_times, "inertia": inertia_times },
-            }),
+            json!({ "html": html, "compile": compile_times, "render": render_times }),
         );
     }
     println!("{}", json!(results));

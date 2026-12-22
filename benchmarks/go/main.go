@@ -2,7 +2,9 @@
 // behind Laravel Go's views, and Laravel Go's Inertia adapter rendering through the Inertia
 // SSR server. Run by ../run.mjs, which prints the results.
 //
-// Usage: xph-bench <fixtures.json> <ssr url> <iterations> <samples> <renders>
+// It times one engine, so that none affects another.
+//
+// Usage: xph-bench <xph|template|inertia> <fixtures.json> <ssr url> <warmup ms> <iterations> <samples> <renders>
 package main
 
 import (
@@ -79,6 +81,13 @@ func measure(count int, operation func()) float64 {
 	return float64(time.Since(start).Nanoseconds()) / 1e3 / float64(count)
 }
 
+// warm runs an operation for a while, so that it is measured at its usual speed.
+func warm(duration time.Duration, operation func()) {
+	for start := time.Now(); time.Since(start) < duration; {
+		operation()
+	}
+}
+
 // inertiaApp is a Laravel Go application whose web routes render each fixture's page with
 // Inertia, server-side rendered by the SSR server at ssr. Only Inertia's middleware runs, and
 // the root view puts the page's head and body in a document, like the starter's app.html.
@@ -141,8 +150,8 @@ func inertiaPage(document string) string {
 }
 
 func main() {
-	if len(os.Args) != 6 {
-		panic("usage: xph-bench <fixtures.json> <ssr url> <iterations> <samples> <renders>")
+	if len(os.Args) != 8 {
+		panic("usage: xph-bench <engine> <fixtures.json> <ssr url> <warmup ms> <iterations> <samples> <renders>")
 	}
 	count := func(value string) int {
 		n, err := strconv.Atoi(value)
@@ -151,8 +160,9 @@ func main() {
 		}
 		return n
 	}
-	iterations, samples, renders := count(os.Args[3]), count(os.Args[4]), count(os.Args[5])
-	source, err := os.ReadFile(os.Args[1])
+	warmup := time.Duration(count(os.Args[4])) * time.Millisecond
+	iterations, samples, renders := count(os.Args[5]), count(os.Args[6]), count(os.Args[7])
+	source, err := os.ReadFile(os.Args[2])
 	if err != nil {
 		panic(err)
 	}
@@ -161,60 +171,67 @@ func main() {
 		panic(err)
 	}
 
-	app := inertiaApp(os.Args[2], fixtures)
-	defer app.Close()
+	engine := os.Args[1]
+	var app *laravel.App
+	if engine == "inertia" {
+		app = inertiaApp(os.Args[3], fixtures)
+		defer app.Close()
+	}
 
 	results := map[string]any{}
 	for _, f := range fixtures {
-		xphRender, props := renderer(f.Name, f.Data)
-		compile := func() *template.Template {
-			return template.Must(template.New(f.Name).Parse(f.Template))
-		}
-		tmpl := compile()
-		var buffer bytes.Buffer
-		goTemplate := func() string {
-			buffer.Reset()
-			if err := tmpl.Execute(&buffer, props); err != nil {
-				panic(err)
+		var render func() string
+		var compile func()
+		switch engine {
+		case "xph":
+			render, _ = renderer(f.Name, f.Data)
+		case "template":
+			_, props := renderer(f.Name, f.Data)
+			parse := func() *template.Template {
+				return template.Must(template.New(f.Name).Parse(f.Template))
 			}
-			return buffer.String()
+			compile = func() { parse() }
+			tmpl := parse()
+			var buffer bytes.Buffer
+			render = func() string {
+				buffer.Reset()
+				if err := tmpl.Execute(&buffer, props); err != nil {
+					panic(err)
+				}
+				return buffer.String()
+			}
+		case "inertia":
+			render = func() string {
+				response := httptest.NewRecorder()
+				app.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/"+f.Name, nil))
+				if response.Code != http.StatusOK {
+					panic(fmt.Sprintf("Inertia responded %d: %s", response.Code, response.Body))
+				}
+				return response.Body.String()
+			}
+		default:
+			panic("unknown engine " + engine)
 		}
 
-		inertiaRender := func() string {
-			response := httptest.NewRecorder()
-			app.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/"+f.Name, nil))
-			if response.Code != http.StatusOK {
-				panic(fmt.Sprintf("Inertia responded %d: %s", response.Code, response.Body))
-			}
-			return response.Body.String()
+		html := render()
+		if engine == "inertia" {
+			html = inertiaPage(html)
 		}
-
-		html := map[string]string{
-			"xph":      xphRender(),
-			"template": goTemplate(),
-			"inertia":  inertiaPage(inertiaRender()),
+		warm(warmup, func() { render() })
+		if compile != nil {
+			warm(warmup, compile)
 		}
-		for range 10 {
-			xphRender()
-			goTemplate()
-			compile()
-			inertiaRender()
-		}
-		var xphTimes, templateTimes, compileTimes, inertiaTimes []float64
+		var renderTimes, compileTimes []float64
 		for range samples {
-			compileTimes = append(compileTimes, measure(iterations, func() { compile() }))
-			xphTimes = append(xphTimes, measure(renders, func() { xphRender() }))
-			templateTimes = append(templateTimes, measure(renders, func() { goTemplate() }))
-			inertiaTimes = append(inertiaTimes, measure(renders, func() { inertiaRender() }))
+			if compile != nil {
+				compileTimes = append(compileTimes, measure(iterations, compile))
+			}
+			renderTimes = append(renderTimes, measure(renders, func() { render() }))
 		}
 		results[f.Name] = map[string]any{
 			"html":    html,
-			"compile": map[string]any{"template": compileTimes},
-			"render": map[string]any{
-				"xph":      xphTimes,
-				"template": templateTimes,
-				"inertia":  inertiaTimes,
-			},
+			"compile": compileTimes,
+			"render":  renderTimes,
 		}
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(results); err != nil {

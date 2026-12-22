@@ -36,6 +36,7 @@ const stacks = [
 		engines: [
 			['xph', 'xph-js'],
 			['React SSR', 'react'],
+			['Astro', 'astro'],
 		],
 	},
 ];
@@ -85,7 +86,7 @@ export function renderBenchmarks(results, cloudflareResults) {
 		php: `PHP ${environment.php} · Blade ${environment.blade} · Twig ${environment.twig} · React ${environment.react}`,
 		rust: `Rust ${environment.rustc} · MiniJinja ${environment.minijinja} · inertia-laravel-rust ${environment.inertiaRust}`,
 		go: `Go ${environment.go} · Laravel Go ${environment.laravelGo}`,
-		js: `Node ${environment.node} · React ${environment.react}`,
+		js: `Node ${environment.node} · React ${environment.react} · Astro ${environment.astro}`,
 	};
 	const panels = stacks.map(({ target, engines }) => {
 		const rows = engines

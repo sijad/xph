@@ -5,11 +5,11 @@ import { tmpdir, cpus } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { format } from 'prettier';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { performance } from 'node:perf_hooks';
 import { build as bundle } from 'rolldown';
-import { transform } from 'oxc-transform';
-import { build as buildXph, compile } from '../packages/xph/dist/index.js';
+import { build as buildXph } from '../packages/xph/dist/index.js';
 import { phpLiteral } from '../packages/xph/dist/contracts.js';
+import { compiler } from './compilers.mjs';
+import { directory as astroRoot, installTools } from './cloudflare-shared.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 await access(join(root, 'vendor/autoload.php')).catch(() => {
@@ -19,11 +19,16 @@ const version = async (path) =>
 	JSON.parse(await readFile(new URL(path, import.meta.url), 'utf8')).version;
 const xphVersion = await version('../packages/xph/package.json');
 const inertiaVersion = await version('../node_modules/@inertiajs/react/package.json');
+// Astro is the one that the Cloudflare benchmark installs.
+await installTools();
+const astroVersion = await version('./cloudflare/node_modules/astro/package.json');
 const reactVersion = await version('../node_modules/react/package.json');
 const iterations = Number(process.env.BENCH_ITERATIONS ?? 100);
 const samples = Number(process.env.BENCH_SAMPLES ?? 7);
 const renders = Number(process.env.BENCH_RENDERS ?? 1000);
-for (const value of [iterations, samples, renders]) {
+// Milliseconds: long enough for just-in-time compilers and the CPU to reach full speed.
+const warmup = Number(process.env.BENCH_WARMUP ?? 300);
+for (const value of [iterations, samples, renders, warmup]) {
 	if (!Number.isSafeInteger(value) || value < 1)
 		throw new Error('Benchmark counts must be positive integers');
 }
@@ -113,6 +118,10 @@ const fixtures = [
 		},
 	},
 ];
+// Astro's templates are xph's, with the props read from `Astro.props`.
+for (const fixture of fixtures)
+	fixture.astro =
+		'---\nconst props = Astro.props;\n---\n' + fixture.xph.replace(/^---\n[\s\S]*?\n---\n/, '');
 // MiniJinja reads the Twig templates, except that it spells `elseif` as `elif`.
 for (const fixture of fixtures) fixture.jinja ??= fixture.twig.replaceAll('{% elseif ', '{% elif ');
 const cargo = process.env.CARGO ?? 'cargo';
@@ -137,39 +146,40 @@ const freePort = () =>
 		});
 		server.on('error', fail);
 	});
-/** Inertia's SSR server, shared by the PHP, Rust and Go benchmarks. */
-let ssrServer;
 const directory = await mkdtemp(join(tmpdir(), 'xph-template-bench-'));
-const measure = async (operation, count) => {
-	const start = performance.now();
-	for (let i = 0; i < count; i++) await operation();
-	return ((performance.now() - start) * 1000) / count;
-};
 const median = (values) => {
 	const sorted = [...values].sort((a, b) => a - b);
 	const middle = Math.floor(sorted.length / 2);
 	return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 };
 try {
-	const manifest = {};
+	const fixturesFile = join(directory, 'fixtures.json');
+	await writeFile(fixturesFile, JSON.stringify(fixtures));
+	// Engines that share a process can slow each other down: loading Astro does it to every
+	// other JavaScript. So every compiler and every engine is timed in a process of its own.
+	const timed = (command, args) =>
+		JSON.parse(
+			execFileSync(command, args.map(String), {
+				cwd: directory,
+				encoding: 'utf8',
+				maxBuffer: 10 * 1024 * 1024,
+			}),
+		);
 	const compilation = {};
-	const rustCompilation = {};
-	const goCompilation = {};
-	const jsCompilation = {};
+	for (const engine of ['php', 'rust', 'go', 'js', 'jsx', 'astro'])
+		compilation[engine] = timed(process.execPath, [
+			join(root, 'compile.mjs'),
+			engine,
+			fixturesFile,
+			warmup,
+			iterations,
+			samples,
+		]);
+	const manifest = {};
+	const compilePHP = await compiler('php');
+	const compileAstro = await compiler('astro');
 	for (const fixture of fixtures) {
-		const options = {
-			target: 'php',
-			debug: false,
-			filename: resolve(directory, `${fixture.name}.xph`),
-		};
-		const compileChecked = async () => {
-			const result = await compile(fixture.xph, options);
-			if (result.diagnostics.some((d) => d.severity === 'error'))
-				throw new Error(JSON.stringify(result.diagnostics));
-			return result;
-		};
-		const result = await compileChecked();
-		await writeFile(join(directory, `${fixture.name}.php`), result.php);
+		await writeFile(join(directory, `${fixture.name}.php`), (await compilePHP(fixture)).php);
 		await writeFile(join(directory, `${fixture.name}.blade.php`), fixture.blade);
 		await writeFile(join(directory, `${fixture.name}.html.twig`), fixture.twig);
 		manifest[fixture.name] = {
@@ -177,46 +187,6 @@ try {
 			assets: [],
 			dependencies: [],
 		};
-		for (let i = 0; i < 10; i++) await compileChecked();
-		const times = [];
-		for (let s = 0; s < samples; s++) {
-			const start = performance.now();
-			for (let i = 0; i < iterations; i++) await compileChecked();
-			times.push(((performance.now() - start) * 1000) / iterations);
-		}
-		compilation[fixture.name] = times;
-		// The Rust target: xph's code generation only; rustc compiles once per build.
-		const rustOptions = { ...options, target: 'rust' };
-		const compileRust = async () => {
-			const result = await compile(fixture.xph, rustOptions);
-			if (result.diagnostics.some((d) => d.severity === 'error'))
-				throw new Error(JSON.stringify(result.diagnostics));
-		};
-		for (let i = 0; i < 10; i++) await compileRust();
-		const rustTimes = [];
-		for (let s = 0; s < samples; s++) rustTimes.push(await measure(compileRust, iterations));
-		rustCompilation[fixture.name] = rustTimes;
-		// The Go target: xph's code generation only; the Go compiler builds it once per build.
-		const goOptions = { ...options, target: 'go' };
-		const compileGo = async () => {
-			const result = await compile(fixture.xph, goOptions);
-			if (result.diagnostics.some((d) => d.severity === 'error'))
-				throw new Error(JSON.stringify(result.diagnostics));
-		};
-		for (let i = 0; i < 10; i++) await compileGo();
-		const goTimes = [];
-		for (let s = 0; s < samples; s++) goTimes.push(await measure(compileGo, iterations));
-		goCompilation[fixture.name] = goTimes;
-		const jsOptions = { ...options, target: 'js' };
-		const compileJS = async () => {
-			const result = await compile(fixture.xph, jsOptions);
-			if (result.diagnostics.some((d) => d.severity === 'error'))
-				throw new Error(JSON.stringify(result.diagnostics));
-		};
-		for (let i = 0; i < 10; i++) await compileJS();
-		const jsTimes = [];
-		for (let s = 0; s < samples; s++) jsTimes.push(await measure(compileJS, iterations));
-		jsCompilation[fixture.name] = jsTimes;
 	}
 	// Inertia: one SSR bundle of every page, built once as an SSR server would be.
 	const workspace = resolve(root, '..');
@@ -245,11 +215,27 @@ ${fixtures.map((f, i) => `import Page${i} from ${JSON.stringify(join(directory, 
 const pages = { ${fixtures.map((f, i) => `${JSON.stringify(f.name)}: Page${i}`).join(', ')} };
 export const render = (name, props) => renderToString(createElement(pages[name], props));`,
 	);
-	const bundleReact = (input, file) =>
+	const astroFile = join(directory, 'astro-ssr.mjs');
+	const astroEntry = join(directory, 'astro-entry.js');
+	for (const fixture of fixtures)
+		await writeFile(join(directory, `${fixture.name}.astro.js`), compileAstro(fixture).code);
+	await writeFile(
+		astroEntry,
+		`import { createRenderer } from '@astrojs/runtime/render';
+${fixtures.map((f, i) => `import Page${i} from ${JSON.stringify(join(directory, `${f.name}.astro.js`))};`).join('\n')}
+const pages = { ${fixtures.map((f, i) => `${JSON.stringify(f.name)}: Page${i}`).join(', ')} };
+const renderer = createRenderer();
+const request = new Request('http://localhost/');
+export const render = (name, props) =>
+	renderer.renderToString(pages[name], { props, request, partial: true });`,
+	);
+	const bundlePages = (input, file) =>
 		bundle({
 			input,
 			// The fixtures live in a temporary directory; packages come from the workspace.
-			resolve: { modules: ['node_modules', join(workspace, 'node_modules')] },
+			resolve: {
+				modules: ['node_modules', join(workspace, 'node_modules'), join(astroRoot, 'node_modules')],
+			},
 			platform: 'node',
 			transform: {
 				jsx: { runtime: 'automatic' },
@@ -259,37 +245,45 @@ export const render = (name, props) => renderToString(createElement(pages[name],
 			// Rolldown gives bundled CommonJS (react-dom/server) a `require` for Node built-ins.
 			output: { file, format: 'esm', codeSplitting: false },
 		});
-	await bundleReact(ssrEntry, ssrFile);
-	await bundleReact(reactEntry, reactFile);
-	// Inertia's compilation is the JSX transform. Its rendering is timed from PHP, Rust and Go,
-	// each posting pages to the SSR server as Laravel, Laravel for Rust and Laravel Go do.
-	const inertiaCompilation = {};
-	for (const fixture of fixtures) {
-		const compileJSX = () =>
-			transform(fixture.name + '.jsx', fixture.react, {
-				jsx: { runtime: 'automatic' },
-			});
-		for (let i = 0; i < 10; i++) await compileJSX();
-		const compileTimes = [];
-		for (let s = 0; s < samples; s++) compileTimes.push(await measure(compileJSX, iterations));
-		inertiaCompilation[fixture.name] = compileTimes;
-	}
-	const ssrPort = await freePort();
-	ssrServer = spawn(
-		process.execPath,
-		[
-			'--input-type=module',
-			'-e',
-			`const ssr = await import(${JSON.stringify(pathToFileURL(ssrFile).href)}); ssr.createServer(ssr.render, { port: ${ssrPort}, host: '127.0.0.1' });`,
-		],
-		{ stdio: 'ignore' },
-	);
-	const ssrURL = `http://127.0.0.1:${ssrPort}`;
-	for (let attempt = 0; ; attempt++) {
-		if ((await fetch(`${ssrURL}/health`).catch(() => undefined))?.ok) break;
-		if (attempt === 100) throw new Error('The Inertia SSR server did not start');
-		await new Promise((done) => setTimeout(done, 50));
-	}
+	await bundlePages(ssrEntry, ssrFile);
+	await bundlePages(reactEntry, reactFile);
+	await bundlePages(astroEntry, astroFile);
+	// Inertia's rendering is timed from PHP, Rust and Go, each posting pages to the SSR server as
+	// Laravel, Laravel for Rust and Laravel Go do. Each gets a new server, so that none finds it
+	// warmed up by another.
+	const withSSR = async (run) => {
+		const port = await freePort();
+		const url = `http://127.0.0.1:${port}`;
+		const server = spawn(
+			process.execPath,
+			[
+				'--input-type=module',
+				'-e',
+				`const ssr = await import(${JSON.stringify(pathToFileURL(ssrFile).href)}); ssr.createServer(ssr.render, { port: ${port}, host: '127.0.0.1' });`,
+			],
+			{ stdio: 'ignore' },
+		);
+		try {
+			for (let attempt = 0; ; attempt++) {
+				if ((await fetch(`${url}/health`).catch(() => undefined))?.ok) break;
+				if (attempt === 100) throw new Error('The Inertia SSR server did not start');
+				await new Promise((done) => setTimeout(done, 50));
+			}
+			return run(url);
+		} finally {
+			server.kill();
+		}
+	};
+	/** Runs a benchmark program once for each engine. */
+	const renderEach = async (engines, command, args = []) => {
+		const results = {};
+		for (const engine of engines) {
+			const run = (url) =>
+				timed(command, [...args, engine, fixturesFile, url, warmup, iterations, samples, renders]);
+			results[engine] = engine === 'inertia' ? await withSSR(run) : run('-');
+		}
+		return results;
+	};
 	// Rust: build the fixtures with the Rust target into the benchmark crate and run it.
 	await mkdir(join(directory, 'rust'));
 	for (const fixture of fixtures)
@@ -307,22 +301,9 @@ export const render = (name, props) => renderToString(createElement(pages[name],
 		cwd: rustCrate,
 		stdio: 'inherit',
 	});
-	await writeFile(
-		join(directory, 'rust-fixtures.json'),
-		JSON.stringify(fixtures.map(({ name, data, jinja }) => ({ name, data, jinja }))),
-	);
-	const rust = JSON.parse(
-		execFileSync(
-			join(rustCrate, 'target', 'release', 'xph-bench'),
-			[
-				join(directory, 'rust-fixtures.json'),
-				ssrURL,
-				String(iterations),
-				String(samples),
-				String(renders),
-			],
-			{ encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 },
-		),
+	const rust = await renderEach(
+		['xph', 'minijinja', 'inertia'],
+		join(rustCrate, 'target', 'release', 'xph-bench'),
 	);
 	// Go: build the fixtures with the Go target into the benchmark module and run it.
 	await mkdir(join(directory, 'go'));
@@ -342,24 +323,8 @@ export const render = (name, props) => renderToString(createElement(pages[name],
 		cwd: goModule,
 		stdio: 'inherit',
 	});
-	await writeFile(
-		join(directory, 'go-fixtures.json'),
-		JSON.stringify(fixtures.map(({ name, data, gotmpl }) => ({ name, data, gotmpl }))),
-	);
-	const goResults = JSON.parse(
-		execFileSync(
-			goBinary,
-			[
-				join(directory, 'go-fixtures.json'),
-				ssrURL,
-				String(iterations),
-				String(samples),
-				String(renders),
-			],
-			{ encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 },
-		),
-	);
-	// JavaScript: build the fixtures with the JavaScript target and render them in a fresh process.
+	const goResults = await renderEach(['xph', 'template', 'inertia'], goBinary);
+	// JavaScript: build the fixtures with the JavaScript target and render them.
 	await mkdir(join(directory, 'js'));
 	for (const fixture of fixtures)
 		await writeFile(join(directory, 'js', `${fixture.name}.xph`), fixture.xph);
@@ -374,24 +339,21 @@ export const render = (name, props) => renderToString(createElement(pages[name],
 	});
 	if (jsBuild.diagnostics.some((d) => d.severity === 'error'))
 		throw new Error(JSON.stringify(jsBuild.diagnostics));
-	await writeFile(
-		join(directory, 'js-fixtures.json'),
-		JSON.stringify(fixtures.map(({ name, data }) => ({ name, data }))),
-	);
-	const js = JSON.parse(
-		execFileSync(
-			process.execPath,
-			[
-				join(root, 'js.mjs'),
-				join(directory, 'js-views'),
-				reactFile,
-				join(directory, 'js-fixtures.json'),
-				String(samples),
-				String(renders),
-			],
-			{ encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 },
-		),
-	);
+	const js = {};
+	for (const [engine, path] of [
+		['xph', join(directory, 'js-views')],
+		['react', reactFile],
+		['astro', astroFile],
+	])
+		js[engine] = timed(process.execPath, [
+			join(root, 'js.mjs'),
+			engine,
+			path,
+			fixturesFile,
+			warmup,
+			samples,
+			renders,
+		]);
 	const lock = await readFile(join(rustCrate, 'Cargo.lock'), 'utf8');
 	const crateVersion = (crate) =>
 		lock.match(new RegExp(`name = "${crate}"\\nversion = "([^"]+)"`))?.[1];
@@ -407,95 +369,101 @@ export const render = (name, props) => renderToString(createElement(pages[name],
 			}) +
 			';\n',
 	);
-	await writeFile(join(directory, 'fixtures.json'), JSON.stringify(fixtures));
-	const php = JSON.parse(
-		execFileSync(
-			process.env.PHP ?? 'php',
-			[
-				'-d',
-				'opcache.enable_cli=1',
-				'-d',
-				'opcache.file_update_protection=0',
-				join(root, 'run.php'),
-				directory,
-				ssrURL,
-				String(iterations),
-				String(samples),
-				String(renders),
-			],
-			{ encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 },
-		),
-	);
+	const php = await renderEach(['xph', 'blade', 'twig', 'inertia'], process.env.PHP ?? 'php', [
+		'-d',
+		'opcache.enable_cli=1',
+		'-d',
+		'opcache.file_update_protection=0',
+		join(root, 'run.php'),
+		directory,
+	]);
 	const results = {
 		environment: {
 			node: process.version,
 			xph: xphVersion,
 			inertia: inertiaVersion,
 			react: reactVersion,
+			astro: astroVersion,
 			rustc: execFileSync('rustc', ['--version'], { encoding: 'utf8' }).split(' ')[1],
 			minijinja: crateVersion('minijinja'),
 			inertiaRust: crateVersion('inertia-laravel-rust'),
 			go: execFileSync(go, ['env', 'GOVERSION'], { encoding: 'utf8' }).trim().replace(/^go/, ''),
 			laravelGo,
 			cpu: cpus()[0]?.model,
-			...php.environment,
+			...php.blade.environment,
 		},
 		settings: {
 			iterations,
 			samples,
 			renders,
-			warmup: 10,
+			warmupMs: warmup,
 			debug: false,
 			phpCheck: false,
 		},
 		fixtures: fixtures.map((f) => ({
 			name: f.name,
-			bytes: php.results[f.name].bytes,
+			bytes: Buffer.byteLength(php.blade.results[f.name].html),
 			compile: {
-				xph: compilation[f.name],
-				...php.results[f.name].compile,
-				inertia: inertiaCompilation[f.name],
-				'xph-rust': rustCompilation[f.name],
-				minijinja: rust[f.name].compile.minijinja,
-				'xph-go': goCompilation[f.name],
-				'go-template': goResults[f.name].compile.template,
-				'xph-js': jsCompilation[f.name],
-				react: inertiaCompilation[f.name],
+				xph: compilation.php[f.name],
+				blade: php.blade.results[f.name].compile,
+				twig: php.twig.results[f.name].compile,
+				inertia: compilation.jsx[f.name],
+				'xph-rust': compilation.rust[f.name],
+				minijinja: rust.minijinja[f.name].compile,
+				'xph-go': compilation.go[f.name],
+				'go-template': goResults.template[f.name].compile,
+				'xph-js': compilation.js[f.name],
+				react: compilation.jsx[f.name],
+				astro: compilation.astro[f.name],
 			},
 			render: {
-				...php.results[f.name].render,
-				'xph-rust': rust[f.name].render.xph,
-				minijinja: rust[f.name].render.minijinja,
-				'inertia-rust': rust[f.name].render.inertia,
-				'xph-go': goResults[f.name].render.xph,
-				'go-template': goResults[f.name].render.template,
-				'inertia-go': goResults[f.name].render.inertia,
-				'xph-js': js[f.name].render.xph,
-				react: js[f.name].render.react,
+				xph: php.xph.results[f.name].render,
+				blade: php.blade.results[f.name].render,
+				twig: php.twig.results[f.name].render,
+				inertia: php.inertia.results[f.name].render,
+				'xph-rust': rust.xph[f.name].render,
+				minijinja: rust.minijinja[f.name].render,
+				'inertia-rust': rust.inertia[f.name].render,
+				'xph-go': goResults.xph[f.name].render,
+				'go-template': goResults.template[f.name].render,
+				'inertia-go': goResults.inertia[f.name].render,
+				'xph-js': js.xph[f.name].render,
+				react: js.react[f.name].render,
+				astro: js.astro[f.name].render,
 			},
 		})),
 	};
 	for (const f of fixtures) {
-		const expected = php.results[f.name].expected;
+		const expected = php.blade.results[f.name].html;
 		const outputs = {
-			inertia: php.results[f.name].html.inertia,
-			'xph-rust': rust[f.name].html.xph.trim(),
-			minijinja: rust[f.name].html.minijinja.trim(),
-			'inertia-rust': rust[f.name].html.inertia.replaceAll('&#x27;', '&#039;'),
-			'xph-go': goResults[f.name].html.xph.trim(),
+			xph: php.xph.results[f.name].html,
+			twig: php.twig.results[f.name].html,
+			inertia: php.inertia.results[f.name].html,
+			'xph-rust': rust.xph[f.name].html.trim(),
+			minijinja: rust.minijinja[f.name].html.trim(),
+			'inertia-rust': rust.inertia[f.name].html.replaceAll('&#x27;', '&#039;'),
+			'xph-go': goResults.xph[f.name].html.trim(),
 			// html/template writes numeric entities for quotes.
-			'go-template': goResults[f.name].html.template
+			'go-template': goResults.template[f.name].html
 				.replaceAll('&#39;', '&#039;')
 				.replaceAll('&#34;', '&quot;'),
-			'inertia-go': goResults[f.name].html.inertia.replaceAll('&#x27;', '&#039;'),
-			'xph-js': js[f.name].html.xph.trim(),
-			react: js[f.name].html.react.replaceAll('&#x27;', '&#039;'),
+			'inertia-go': goResults.inertia[f.name].html.replaceAll('&#x27;', '&#039;'),
+			'xph-js': js.xph[f.name].html.trim(),
+			react: js.react[f.name].html.replaceAll('&#x27;', '&#039;'),
 		};
 		for (const [engine, actual] of Object.entries(outputs))
 			if (actual !== expected)
 				throw new Error(
 					`Output mismatch: ${f.name} (${engine})\nBlade: ${expected}\nActual: ${actual}`,
 				);
+		// Astro leaves < and > in attributes as they are, which is valid HTML.
+		const brackets = (html) => html.replaceAll('&lt;', '<').replaceAll('&gt;', '>');
+		const astro = js.astro[f.name].html
+			.trim()
+			.replaceAll('&#39;', '&#039;')
+			.replaceAll('&#34;', '&quot;');
+		if (brackets(astro) !== brackets(expected))
+			throw new Error(`Output mismatch: ${f.name} (astro)\nBlade: ${expected}\nActual: ${astro}`);
 	}
 	console.log(JSON.stringify(results.environment));
 	console.log(
@@ -532,6 +500,7 @@ export const render = (name, props) => renderToString(createElement(pages[name],
 			engines: [
 				['xph', 'xph-js'],
 				['React', 'react'],
+				['Astro', 'astro'],
 			],
 		},
 	];
@@ -568,17 +537,17 @@ export const render = (name, props) => renderToString(createElement(pages[name],
 	console.log(tables);
 	const output = resolve(process.env.BENCH_OUTPUT ?? join(root, 'results.json'));
 	const environment = results.environment;
-	const readme = `# xph vs Blade, Twig, MiniJinja, html/template, Inertia and React
+	const readme = `# xph vs Blade, Twig, MiniJinja, html/template, Inertia, React and Astro
 
 Median microseconds per operation; lower is better. Percentages show the fastest engine’s reduction in time relative to each other engine.
 
 ${tables}
 
-${environment.cpu} · PHP ${environment.php} · Node ${environment.node} · Rust ${environment.rustc} · Blade ${environment.blade} · Twig ${environment.twig} · MiniJinja ${environment.minijinja} · Inertia ${environment.inertia} (React ${environment.react}) · inertia-laravel-rust ${environment.inertiaRust} · Go ${environment.go} · Laravel Go ${environment.laravelGo}.
+${environment.cpu} · PHP ${environment.php} · Node ${environment.node} · Rust ${environment.rustc} · Blade ${environment.blade} · Twig ${environment.twig} · MiniJinja ${environment.minijinja} · Inertia ${environment.inertia} (React ${environment.react}) · Astro ${environment.astro} · inertia-laravel-rust ${environment.inertiaRust} · Go ${environment.go} · Laravel Go ${environment.laravelGo}.
 
 [Raw results](<${relative(root, output).split('\\').join('/')}>)
 
-Compilation includes xph's TypeScript checks; rendering uses warm caches and OPcache with debug instrumentation disabled.
+Every engine and compiler is timed in its own process, after ${warmup} ms of warming up, so that none affects another. Compilation includes xph's TypeScript checks; rendering uses warm caches and OPcache with debug instrumentation disabled.
 
 Inertia uses the React adapter with server-side rendering, through Inertia's Node SSR server with React's production build. Its compilation is oxc's JSX transform, without type checks. Its PHP rendering is what \`inertia-laravel\`'s HTTP gateway does for each request: it posts the page JSON to the SSR server over localhost and renders a Blade root view around the result. It uses PHP's curl with a kept-alive connection, which costs less than Laravel's HTTP client, so the timing favors Inertia slightly.
 
@@ -594,10 +563,11 @@ The Go tables are for Laravel Go:
 - html/template is the engine behind Laravel Go's views, rendering the same typed props; Laravel Go's template helpers are not used. Its compilation is parsing the template; escaping is analyzed once, on the first render.
 - Inertia is Laravel Go's \`go.laravel.com/inertia\`, the default for its starter's pages, with server-side rendering turned on (\`INERTIA_SSR=true\`). Each render is a request through a Laravel Go application whose only middleware is Inertia's: it builds the page, posts it to Inertia's Node SSR server for the same React pages over localhost HTTP, and renders an \`html/template\` root view around the result. It has no compilation step of its own.
 
-The JavaScript tables compare code that runs in one Node.js process, without HTTP:
+The JavaScript tables compare rendering inside Node.js, without HTTP:
 
 - xph uses the JavaScript target. Rendering is asynchronous, so each render includes awaiting its promise. Its compilation is xph's code generation with TypeScript checks.
 - React is \`renderToString\` with React's production build, rendering the same pages as Inertia. Its compilation is oxc's JSX transform, without type checks.
+- Astro is \`renderToString\` of Astro's own render API, \`@astrojs/runtime/render\`, which passes the HTML through a \`Response\`; that matters mostly for the small pages. Its compilation is Astro's compiler, without type checks. [Whole Astro sites are compared on Cloudflare Workers](CLOUDFLARE.md).
 
 Every engine's output is checked against Blade's before timing.
 
@@ -613,6 +583,5 @@ Every engine's output is checked against Blade's before timing.
 			await format(readme, { ...formatting, parser: 'markdown' }),
 		);
 } finally {
-	ssrServer?.kill();
 	await rm(directory, { recursive: true, force: true });
 }

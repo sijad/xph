@@ -1,32 +1,26 @@
-// Times the JavaScript target against React's server rendering of the same pages, in one process.
-// Usage: node js.mjs <views directory> <React bundle> <fixtures.json> <samples> <renders>
+// Times the server rendering of one JavaScript engine: the JavaScript target, React or Astro.
+// Usage: node js.mjs <xph|react|astro> <views directory or bundle> <fixtures.json> <warmup ms> <samples> <renders>
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
 
-const [views, reactFile, fixturesFile, samples, renders] = process.argv.slice(2);
+const [engine, path, fixturesFile, warmup, samples, renders] = process.argv.slice(2);
 const load = (file) => import(pathToFileURL(file).href);
-const react = await load(reactFile);
+const bundle = engine === 'xph' ? undefined : await load(path);
 const results = {};
 for (const { name, data } of JSON.parse(await readFile(fixturesFile, 'utf8'))) {
-	const { default: component } = await load(join(views, 'components', `${name}.js`));
-	const engines = {
-		// Rendering with xph is asynchronous, so its time includes the promise.
-		xph: () => component.render(data),
-		react: () => react.render(name, data),
-	};
-	const render = {};
-	const html = {};
-	for (const [engine, operation] of Object.entries(engines)) {
-		html[engine] = await operation();
+	const component =
+		engine === 'xph' ? (await load(join(path, 'components', `${name}.js`))).default : undefined;
+	// Rendering with xph and Astro is asynchronous, so their times include the promise.
+	const operation = component ? () => component.render(data) : () => bundle.render(name, data);
+	const html = await operation();
+	for (const end = performance.now() + Number(warmup); performance.now() < end;) await operation();
+	const render = [];
+	for (let sample = 0; sample < Number(samples); sample++) {
+		const start = performance.now();
 		for (let i = 0; i < Number(renders); i++) await operation();
-		render[engine] = [];
-		for (let sample = 0; sample < Number(samples); sample++) {
-			const start = performance.now();
-			for (let i = 0; i < Number(renders); i++) await operation();
-			render[engine].push(((performance.now() - start) * 1000) / Number(renders));
-		}
+		render.push(((performance.now() - start) * 1000) / Number(renders));
 	}
 	results[name] = { render, html };
 }
