@@ -68,11 +68,19 @@ export class JsExpressions extends Expressions {
 		if (ts.isIdentifier(n)) return this.identifier(n);
 		if (ts.isPropertyAccessExpression(n)) {
 			this.checkPropertyAccess(n);
-			return this.get(n.expression, jsLiteral(n.name.text), n);
+			const base = this.emit(n.expression);
+			const key = n.name.text;
+			// Read the common case, an own property of a plain object in a variable, directly: engines
+			// cache such reads, but not `Object.hasOwn`. A value that differs from the one on
+			// `Object.prototype` is the object's own. get() handles the rest: missing keys, nullish
+			// bases, class instances, and runtimes without `__proto__`.
+			if (!ts.isOptionalChain(n) && /^[a-z_]\w*$/i.test(base) && key !== '__proto__')
+				return `(${base}?.__proto__ === Object.prototype && ${base}.${key} !== Object.prototype.${key} ? ${base}.${key} : $.get(${base}, ${jsLiteral(key)}, false))`;
+			return `$.get(${base}, ${jsLiteral(key)}, ${ts.isOptionalChain(n)})`;
 		}
 		if (ts.isElementAccessExpression(n)) {
 			this.checkElementAccess(n);
-			return this.get(n.expression, this.emit(n.argumentExpression), n);
+			return `$.get(${this.emit(n.expression)}, ${this.emit(n.argumentExpression)}, ${ts.isOptionalChain(n)})`;
 		}
 		if (ts.isArrayLiteralExpression(n)) {
 			this.checkArrayLiteral(n);
@@ -101,14 +109,6 @@ export class JsExpressions extends Expressions {
 			return `(${this.emit(n.condition)} ? ${this.emit(n.whenTrue)} : ${this.emit(n.whenFalse)})`;
 		if (ts.isBinaryExpression(n)) return this.binary(n);
 		return this.unsupported(n);
-	}
-
-	private get(
-		base: ts.Expression,
-		key: string,
-		access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
-	) {
-		return `$.get(${this.emit(base)}, ${key}, ${ts.isOptionalChain(access)})`;
 	}
 
 	private call(n: ts.CallExpression): string {

@@ -1,9 +1,11 @@
 /** Compile-time equivalents of the runtime's HTML serialization. */
 export function escapeHTML(value: unknown): string {
-	if (value == null || typeof value === 'boolean') return '';
-	if (typeof value !== 'string' && typeof value !== 'number')
+	if (typeof value !== 'string') {
+		if (value == null || typeof value === 'boolean') return '';
+		if (typeof value === 'number') return String(value);
 		throw new Error('Only scalar values can be escaped');
-	const text = String(value);
+	}
+	const text = value;
 	let next = text.search(/[&<>"']/);
 	if (next < 0) return text;
 	// A loop over the characters, as replace() with a function takes several times longer.
@@ -71,6 +73,8 @@ export function attributeKind(name: string): AttributeKind {
 	return booleanAttributes.has(lower) ? AttributeKind.Boolean : AttributeKind.Text;
 }
 function safeUrl(value: string, name: string, tag: string): void {
+	// Most URLs in a page are relative: without a colon there is no scheme to check.
+	if (!value.includes(':')) return;
 	// Match the URL parser's C0 trimming, including NUL.
 	// eslint-disable-next-line no-control-regex
 	const url = value.replace(/[\t\r\n]/g, '').replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, '');

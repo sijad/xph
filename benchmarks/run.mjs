@@ -24,6 +24,7 @@ const inertiaVersion = await version('../node_modules/@inertiajs/react/package.j
 await installTools();
 const astroVersion = await version('./cloudflare/node_modules/astro/package.json');
 const reactVersion = await version('../node_modules/react/package.json');
+const kitaVersion = await version('../node_modules/@kitajs/html/package.json');
 const iterations = Number(process.env.BENCH_ITERATIONS ?? 100);
 const samples = Number(process.env.BENCH_SAMPLES ?? 7);
 const renders = Number(process.env.BENCH_RENDERS ?? 1000);
@@ -44,6 +45,7 @@ const fixtures = [
 		gotmpl: '<main><h1>Hello world</h1><p>A static page.</p></main>',
 		react:
 			'export default function Page() { return <main><h1>Hello world</h1><p>A static page.</p></main>; }',
+		kita: 'export default function Page() { return <main><h1>Hello world</h1><p>A static page.</p></main>; }',
 		data: {},
 	},
 	{
@@ -54,6 +56,7 @@ const fixtures = [
 		gotmpl: '<article><h1>{{.Title}}</h1><p>{{.Body}}</p></article>',
 		react:
 			'export default function Page({ title, body }) { return <article><h1>{title}</h1><p>{body}</p></article>; }',
+		kita: 'export default function Page({ title, body }) { return <article><h1 safe>{title}</h1><p safe>{body}</p></article>; }',
 		data: {
 			title: 'Hello <world> & "friends"',
 			body: "Text with <tags>, & and 'quotes'.",
@@ -69,6 +72,7 @@ const fixtures = [
 			'<ul>{{range .Items}}<li>{{if .Active}}<strong>{{.Name}}</strong>{{else}}<span>{{.Name}}</span>{{end}}</li>{{end}}</ul>',
 		react:
 			'export default function Page({ items }) { return <ul>{items.map((item, i) => <li key={i}>{item.active ? <strong>{item.name}</strong> : <span>{item.name}</span>}</li>)}</ul>; }',
+		kita: 'export default function Page({ items }) { return <ul>{items.map((item) => <li>{item.active ? <strong safe>{item.name}</strong> : <span safe>{item.name}</span>}</li>)}</ul>; }',
 		data: {
 			items: Array.from({ length: 100 }, (_, i) => ({
 				name: `Item <${i}> & value`,
@@ -86,6 +90,7 @@ const fixtures = [
 		twig: '<ul>{% for item in items %}<li>{% if item.status == 0 %}<strong>{{ item.name }}</strong>{% elseif item.status == 1 %}<span>{{ item.name }}</span>{% else %}<em>{{ item.name }}</em>{% endif %}</li>{% endfor %}</ul>',
 		react:
 			'export default function Page({ items }) { return <ul>{items.map((item, i) => <li key={i}>{item.status === 0 ? <strong>{item.name}</strong> : item.status === 1 ? <span>{item.name}</span> : <em>{item.name}</em>}</li>)}</ul>; }',
+		kita: 'export default function Page({ items }) { return <ul>{items.map((item) => <li>{item.status === 0 ? <strong safe>{item.name}</strong> : item.status === 1 ? <span safe>{item.name}</span> : <em safe>{item.name}</em>}</li>)}</ul>; }',
 		data: {
 			items: Array.from({ length: 100 }, (_, i) => ({
 				name: `Item <${i}> & value`,
@@ -105,6 +110,7 @@ const fixtures = [
 		gotmpl:
 			'<main><h1>{{.Title}}</h1>{{range .Groups}}<section id="{{.ID}}"><h2>{{.Name}}</h2>{{if eq (len .Items) 0}}<p>No items</p>{{else}}<ul>{{range .Items}}<li class="{{if .Active}}active{{else}}inactive{{end}}"><a href="{{.Href}}" title="{{.Name}}">{{if .Featured}}<strong>{{.Name}}</strong>{{else}}<span>{{.Name}}</span>{{end}}</a>{{if .Active}}<b>Available</b>{{else}}<i>Unavailable</i>{{end}}<div>{{range .Tags}}<small>{{.}}</small>{{end}}</div></li>{{end}}</ul>{{end}}</section>{{end}}</main>',
 		twig: '<main><h1>{{ title }}</h1>{% for group in groups %}<section id="{{ group.id }}"><h2>{{ group.name }}</h2>{% if group.items|length == 0 %}<p>No items</p>{% else %}<ul>{% for item in group.items %}<li class="{{ item.active ? \'active\' : \'inactive\' }}"><a href="{{ item.href }}" title="{{ item.name }}">{% if item.featured %}<strong>{{ item.name }}</strong>{% else %}<span>{{ item.name }}</span>{% endif %}</a>{% if item.active %}<b>Available</b>{% else %}<i>Unavailable</i>{% endif %}<div>{% for tag in item.tags %}<small>{{ tag }}</small>{% endfor %}</div></li>{% endfor %}</ul>{% endif %}</section>{% endfor %}</main>',
+		kita: "export default function Page({ title, groups }) { return <main><h1 safe>{title}</h1>{groups.map((group) => <section id={group.id}><h2 safe>{group.name}</h2>{group.items.length === 0 ? <p>No items</p> : <ul>{group.items.map((item) => <li class={item.active ? 'active' : 'inactive'}><a href={item.href} title={item.name}>{item.featured ? <strong safe>{item.name}</strong> : <span safe>{item.name}</span>}</a>{item.active ? <b>Available</b> : <i>Unavailable</i>}<div>{item.tags.map((tag) => <small safe>{tag}</small>)}</div></li>)}</ul>}</section>)}</main>; }",
 		data: {
 			title: 'Dashboard <overview> & activity',
 			groups: Array.from({ length: 10 }, (_, group) => ({
@@ -223,7 +229,17 @@ const request = new Request('http://localhost/');
 export const render = (name, props) =>
 	renderer.renderToString(pages[name], { props, request, partial: true });`,
 	);
-	const bundlePages = (input, file) =>
+	const kitaFile = join(directory, 'kita-ssr.mjs');
+	const kitaEntry = join(directory, 'kita-entry.js');
+	for (const fixture of fixtures)
+		await writeFile(join(directory, `${fixture.name}.kita.jsx`), fixture.kita);
+	await writeFile(
+		kitaEntry,
+		`${fixtures.map((f, i) => `import Page${i} from ${JSON.stringify(join(directory, `${f.name}.kita.jsx`))};`).join('\n')}
+const pages = { ${fixtures.map((f, i) => `${JSON.stringify(f.name)}: Page${i}`).join(', ')} };
+export const render = (name, props) => pages[name](props);`,
+	);
+	const bundlePages = (input, file, importSource = 'react') =>
 		bundle({
 			input,
 			// The fixtures live in a temporary directory; packages come from the workspace.
@@ -232,7 +248,7 @@ export const render = (name, props) =>
 			},
 			platform: 'node',
 			transform: {
-				jsx: { runtime: 'automatic' },
+				jsx: { runtime: 'automatic', importSource },
 				define: { 'process.env.NODE_ENV': '"production"' },
 			},
 			logLevel: 'silent',
@@ -290,9 +306,10 @@ export const render = (name, props) =>
 		bundlePages(ssrEntry, ssrFile),
 		bundlePages(reactEntry, reactFile),
 		bundlePages(astroEntry, astroFile),
+		bundlePages(kitaEntry, kitaFile, '@kitajs/html'),
 	]);
 	const compilation = {};
-	for (const engine of ['php', 'rust', 'go', 'js', 'jsx', 'astro'])
+	for (const engine of ['php', 'rust', 'go', 'js', 'jsx', 'astro', 'kita'])
 		compilation[engine] = timed(process.execPath, [
 			join(root, 'compile.mjs'),
 			engine,
@@ -358,6 +375,7 @@ export const render = (name, props) =>
 		['xph', join(directory, 'js-views')],
 		['react', reactFile],
 		['astro', astroFile],
+		['kita', kitaFile],
 	])
 		js[engine] = timed(process.execPath, [
 			join(root, 'js.mjs'),
@@ -399,6 +417,7 @@ export const render = (name, props) =>
 			inertia: inertiaVersion,
 			react: reactVersion,
 			astro: astroVersion,
+			kita: kitaVersion,
 			rustc: execFileSync('rustc', ['--version'], { encoding: 'utf8' }).split(' ')[1],
 			minijinja: crateVersion('minijinja'),
 			inertiaRust: crateVersion('inertia-laravel-rust'),
@@ -431,6 +450,7 @@ export const render = (name, props) =>
 				'xph-js': compilation.js[f.name],
 				react: compilation.jsx[f.name],
 				astro: compilation.astro[f.name],
+				kita: compilation.kita[f.name],
 			},
 			render: {
 				xph: php.xph.results[f.name].render,
@@ -446,6 +466,7 @@ export const render = (name, props) =>
 				'xph-js': js.xph[f.name].render,
 				react: js.react[f.name].render,
 				astro: js.astro[f.name].render,
+				kita: js.kita[f.name].render,
 			},
 		})),
 	};
@@ -480,6 +501,15 @@ export const render = (name, props) =>
 			.replaceAll('&#34;', '&quot;');
 		if (brackets(astro) !== brackets(expected))
 			throw new Error(`Output mismatch: ${f.name} (astro)\nBlade: ${expected}\nActual: ${astro}`);
+		// Kita leaves > as it is, and escapes only quotes in attributes, which is valid HTML.
+		const expectedKita = expected
+			.replaceAll('&gt;', '>')
+			.replace(/="[^"]*"/g, (value) => value.replaceAll('&lt;', '<').replaceAll('&amp;', '&'));
+		const kita = js.kita[f.name].html.replaceAll('&#39;', '&#039;').replaceAll('&#34;', '&quot;');
+		if (kita !== expectedKita)
+			throw new Error(
+				`Output mismatch: ${f.name} (kita)\nExpected: ${expectedKita}\nActual: ${kita}`,
+			);
 	}
 	console.log(JSON.stringify(results.environment));
 	console.log(
@@ -517,6 +547,7 @@ export const render = (name, props) =>
 				['xph', 'xph-js'],
 				['React', 'react'],
 				['Astro', 'astro'],
+				['Kita', 'kita'],
 			],
 		},
 	];
@@ -553,13 +584,13 @@ export const render = (name, props) =>
 	console.log(tables);
 	const output = resolve(process.env.BENCH_OUTPUT ?? join(root, 'results.json'));
 	const environment = results.environment;
-	const readme = `# xph vs Blade, Twig, MiniJinja, html/template, Inertia, React and Astro
+	const readme = `# xph vs Blade, Twig, MiniJinja, html/template, Inertia, React, Astro and Kita
 
 Median microseconds per operation; lower is better. Percentages show the fastest engine’s reduction in time relative to each other engine.
 
 ${tables}
 
-${environment.cpu} · PHP ${environment.php} · Node ${environment.node} · Rust ${environment.rustc} · Blade ${environment.blade} · Twig ${environment.twig} · MiniJinja ${environment.minijinja} · Inertia ${environment.inertia} (React ${environment.react}) · Astro ${environment.astro} · inertia-laravel-rust ${environment.inertiaRust} · Go ${environment.go} · Laravel Go ${environment.laravelGo}.
+${environment.cpu} · PHP ${environment.php} · Node ${environment.node} · Rust ${environment.rustc} · Blade ${environment.blade} · Twig ${environment.twig} · MiniJinja ${environment.minijinja} · Inertia ${environment.inertia} (React ${environment.react}) · Astro ${environment.astro} · Kita ${environment.kita} · inertia-laravel-rust ${environment.inertiaRust} · Go ${environment.go} · Laravel Go ${environment.laravelGo}.
 
 [Raw results](<${relative(root, output).split('\\').join('/')}>)
 
@@ -579,11 +610,12 @@ The Go tables are for Laravel Go:
 - html/template is the engine behind Laravel Go's views, rendering the same typed props; Laravel Go's template helpers are not used. Its compilation is parsing the template; escaping is analyzed once, on the first render.
 - Inertia is Laravel Go's \`go.laravel.com/inertia\`, the default for its starter's pages, with server-side rendering turned on (\`INERTIA_SSR=true\`). Each render is a request through a Laravel Go application whose only middleware is Inertia's: it builds the page, posts it to Inertia's Node SSR server for the same React pages over localhost HTTP, and renders an \`html/template\` root view around the result. It has no compilation step of its own.
 
-The JavaScript tables compare rendering inside Node.js, without HTTP:
+The JavaScript tables compare rendering inside Node.js, without HTTP. Each render includes encoding the HTML as UTF-8, as sending it would:
 
 - xph uses the JavaScript target. Rendering is asynchronous, so each render includes awaiting its promise. Its compilation is xph's code generation with TypeScript checks.
 - React is \`renderToString\` with React's production build, rendering the same pages as Inertia. Its compilation is oxc's JSX transform, without type checks.
 - Astro is \`renderToString\` of Astro's own render API, \`@astrojs/runtime/render\`, which passes the HTML through a \`Response\`; that matters mostly for the small pages. Its compilation is Astro's compiler, without type checks. [Whole Astro sites are compared on Cloudflare Workers](CLOUDFLARE.md).
+- Kita is [Kita Html](https://github.com/kitajs/html), whose JSX returns strings. It escapes text only in elements marked \`safe\`, so the templates mark every element with dynamic text. Its compilation is oxc's JSX transform, without type checks or Kita's check for missing \`safe\` attributes.
 
 Every engine's output is checked against Blade's before timing.
 

@@ -3,7 +3,12 @@ import type { Slots } from '../../runtime/xph.js';
 import { failedIn, helpers, slotFunctions, type SlotFunctions } from '../js/runtime.js';
 
 type Data = Record<string, unknown>;
-type Render = ($: object, props: Data, server: Data, slots: SlotFunctions) => Promise<string>;
+type Render = (
+	$: object,
+	props: Data,
+	server: Data,
+	slots: SlotFunctions,
+) => string | Promise<string>;
 
 export interface PreviewComponent {
 	/** The component's function, from `emitRender`. */

@@ -247,6 +247,12 @@ export const cases: [string, Record<string, unknown>][] = [
 			active: true,
 		},
 	],
+	...['page.html?a=1&b=2', '', 'a/b:c', 'mailto:a@b.test', ' java\tscript:alert(1)'].map(
+		(href): (typeof cases)[number] => [
+			'Attrs',
+			{ href, disabled: false, size: 1, tag: 'p', extra: { title: '' }, active: true },
+		],
+	),
 	[
 		'Attrs',
 		{ href: '/', disabled: false, size: 1, tag: 'script', extra: { title: '' }, active: true },

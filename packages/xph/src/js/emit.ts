@@ -19,7 +19,7 @@ const VOID = new Set(
 export interface JsComponent {
 	/** The component file. */
 	filename: string;
-	/** The template: `async ($, props, server, slots) => html`. */
+	/** The template: `($, props, server, slots) => html`, see `emitRender`. */
 	render: string;
 	/** Ids of the components it renders, other than itself. */
 	uses: string[];
@@ -64,6 +64,15 @@ export function emitModule(
 	};
 }
 
+/** Whether code emitted for a template awaits, ignoring its string literals. */
+const awaits = (code: string) => /\bawait\b/.test(code.replace(/"(?:[^"\\]|\\.)*"/g, '""'));
+
+/** `async ` for a function whose body awaits; others return their HTML without a promise. */
+const asyncOf = (body: string) => (awaits(body) ? 'async ' : '');
+
+/** The HTML that a call returns, waiting only if it is a promise. */
+const settled = (call: string) => `typeof (html = ${call}) === 'string' ? html : await html`;
+
 /** An import declaration without its line breaks and comments, so that it takes no lines. */
 function onOneLine(declaration: string): string {
 	if (!/[\r\n]/.test(declaration)) return declaration;
@@ -105,8 +114,9 @@ function emitServer(source: string, block: ServerBlock): { code: string; map: st
 }
 
 /**
- * The template as a function `async ($, props, server, slots) => html`, where `$` is the runtime's
- * template helpers. With `position`, a failure reports where in the template it happened.
+ * The template as a function `($, props, server, slots) => html`, where `$` is the runtime's
+ * template helpers. It is async only if it renders components or slots, and even then awaits only
+ * those that return a promise. With `position`, a failure reports where in the template it happened.
  */
 export function emitRender(
 	ctx: CompileContext,
@@ -174,11 +184,14 @@ export function emitRender(
 						'A slot callback cannot be combined with other content in the same slot.',
 						n.start,
 					);
-				return `[${key}]: async (${callback?.parameters.join(', ') ?? ''}) => ${body(callback?.children ?? children)}`;
+				const content = body(callback?.children ?? children);
+				return `[${key}]: ${asyncOf(content)}(${callback?.parameters.join(', ') ?? ''}) => ${content}`;
 			});
+			// Without a prototype, a slot named `constructor` is empty unless given.
+			const given = slots.length ? `, {__proto__: null, ${slots.join(', ')}}` : '';
 			addAt(
 				n,
-				`out += await $.render(${jsLiteral(n.component)}, ${attributeProps(n.attributes)}, {${slots.join(', ')}});`,
+				`out += ${settled(`$.render(${jsLiteral(n.component)}, ${attributeProps(n.attributes)}${given})`)};`,
 			);
 		}
 
@@ -266,7 +279,7 @@ export function emitRender(
 						break;
 					case 'slot': {
 						const name = n.name ?? '"default"';
-						addAt(n, `if (slots[${name}]) out += await slots[${name}]();`);
+						addAt(n, `if (slots[${name}]) out += ${settled(`slots[${name}]()`)};`);
 						if (n.children.length) {
 							add('else {');
 							nested(n.children);
@@ -288,17 +301,22 @@ export function emitRender(
 		emit(nodes);
 		add('return out;');
 		return options.position
-			? `{\nlet out = '', at;\ntry {\n${code}} catch (error) { throw $.located(error, ${jsLiteral(id)}, at); }\n}`
-			: `{\nlet out = '';\n${code}}`;
+			? `{\nlet out = '', html, at;\ntry {\n${code}} catch (error) { throw $.located(error, ${jsLiteral(id)}, at); }\n}`
+			: `{\nlet out = '', html;\n${code}}`;
 	}
 
 	// Helpers come first, so that their errors are reported before the template's.
-	const functions = helpers.map(
-		(helper) =>
-			`async function ${helper.name}(${helper.parameters.join(', ')}) ${body(helper.nodes)}\n`,
-	);
-	const template = body(ir);
-	return functions.length
-		? `async ($, props, server, slots) => {\n${functions.join('')}return (async () => ${template})();\n}`
-		: `async ($, props, server, slots) => ${template}`;
+	// Those that do not await are called without it; a helper comes after the ones it calls.
+	const immediate = new Set<string>();
+	const resolved = (code: string) =>
+		code.replace(/\(await (__xph_markup_\d+)\(/g, (call, name: string) =>
+			immediate.has(name) ? `(${name}(` : call,
+		);
+	const functions = helpers.map((helper) => {
+		const code = resolved(body(helper.nodes));
+		if (!awaits(code)) immediate.add(helper.name);
+		return `${asyncOf(code)}function ${helper.name}(${helper.parameters.join(', ')}) ${code}\n`;
+	});
+	const template = resolved(body(ir));
+	return `${asyncOf(template)}($, props, server, slots) => ${functions.length ? `{\n${functions.join('')}${template}\n}` : template}`;
 }
