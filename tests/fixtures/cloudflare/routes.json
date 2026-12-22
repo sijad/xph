@@ -1,0 +1,344 @@
+{
+	"$comment": "Route cases shared by the JavaScript and Rust routers of xph-cloudflare. Most come from Astro's routing docs. A request expects a route and its params, `null` for no match (404), a redirect, or a status.",
+	"suites": [
+		{
+			"name": "Astro's route priority example",
+			"pages": [
+				"index.xph",
+				"about.xph",
+				"posts/create.xph",
+				"posts/[page].xph",
+				"posts/[...slug].xph",
+				"[...slug].xph",
+				"404.xph",
+				"500.xph"
+			],
+			"order": [
+				"/404",
+				"/500",
+				"/about",
+				"/posts/create",
+				"/posts/[page]",
+				"/posts/[...slug]",
+				"/",
+				"/[...slug]"
+			],
+			"requests": [
+				{
+					"path": "/",
+					"route": "/",
+					"params": {}
+				},
+				{
+					"path": "/about",
+					"route": "/about",
+					"params": {}
+				},
+				{
+					"path": "/about/",
+					"route": "/about",
+					"params": {}
+				},
+				{
+					"path": "/About",
+					"route": "/[...slug]",
+					"params": {
+						"slug": "About"
+					}
+				},
+				{
+					"path": "/posts/create",
+					"route": "/posts/create",
+					"params": {}
+				},
+				{
+					"path": "/posts/1",
+					"route": "/posts/[page]",
+					"params": {
+						"page": "1"
+					}
+				},
+				{
+					"path": "/posts/abc/",
+					"route": "/posts/[page]",
+					"params": {
+						"page": "abc"
+					}
+				},
+				{
+					"path": "/posts/1/2",
+					"route": "/posts/[...slug]",
+					"params": {
+						"slug": "1/2"
+					}
+				},
+				{
+					"path": "/posts/a/b/c",
+					"route": "/posts/[...slug]",
+					"params": {
+						"slug": "a/b/c"
+					}
+				},
+				{
+					"path": "/posts",
+					"route": "/posts/[...slug]",
+					"params": {}
+				},
+				{
+					"path": "/abc",
+					"route": "/[...slug]",
+					"params": {
+						"slug": "abc"
+					}
+				},
+				{
+					"path": "/abc/xyz",
+					"route": "/[...slug]",
+					"params": {
+						"slug": "abc/xyz"
+					}
+				},
+				{
+					"path": "/404",
+					"route": "/404",
+					"params": {}
+				},
+				{
+					"path": "/500/",
+					"route": "/500",
+					"params": {}
+				},
+				{
+					"path": "/about//",
+					"redirect": "/about/"
+				},
+				{
+					"path": "/a/b///",
+					"redirect": "/a/b/"
+				},
+				{
+					"path": "///",
+					"redirect": "/"
+				}
+			]
+		},
+		{
+			"name": "Parameters in one segment, rest parameters and decoding",
+			"pages": [
+				"index.xph",
+				"[lang]-[version]/info.xph",
+				"blog/[slug].xph",
+				"blog/index.xph",
+				"sequences/[...path].xph",
+				"files/[...path]/edit.xph",
+				"_drafts/secret.xph",
+				"_hidden.xph",
+				"game-[title].xph",
+				"[name].xph"
+			],
+			"order": [
+				"/blog/[slug]",
+				"/blog",
+				"/files/[...path]/edit",
+				"/sequences/[...path]",
+				"/[lang]-[version]/info",
+				"/game-[title]",
+				"/[name]",
+				"/"
+			],
+			"requests": [
+				{
+					"path": "/en-v1/info",
+					"route": "/[lang]-[version]/info",
+					"params": {
+						"lang": "en",
+						"version": "v1"
+					}
+				},
+				{
+					"path": "/en-us-v1/info",
+					"route": "/[lang]-[version]/info",
+					"params": {
+						"lang": "en",
+						"version": "us-v1"
+					}
+				},
+				{
+					"path": "/en/info",
+					"route": null
+				},
+				{
+					"path": "/blog",
+					"route": "/blog",
+					"params": {}
+				},
+				{
+					"path": "/blog/",
+					"route": "/blog",
+					"params": {}
+				},
+				{
+					"path": "/blog/hello-world",
+					"route": "/blog/[slug]",
+					"params": {
+						"slug": "hello-world"
+					}
+				},
+				{
+					"path": "/blog/hello%20world",
+					"route": "/blog/[slug]",
+					"params": {
+						"slug": "hello world"
+					}
+				},
+				{
+					"path": "/blog/caf%C3%A9",
+					"route": "/blog/[slug]",
+					"params": {
+						"slug": "café"
+					}
+				},
+				{
+					"path": "/blog/a%2Fb",
+					"route": "/blog/[slug]",
+					"params": {
+						"slug": "a%2Fb"
+					}
+				},
+				{
+					"path": "/blog/%2561",
+					"route": "/blog/[slug]",
+					"params": {
+						"slug": "a"
+					}
+				},
+				{
+					"path": "/blog/a/b",
+					"route": null
+				},
+				{
+					"path": "/blog/%E0%A4%A",
+					"status": 400
+				},
+				{
+					"path": "/blog/%C3",
+					"status": 400
+				},
+				{
+					"path": "/blog/%FF",
+					"status": 400
+				},
+				{
+					"path": "/sequences",
+					"route": "/sequences/[...path]",
+					"params": {}
+				},
+				{
+					"path": "/sequences/",
+					"route": "/sequences/[...path]",
+					"params": {}
+				},
+				{
+					"path": "/sequences/one/two/three",
+					"route": "/sequences/[...path]",
+					"params": {
+						"path": "one/two/three"
+					}
+				},
+				{
+					"path": "/sequences/one/two/",
+					"route": "/sequences/[...path]",
+					"params": {
+						"path": "one/two"
+					}
+				},
+				{
+					"path": "/sequences/a%0Ab",
+					"route": null
+				},
+				{
+					"path": "/files/edit",
+					"route": "/files/[...path]/edit",
+					"params": {}
+				},
+				{
+					"path": "/files/a/b/edit",
+					"route": "/files/[...path]/edit",
+					"params": {
+						"path": "a/b"
+					}
+				},
+				{
+					"path": "/game-chess",
+					"route": "/game-[title]",
+					"params": {
+						"title": "chess"
+					}
+				},
+				{
+					"path": "/game-",
+					"route": "/[name]",
+					"params": {
+						"name": "game-"
+					}
+				},
+				{
+					"path": "/hidden",
+					"route": "/[name]",
+					"params": {
+						"name": "hidden"
+					}
+				},
+				{
+					"path": "/_hidden",
+					"route": "/[name]",
+					"params": {
+						"name": "_hidden"
+					}
+				},
+				{
+					"path": "/_drafts/secret",
+					"route": null
+				},
+				{
+					"path": "/emoji-%F0%9F%98%80",
+					"route": "/[name]",
+					"params": {
+						"name": "emoji-😀"
+					}
+				},
+				{
+					"path": "/q%3Fx",
+					"route": "/[name]",
+					"params": {
+						"name": "q%3Fx"
+					}
+				}
+			]
+		},
+		{
+			"name": "Escaped brackets in file names",
+			"pages": ["index.xph", "a%5Bb%5D.xph", "[slug].xph"],
+			"order": ["/a%5Bb%5D", "/[slug]", "/"],
+			"requests": [
+				{
+					"path": "/a%5Bb%5D",
+					"route": "/a%5Bb%5D",
+					"params": {}
+				},
+				{
+					"path": "/a[b]",
+					"route": "/a%5Bb%5D",
+					"params": {}
+				},
+				{
+					"path": "/a%5Bb",
+					"route": "/[slug]",
+					"params": {
+						"slug": "a[b"
+					}
+				}
+			]
+		}
+	]
+}

@@ -75,7 +75,7 @@ export function fieldIdent(name: string): string {
 
 /** A Rust module name for a component id: `ui/PageHeader` becomes `ui_page_header`. */
 export function moduleName(id: string): string {
-	const ident = fieldIdent(id.replace(/\//g, '_')).replace(/^r#/, '');
+	const ident = fieldIdent(id.replace(/\//g, '_').replace(/\.\.\./g, '_rest_')).replace(/^r#/, '');
 	return KEYWORDS.has(ident) || ['types', 'manifest'].includes(ident) ? ident + '_' : ident;
 }
 
@@ -124,6 +124,25 @@ export function hasDefault(rt: RT): boolean {
 	}
 }
 
+/** `<A, B>`, or nothing for no parameters. */
+export const generics = (params: string[]) => (params.length ? `<${params.join(', ')}>` : '');
+
+/**
+ * The methods of a Server and their type parameters: each is a closure of its own type, so
+ * Rust infers whether a Server is `Send`, and calls don't go through a pointer.
+ */
+export function serverMethods<F extends { rt: RT; json: string }>(fields: F[]) {
+	const used = new Set<string>();
+	return fields
+		.filter((f) => f.rt.k === 'fn')
+		.map((field) => {
+			let param = pascal(field.json) + 'Fn';
+			for (let n = 2; used.has(param); n++) param = pascal(field.json) + n + 'Fn';
+			used.add(param);
+			return { field, param };
+		});
+}
+
 /** Rust types used by one component, and the shared types they need. */
 export class RustTypes {
 	readonly defs = new Map<string, TypeDef>();
@@ -150,10 +169,11 @@ export class RustTypes {
 			case 'map':
 				return `::xph::IndexMap<String, ${this.code(rt.of, lifetime)}>`;
 			case 'fn':
-				return `Box<dyn Fn(${rt.params.map((p) => this.code(p.rt, lifetime)).join(', ')}) -> ${this.code(rt.returns, lifetime)} + ${lifetime}>`;
+				// A bound: Server methods are generic closures, as `serverMethods` declares them.
+				return `Fn(${rt.params.map((p) => this.code(p.rt, lifetime)).join(', ')}) -> ${this.code(rt.returns, lifetime)}`;
 			case 'local':
-				return rt.name === 'Server' && rt.of.fields.some((f) => f.rt.k === 'fn')
-					? `Server<${lifetime}>`
+				return rt.name === 'Server'
+					? `Server${generics(serverMethods(rt.of.fields).map(() => '_'))}`
 					: rt.name;
 			case 'enum':
 			case 'struct':

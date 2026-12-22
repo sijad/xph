@@ -14,6 +14,7 @@ export const llmsFullSources = [
 	'docs/rust.md',
 	'docs/go.md',
 	'packages/xph-wordpress/README.md',
+	'packages/xph-cloudflare/README.md',
 	'packages/prettier-plugin-xph/README.md',
 ];
 

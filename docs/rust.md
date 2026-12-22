@@ -21,7 +21,7 @@ Add the runtime crate:
 
 ```toml
 [dependencies]
-xph = "0.1"
+xph = "0.2"
 ```
 
 Run `npx xph build` (or `npx xph dev`), then declare the module in your crate:
@@ -38,7 +38,7 @@ Node.js and the `xph` npm package are still required:
 
 ```toml
 [build-dependencies]
-xph = { version = "0.1.3", features = ["build"] }
+xph = { version = "0.2.0", features = ["build"] }
 ```
 
 ```rust
@@ -75,7 +75,8 @@ Don't edit these files or put others in `outDir`.
 
 ## Rendering
 
-Render with typed props. Missing or mistyped props are compile errors:
+Rendering is async, so server blocks can await. Render with typed props; missing or mistyped
+props are compile errors:
 
 ```rust
 use views::page;
@@ -83,15 +84,20 @@ use views::page;
 let html: xph::Html = page::render(&page::Props {
     title: "Hello".into(),
     items: vec!["One".into(), "Two".into()],
-})?;
+})
+.await?;
 ```
+
+Code that is not async, such as a `main` without a runtime, can run a render with
+`xph::block_on(page::render(&props))`. It runs on the current thread, so a server block that
+awaits something must not need another runtime, such as tokio's timers or sockets.
 
 Use `xph::Renderer` to collect the stylesheets and scripts of everything a response renders:
 
 ```rust
 let mut renderer = xph::Renderer::new(&views::MANIFEST);
 renderer.prepare(&["Page"])?; // before emitting styles
-let body = renderer.render::<views::Page>(&props)?;
+let body = renderer.render::<views::Page>(&props).await?;
 let head = renderer.styles(); // <link rel="stylesheet" …>
 let tail = renderer.scripts(); // <script type="module" …>
 ```
@@ -115,7 +121,7 @@ crate and use one of these, which accept the same JSON:
   ```rust
   let data: xph::Data = serde_json::from_str(body)?;
   let props = <views::page::Props as xph::FromData>::from_data(data)?; // checked against Props
-  let html = views::page::render(&props)?;
+  let html = views::page::render(&props).await?;
   ```
 
 - **serde derives**: with `rust: { serde: true }` in `xph.config.ts`, generated types also derive
@@ -123,7 +129,7 @@ crate and use one of these, which accept the same JSON:
 
 ```toml
 [dependencies]
-xph = { version = "0.1", features = ["serde"] }
+xph = { version = "0.2", features = ["serde"] }
 ```
 
 ### Errors
@@ -132,10 +138,18 @@ A render error displays only the outermost component, such as
 `Render failed for component Page.xph`, so that details don't leak into pages.
 `Error::details()` has the original message and the components it passed through.
 
+### Futures and threads
+
+Components call each other directly, so a page's future is `Send`, as multithreaded servers
+such as axum need, when everything its server blocks hold across an `.await` is. On a
+single-threaded host such as Cloudflare Workers, server blocks can await futures that are not
+`Send`. One exception: a component that passes slot content to itself (`<xph.self>` with
+children) makes the page's future not `Send`.
+
 ## Server blocks
 
-On the Rust target, `<script is:server>` holds the body of a Rust function that receives
-`props: &Props` and returns `Server`:
+On the Rust target, `<script is:server>` holds the body of an async Rust function that receives
+`props: &Props` and ends in `Server { … }`. It can `.await`, and `?` works on any error type:
 
 ```astro
 ---
@@ -154,7 +168,7 @@ export interface Server {
   Server {
     heading: props.title.to_uppercase(),
     count: props.items.len() as f64,
-    label: Box::new(|name: String| format!("{name}!")),
+    label: |name: String| format!("{name}!"),
   }
 </script>
 
@@ -162,9 +176,16 @@ export interface Server {
 <p>{server.label(props.title)}</p>
 ```
 
-Field names are snake case (`itemCount` becomes `item_count`). Server methods are boxed
-closures (`Box<dyn Fn(String) -> String + 'a>`) that may borrow `props`; annotate their
-parameter types. Shared types are available as `types::Name` inside the block.
+Field names are snake case (`itemCount` becomes `item_count`). Server methods are closures,
+which may borrow `props`. Each is a type parameter of `Server` (`Server<LabelFn>` where
+`LabelFn: Fn(String) -> String`), so calling one is a direct call. Shared types are available
+as `types::Name` inside the block.
+
+xph adds the `Ok` to the block's value. A `return` leaves the function, which returns a
+`Result`, so it is `return Ok(Server { … })` or `return Err(…)`. An error the block returns
+fails the render, like any render error. An `xph::Error` keeps its
+code (`xph::Error::new(…).with_code("not_found")`), so the code that answers the request can
+tell what failed with `error.code()`.
 
 ### Checks
 
@@ -195,22 +216,22 @@ export default {
 
 Props and Server contracts map to Rust types:
 
-| TypeScript                                 | Rust                                                           |
-| ------------------------------------------ | -------------------------------------------------------------- |
-| `string`, template literal types           | `String`                                                       |
-| `number`, number literals                  | `f64`                                                          |
-| `boolean`                                  | `bool`                                                         |
-| `'a' \| 'b'`                               | an enum in `types`, serialized as `"a"`/`"b"`                  |
-| `T \| null`, `T \| undefined`, `x?: T`     | `Option<T>`                                                    |
-| `string \| number` and other scalar mixes  | `xph::Scalar`                                                  |
-| `T[]`                                      | `Vec<T>`                                                       |
-| `Record<string, T>`, index signatures      | `xph::IndexMap<String, T>`, keeping key order                  |
-| `{ title: string; [key: string]: string }` | a struct with an `extra` map for the other keys                |
-| `{ kind: 'a'; … } \| { kind: 'b'; … }`     | an enum tagged by `kind`, one variant per member               |
-| other unions of object or array types      | an untagged enum: the first variant that matches is taken      |
-| object types and interfaces                | a struct in `types`, named after the interface when it has one |
-| `unknown`, `any`                           | `xph::Data`                                                    |
-| Server methods                             | `Box<dyn Fn(…) -> … + 'a>`                                     |
+| TypeScript                                 | Rust                                                            |
+| ------------------------------------------ | --------------------------------------------------------------- |
+| `string`, template literal types           | `String`                                                        |
+| `number`, number literals                  | `f64`                                                           |
+| `boolean`                                  | `bool`                                                          |
+| `'a' \| 'b'`                               | an enum in `types`, serialized as `"a"`/`"b"`                   |
+| `T \| null`, `T \| undefined`, `x?: T`     | `Option<T>`                                                     |
+| `string \| number` and other scalar mixes  | `xph::Scalar`                                                   |
+| `T[]`                                      | `Vec<T>`                                                        |
+| `Record<string, T>`, index signatures      | `xph::IndexMap<String, T>`, keeping key order                   |
+| `{ title: string; [key: string]: string }` | a struct with an `extra` map for the other keys                 |
+| `{ kind: 'a'; … } \| { kind: 'b'; … }`     | an enum tagged by `kind`, one variant per member                |
+| other unions of object or array types      | an untagged enum: the first variant that matches is taken       |
+| object types and interfaces                | a struct in `types`, named after the interface when it has one  |
+| `unknown`, `any`                           | `xph::Data`                                                     |
+| Server methods                             | a closure: a type parameter of `Server` bounded by `Fn(…) -> …` |
 
 Every generated type derives `Debug`, `Clone` and `PartialEq`, and structs derive `Default` when
 all their fields have one. Structurally identical types share one Rust type across components.

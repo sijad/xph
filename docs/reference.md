@@ -161,10 +161,11 @@ export interface Server {
 
 ### Rust server data
 
-With `target: 'rust'`, the server script is the body of a Rust function
-that receives `props: &Props` and returns a `Server` struct. Field names
+With `target: 'rust'`, the server script is the body of an async Rust
+function that receives `props: &Props` and ends in `Server { … }`. It can
+`.await`, and `?` works on any error. Field names
 are snake case (`itemCount` becomes `item_count`), and server methods are
-boxed closures with annotated parameter types. See the Rust guide.
+closures. See the Rust guide.
 
 ```astro rust
 ---
@@ -181,7 +182,7 @@ export interface Server {
 <script is:server>
 	Server {
 		item_count: props.items.len() as f64,
-		label: Box::new(|name: String| format!("{name}:")),
+		label: |name: String| format!("{name}:"),
 	}
 </script>
 

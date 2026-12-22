@@ -1,0 +1,9 @@
+---
+import Row from "./Row.astro";
+export interface Item { name: string; href: string; active: boolean; featured: boolean; tags: string[]; }
+export interface GroupData { id: string; name: string; items: Item[]; }
+export interface Props { group: GroupData; }
+const props = Astro.props;
+---
+
+<section id={props.group.id}><h2>{props.group.name}</h2>{props.group.items.length === 0 ? <p>No items</p> : <ul>{props.group.items.map((item) => <Row item={item} />)}</ul>}</section>

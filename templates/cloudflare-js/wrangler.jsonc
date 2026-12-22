@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "{{name}}",
+  "main": "dist/server/worker.js",
+  "compatibility_date": "2026-06-01",
+  // Runs before `wrangler dev` and `wrangler deploy`, and again when src/ changes in dev.
+  "build": {
+    "command": "npx xph-cloudflare build",
+    "watch_dir": "src"
+  },
+  // public/ and the built CSS and JavaScript, served before the Worker runs.
+  "assets": {
+    "directory": "dist/client"
+  }
+}

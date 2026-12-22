@@ -4,6 +4,7 @@ import { readdirSync } from 'node:fs';
 import * as prettier from 'prettier';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { build } from './fixtures/php.js';
 import {
@@ -19,6 +20,7 @@ import {
 	templateNames,
 	updateAgents,
 } from '../packages/xph/src/index.js';
+import { formatNext, formatPlan } from '../packages/xph/src/init-output.js';
 import { listTemplateFiles } from '../packages/xph/src/templates.js';
 import { typeScriptType } from '../packages/xph/src/contracts.js';
 import { cases, servers, shared, svg } from './fixtures/parity.js';
@@ -706,11 +708,13 @@ describe('init', () => {
 			template: template('rust'),
 			confirm: (edits) => (asked.push(...edits.map((edit) => edit.path)), true),
 		});
-		expect(asked).toEqual(['Cargo.toml', 'build.rs', 'src/lib.rs']);
-		expect(result.updated).toEqual(expect.arrayContaining(asked));
+		// Asked about every file it writes, not only the existing ones.
+		expect(asked.sort()).toEqual([...result.created, ...result.updated].sort());
+		expect(asked).toContain('package.json');
+		expect(result.updated).toEqual(['Cargo.toml', 'build.rs', 'src/lib.rs']);
 		expect(await readFile(join(root, 'Cargo.toml'), 'utf8')).toBe(
-			'[package]\nname = "app"\n\n[dependencies]\nxph = "0.1.3"\nserde = "1"\n\n' +
-				'[build-dependencies]\nxph = { version = "0.1.3", features = ["build"] }\n',
+			'[package]\nname = "app"\n\n[dependencies]\nxph = "0.2.0"\nserde = "1"\n\n' +
+				'[build-dependencies]\nxph = { version = "0.2.0", features = ["build"] }\n',
 		);
 		expect(await readFile(join(root, 'build.rs'), 'utf8')).toBe(
 			'fn main() {\n    xph::build::Builder::new().build();\n    println!("cargo:rerun-if-changed=build.rs");\n}\n',
@@ -729,7 +733,7 @@ describe('init', () => {
 		expect(again.updated).not.toContain('Cargo.toml');
 	});
 
-	it('leaves existing files alone when the changes are declined', async () => {
+	it('writes nothing when the changes are declined', async () => {
 		const files = {
 			'Cargo.toml': '[package]\nname = "app"\n',
 			'build.rs': 'fn main() {\n}\n',
@@ -739,6 +743,9 @@ describe('init', () => {
 		const result = await init(root, { template: template('rust'), confirm: () => false });
 		for (const [file, content] of Object.entries(files))
 			expect(await readFile(join(root, file), 'utf8')).toBe(content);
+		expect((await readdir(root)).sort()).toEqual(['Cargo.toml', 'build.rs', 'src']);
+		expect(await readdir(join(root, 'src'))).toEqual(['lib.rs']);
+		expect(result.created).toEqual([]);
 		expect(result.next).toEqual(
 			expect.arrayContaining([
 				'cargo add xph',
@@ -746,6 +753,28 @@ describe('init', () => {
 				'#   xph::build::Builder::new().build();',
 			]),
 		);
+	});
+
+	it('lists every file before asking, and numbers the next steps', async () => {
+		const root = await project({ '.gitignore': 'tmp/\n', '.prettierrc': '{}\n' });
+		let plan = '';
+		await init(root, {
+			template: template('laravel-rust'),
+			confirm: (edits, kept) => ((plan = formatPlan('app', edits, kept)), false),
+		});
+		plan = stripVTControlCharacters(plan);
+		for (const line of [
+			'create   build.rs',
+			'create   package.json',
+			'create   src/http/handlers/xph_pages.rs',
+			'keep     .prettierrc (already exists)',
+		])
+			expect(plan).toContain(`  ${line}`);
+		expect(
+			stripVTControlCharacters(
+				formatNext(['# add a route:', '#   route();', 'npm run dev   # then open /xph']),
+			),
+		).toBe('Next steps:\n  1. Add a route:\n       route();\n  2. npm run dev  # then open /xph');
 	});
 
 	it('merges into existing files without overwriting them', async () => {

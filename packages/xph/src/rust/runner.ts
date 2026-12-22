@@ -10,27 +10,29 @@ import { componentStruct, moduleName, rustString } from './types.js';
 function main({ outDir, id, props, slots }: RunInput) {
 	const path = `views::${moduleName(id)}`;
 	const entries = Object.entries(slots);
-	const closures = entries.map(
-		([, html], i) =>
-			`    let slot_${i} = |out: &mut xph::Out, _: &[xph::Data]| -> xph::Result<()> { out.raw(${rustString(html)}); Ok(()) };\n`,
-	);
-	const list = entries.map(([name], i) => `(${rustString(name)}, &slot_${i})`);
+	const names = entries.map(([name]) => rustString(name)).join(', ');
+	const arms = entries
+		.map(([name, html]) => `${rustString(name)} => ${rustString(html)}, `)
+		.join('');
 	return `// Written by \`xph render\` and removed when it ends.
 #![allow(warnings)]
 
 #[path = ${rustString(join(outDir, 'mod.rs'))}]
 mod views;
 
-fn render() -> xph::Result<String> {
+async fn render() -> xph::Result<String> {
     let props = <${path}::Props as xph::FromData>::from_data(${dataLiteral(props)})?;
-${closures.join('')}    let slots: &[(&str, &xph::SlotFn<'_>)] = &[${list.join(', ')}];
+    let slots = xph::slots(&[${names}], |name: xph::SlotName, _: Vec<xph::Data>, mut out: xph::Out| async move {
+        out.raw(match name.0 { ${arms}_ => "" });
+        Ok(out)
+    });
     let mut out = xph::Out::new();
-    <${path}::${componentStruct(id)} as xph::Component>::render_into(&props, &xph::Slots::new(slots), &mut out)?;
+    <${path}::${componentStruct(id)} as xph::Component>::render_into(&props, &slots, &mut out).await?;
     Ok(out.into_html().into_string())
 }
 
 fn main() {
-    match render() {
+    match xph::block_on(render()) {
         Ok(html) => print!("{html}"),
         Err(error) => {
             eprintln!("{}", error.details());

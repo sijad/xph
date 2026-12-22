@@ -17,10 +17,11 @@ use Twig\Environment;
 use Twig\Loader\FilesystemLoader;
 use Twig\Source;
 
-[$script, $directory, $ssr, $iterations, $samples, $renders] = $argv;
+// One engine per process: run.mjs runs this once for each.
+[$script, $directory, $engine, $fixturesFile, $ssr, $warmup, $iterations, $samples, $renders] = $argv;
 $files = new Filesystem();
 $compiler = new BladeCompiler($files, $directory . '/cache');
-$files->makeDirectory($directory . '/cache');
+$files->ensureDirectoryExists($directory . '/cache');
 $resolver = new EngineResolver();
 $resolver->register('blade', fn() => new CompilerEngine($compiler, $files));
 $container = new Container();
@@ -33,7 +34,7 @@ $twig = new Environment(new FilesystemLoader($directory), [
   'autoescape' => 'html',
 ]);
 \Xph\configure($directory, false);
-$fixtures = json_decode(file_get_contents($directory . '/fixtures.json'), true, 512, JSON_THROW_ON_ERROR);
+$fixtures = json_decode(file_get_contents($fixturesFile), true, 512, JSON_THROW_ON_ERROR);
 
 // Laravel's default root view, as inertia-laravel's @inertiaHead and @inertia directives render it.
 file_put_contents($directory . '/inertia-root.blade.php', '<!DOCTYPE html><html><head><meta charset="utf-8">{!! implode("\n", $ssr[\'head\']) !!}</head><body>{!! $ssr[\'body\'] !!}</body></html>');
@@ -76,42 +77,27 @@ $results = [];
 foreach ($fixtures as $fixture) {
   $name = $fixture['name'];
   $data = $fixture['data'];
-  $renderers = [
+  $render = match ($engine) {
     'xph' => fn() => \Xph\render($name, $data),
     'blade' => fn() => $factory->make($name, $data)->render(),
     'twig' => fn() => $twig->render($name . '.html.twig', $data),
     'inertia' => fn() => inertia($http, $factory, $name, $data),
-  ];
-  $expected = trim($renderers['blade']());
-  $inertiaHTML = inertiaApp($renderers['inertia']());
-  // xph may preserve one newline after its frontmatter; ignore only outer whitespace.
-  foreach ($renderers as $engine => $render) {
-    if ($engine === 'inertia') continue;
-    $actual = trim($render());
-    if ($expected !== $actual) {
-      throw new RuntimeException('Output mismatch: ' . $name . ' (' . $engine . ')' . "\nBlade: " . $expected . "\nActual: " . $actual);
-    }
-  }
+  };
   $twigSource = new Source($fixture['twig'], $name . '.html.twig');
-  $compilers = [
+  $compile = match ($engine) {
     'blade' => fn() => $compiler->compileString($fixture['blade']),
     'twig' => fn() => $twig->compileSource($twigSource),
-  ];
-  for ($i = 0; $i < 10; $i++) {
-    foreach ($compilers as $operation) $operation();
-    foreach ($renderers as $operation) $operation();
+    default => null,
+  };
+  // xph may preserve one newline after its frontmatter; ignore only outer whitespace.
+  $html = $engine === 'inertia' ? inertiaApp($render()) : trim($render());
+  foreach (array_filter([$compile, $render]) as $operation) {
+    for ($end = hrtime(true) + (int) $warmup * 1_000_000; hrtime(true) < $end;) $operation();
   }
-  $row = ['bytes' => strlen($expected), 'expected' => $expected, 'html' => ['inertia' => $inertiaHTML], 'compile' => ['blade' => [], 'twig' => []], 'render' => ['xph' => [], 'blade' => [], 'twig' => [], 'inertia' => []]];
+  $row = ['html' => $html, 'compile' => [], 'render' => []];
   for ($sample = 0; $sample < (int) $samples; $sample++) {
-    // Rotate engines between batches to reduce systematic ordering bias.
-    foreach (['compile' => $compilers, 'render' => $renderers] as $stage => $operations) {
-      $engines = array_keys($operations);
-      $offset = $sample % count($engines);
-      $order = array_merge(array_slice($engines, $offset), array_slice($engines, 0, $offset));
-      foreach ($order as $engine) {
-        $row[$stage][$engine][] = measure($operations[$engine], (int) ($stage === 'compile' ? $iterations : $renders));
-      }
-    }
+    if ($compile) $row['compile'][] = measure($compile, (int) $iterations);
+    $row['render'][] = measure($render, (int) $renders);
   }
   $results[$name] = $row;
 }

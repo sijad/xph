@@ -191,7 +191,7 @@ return ['upper' => strtoupper($props['name']), 'double' => fn(float $x): float =
   let _closing = "</script>";
   Server {
     upper: props.name.to_uppercase(),
-    double: Box::new(|x: f64| x * 2.0),
+    double: |x: f64| x * 2.0,
     label: Box::new(|name: String, n: f64| format!("{name}#{n}")),
   }
 </script>`,

@@ -18,7 +18,7 @@ export const rust: TargetBackend<RustExpressions, RustLowering> = {
 	guide: {
 		language: 'Rust',
 		serverBlock:
-			'a `<script is:server>` block: the body of a Rust function that receives `props: &Props` and returns `Server { … }` (snake_case fields)',
+			'a `<script is:server>` block: the body of an async Rust function that receives `props: &Props` and ends in `Server { … }` (snake_case fields); `?` works on any error, and an early `return` gives a `Result`: `return Ok(Server { … })` or `return Err(…)`',
 		docs: 'rust',
 		output: "cargo's `OUT_DIR` (written by `build.rs`)",
 	},

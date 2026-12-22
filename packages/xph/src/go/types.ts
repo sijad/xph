@@ -72,6 +72,7 @@ export function fieldIdents(fields: Field[]): string[] {
 export function moduleName(id: string): string {
 	const name = id
 		.replace(/\//g, '_')
+		.replace(/\.\.\./g, '_rest_')
 		.replace(/([a-z0-9])([A-Z])/g, '$1_$2')
 		.replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
 		.replace(/[^A-Za-z0-9_]+/g, '_')

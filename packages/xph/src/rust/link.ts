@@ -169,7 +169,9 @@ export function linkRust(
 		const name = componentStruct(id);
 		exported.set(name, (exported.get(name) ?? 0) + 1);
 	}
-	let root = HEADER + '#![allow(dead_code, unused_imports, clippy::all)]\n\npub mod types;\n';
+	let root =
+		HEADER +
+		'#![allow(dead_code, unused_imports, non_snake_case, clippy::all)]\n\npub mod types;\n';
 	for (const { id } of components) root += `pub mod ${moduleName(id)};\n`;
 	root += '\n';
 	for (const { id } of components) {

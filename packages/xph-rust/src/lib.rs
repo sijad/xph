@@ -7,11 +7,11 @@
 //! ```ignore
 //! mod views; // the generated module
 //!
-//! let html = views::page::render(&views::page::Props { title: "Hello".into() })?;
+//! let html = views::page::render(&views::page::Props { title: "Hello".into() }).await?;
 //!
 //! // Collect the assets of everything rendered for one response.
 //! let mut renderer = xph::Renderer::new(&views::MANIFEST);
-//! let body = renderer.render::<views::page::Page>(&props)?;
+//! let body = renderer.render::<views::page::Page>(&props).await?;
 //! let head = renderer.styles();
 //! ```
 //!
@@ -28,6 +28,7 @@ mod value;
 
 use std::collections::HashSet;
 use std::fmt;
+use std::future::Future;
 
 pub use data::{Data, FromData, ToData};
 #[doc(hidden)]
@@ -59,6 +60,7 @@ pub use value::{
 pub struct Error {
     message: String,
     components: Vec<&'static str>,
+    code: Option<&'static str>,
 }
 
 impl Error {
@@ -66,7 +68,29 @@ impl Error {
         Self {
             message: message.into(),
             components: Vec::new(),
+            code: None,
         }
+    }
+
+    /// The error a server block returned. An [`Error`] is kept as it is; any other becomes
+    /// one with its message.
+    pub fn from_server(error: Box<dyn std::error::Error + 'static>) -> Self {
+        match error.downcast::<Error>() {
+            Ok(error) => *error,
+            Err(error) => Self::new(error.to_string()),
+        }
+    }
+
+    /// Tag the error with a code that survives rendering, such as `not_found`, for the code
+    /// that answers the request.
+    #[must_use]
+    pub fn with_code(mut self, code: &'static str) -> Self {
+        self.code = Some(code);
+        self
+    }
+
+    pub fn code(&self) -> Option<&'static str> {
+        self.code
     }
 
     /// The message and the component chain, such as `Missing value (in Child.xph < Page.xph)`.
@@ -164,56 +188,166 @@ impl serde::Serialize for Html {
     }
 }
 
-/// Renders slot content into `out`, receiving the positional values a child passes to
-/// `xph.slots.render(name, args)`.
-pub type SlotFn<'a> = dyn Fn(&mut Out, &[Data]) -> Result<()> + 'a;
-
-/// Named slot content passed to a component.
-#[derive(Clone, Copy)]
-pub struct Slots<'a> {
-    entries: &'a [(&'a str, &'a SlotFn<'a>)],
-}
-
-impl<'a> Slots<'a> {
-    pub const NONE: Slots<'static> = Slots { entries: &[] };
-
-    pub fn new(entries: &'a [(&'a str, &'a SlotFn<'a>)]) -> Self {
-        Self { entries }
-    }
-
-    pub fn get(&self, name: &str) -> Option<&'a SlotFn<'a>> {
-        self.entries
-            .iter()
-            .find(|(slot, _)| *slot == name)
-            .map(|(_, render)| *render)
-    }
-
-    pub fn has(&self, name: &str) -> bool {
-        self.get(name).is_some()
-    }
+/// Slot content a component receives. Generated code passes [`SlotSet`]s and [`NoSlots`].
+///
+/// Components are generic over their slots and call each other directly, so rendering
+/// allocates no futures, and a page's future is `Send` exactly when everything it awaits is.
+pub trait Slots {
+    /// Whether content was supplied for the slot.
+    fn has(&self, name: &str) -> bool;
 
     /// Render a slot into `out`; `false` when no content was supplied for it.
-    pub fn render(&self, out: &mut Out, name: &str, args: &[Data]) -> Result<bool> {
-        match self.get(name) {
-            Some(render) => render(out, args).map(|()| true),
-            None => Ok(false),
-        }
-    }
+    fn render(
+        &self,
+        out: &mut Out,
+        name: &str,
+        args: Vec<Data>,
+    ) -> impl Future<Output = Result<bool>>;
 
     /// Render a slot to a string; empty when no content was supplied for it.
-    pub fn render_to_string(&self, name: &str, args: &[Data]) -> Result<String> {
-        let mut out = Out::new();
-        self.render(&mut out, name, args)?;
-        Ok(out.into_string())
+    fn render_to_string(
+        &self,
+        name: &str,
+        args: Vec<Data>,
+    ) -> impl Future<Output = Result<String>> {
+        async move {
+            let mut out = Out::new();
+            self.render(&mut out, name, args).await?;
+            Ok(out.into_string())
+        }
     }
 }
 
-impl fmt::Debug for Slots<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_list()
-            .entries(self.entries.iter().map(|(name, _)| name))
-            .finish()
+/// No slot content.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoSlots;
+
+impl Slots for NoSlots {
+    fn has(&self, _: &str) -> bool {
+        false
     }
+
+    async fn render(&self, _: &mut Out, _: &str, _: Vec<Data>) -> Result<bool> {
+        Ok(false)
+    }
+}
+
+/// The name of the slot being rendered, as [`SlotSet`] content receives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SlotName(pub &'static str);
+
+/// Slot content: the slots it fills, and a function that renders one of them. The function
+/// takes the output by value and returns it, so content writes straight into the page.
+pub struct SlotSet<F> {
+    names: &'static [&'static str],
+    content: F,
+}
+
+/// Slot content for the slots `names`, rendered by `content`.
+pub fn slots<F, Fut>(names: &'static [&'static str], content: F) -> SlotSet<F>
+where
+    F: Fn(SlotName, Vec<Data>, Out) -> Fut,
+    Fut: Future<Output = Result<Out>>,
+{
+    SlotSet { names, content }
+}
+
+impl<F, Fut> Slots for SlotSet<F>
+where
+    F: Fn(SlotName, Vec<Data>, Out) -> Fut,
+    Fut: Future<Output = Result<Out>>,
+{
+    fn has(&self, name: &str) -> bool {
+        self.names.contains(&name)
+    }
+
+    async fn render(&self, out: &mut Out, name: &str, args: Vec<Data>) -> Result<bool> {
+        let Some(&name) = self.names.iter().find(|item| **item == name) else {
+            return Ok(false);
+        };
+        let buffer = std::mem::take(out);
+        *out = (self.content)(SlotName(name), args, buffer).await?;
+        Ok(true)
+    }
+}
+
+impl<F> fmt::Debug for SlotSet<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.names).finish()
+    }
+}
+
+/// Slot content behind a pointer, for a component that passes slot content to itself (directly
+/// or through others): its slots would otherwise nest into a new type at every level. Its
+/// futures are not `Send`.
+pub struct DynSlots<'a>(&'a dyn ErasedSlots);
+
+impl<'a> DynSlots<'a> {
+    pub fn new(slots: &'a impl Slots) -> Self {
+        Self(slots)
+    }
+}
+
+trait ErasedSlots {
+    fn has(&self, name: &str) -> bool;
+    fn render_boxed<'a>(
+        &'a self,
+        out: &'a mut Out,
+        name: &'a str,
+        args: Vec<Data>,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<bool>> + 'a>>;
+}
+
+impl<S: Slots> ErasedSlots for S {
+    fn has(&self, name: &str) -> bool {
+        Slots::has(self, name)
+    }
+
+    fn render_boxed<'a>(
+        &'a self,
+        out: &'a mut Out,
+        name: &'a str,
+        args: Vec<Data>,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<bool>> + 'a>> {
+        Box::pin(self.render(out, name, args))
+    }
+}
+
+impl Slots for DynSlots<'_> {
+    fn has(&self, name: &str) -> bool {
+        self.0.has(name)
+    }
+
+    async fn render(&self, out: &mut Out, name: &str, args: Vec<Data>) -> Result<bool> {
+        self.0.render_boxed(out, name, args).await
+    }
+}
+
+/// The error a server block returns: any error, so `?` works on every library's.
+pub type ServerError = Box<dyn std::error::Error + 'static>;
+
+/// Implemented by generated `Server` structs.
+pub trait ServerData {}
+
+/// What a server block ends in: `Server { … }`, which generated code wraps in `Ok`.
+#[diagnostic::on_unimplemented(
+    message = "end the server block in `Server {{ … }}`, not `{Self}`",
+    label = "the block's value",
+    note = "xph adds the `Ok` for you; only a `return` needs one: `return Ok(Server {{ … }})`, or `return Err(…)`"
+)]
+pub trait ServerValue<S> {
+    fn into_server(self) -> std::result::Result<S, ServerError>;
+}
+
+impl<S: ServerData> ServerValue<S> for S {
+    fn into_server(self) -> std::result::Result<S, ServerError> {
+        Ok(self)
+    }
+}
+
+/// The result of a server block that ends in a value: generated code wraps the block in it.
+pub fn server_value<S, V: ServerValue<S>>(value: V) -> std::result::Result<S, ServerError> {
+    value.into_server()
 }
 
 /// A compiled component. Generated modules implement it for a unit struct named after the
@@ -223,13 +357,47 @@ pub trait Component {
     /// The component id: its path in `srcDir` without `.xph`, such as `ui/Button`.
     const ID: &'static str;
 
-    fn render_into(props: &Self::Props, slots: &Slots<'_>, out: &mut Out) -> Result<()>;
+    fn render_into(
+        props: &Self::Props,
+        slots: &impl Slots,
+        out: &mut Out,
+    ) -> impl Future<Output = Result<()>>;
 
-    fn render(props: &Self::Props) -> Result<Html> {
-        let mut out = Out::new();
-        Self::render_into(props, &Slots::NONE, &mut out)?;
-        Ok(out.into_html())
+    fn render(props: &Self::Props) -> impl Future<Output = Result<Html>> {
+        async move {
+            let mut out = Out::new();
+            Self::render_into(props, &NoSlots, &mut out).await?;
+            Ok(out.into_html())
+        }
     }
+}
+
+/// Run a render to completion on the current thread, for code that is not async. A server
+/// block that awaits something needs the runtime it was written for instead.
+pub fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    use std::sync::Arc;
+    use std::task::{Context, Poll, Wake, Waker};
+
+    struct Thread(std::thread::Thread);
+    impl Wake for Thread {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    thread_local! {
+        // One per thread, made once: renders are short, and most never wait.
+        static WAKER: Waker = Waker::from(Arc::new(Thread(std::thread::current())));
+    }
+    WAKER.with(|waker| {
+        let mut context = Context::from_waker(waker);
+        let mut future = std::pin::pin!(future);
+        loop {
+            match future.as_mut().poll(&mut context) {
+                Poll::Ready(output) => return output,
+                Poll::Pending => std::thread::park(),
+            }
+        }
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -398,9 +566,9 @@ impl<'m> Renderer<'m> {
         Ok(())
     }
 
-    pub fn render<C: Component>(&mut self, props: &C::Props) -> Result<Html> {
+    pub async fn render<C: Component>(&mut self, props: &C::Props) -> Result<Html> {
         self.prepare(&[C::ID])?;
-        C::render(props)
+        C::render(props).await
     }
 
     /// `<link>` tags for prepared stylesheets not emitted yet.

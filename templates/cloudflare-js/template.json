@@ -1,0 +1,58 @@
+{
+  "description": "A Cloudflare Worker in JavaScript: every .xph file in src/pages has a URL, routed as Astro routes its pages.",
+  "files": [
+    ".prettierrc",
+    "public/favicon.svg",
+    "src/components/Layout.xph",
+    "src/lib/posts.ts",
+    "src/pages/404.xph",
+    "src/pages/blog/[slug].xph",
+    "src/pages/index.xph",
+    "tsconfig.json",
+    "wrangler.jsonc",
+    "xph.config.ts"
+  ],
+  "target": "js",
+  "cli": "xph-cloudflare",
+  "srcDir": "src",
+  "output": "`dist/server/` (components and `worker.js`) and `dist/client/` (static files)",
+  "skip": {
+    "tsconfig.json": [
+      "tsconfig.json"
+    ],
+    "wrangler.jsonc": [
+      "wrangler.jsonc",
+      "wrangler.json",
+      "wrangler.toml"
+    ]
+  },
+  "scripts": {
+    "dev": "wrangler dev --live-reload",
+    "build": "xph-cloudflare build",
+    "check": "xph-cloudflare check",
+    "deploy": "wrangler deploy",
+    "components": "xph components",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "types": "wrangler types"
+  },
+  "devDependencies": {
+    "xph-cloudflare": "^0.1.0",
+    "wrangler": "^4.0.0",
+    "prettier": "^3.9.10",
+    "prettier-plugin-xph": "^0.2.0",
+    "typescript": "^6.0.0"
+  },
+  "gitignore": [
+    "node_modules/",
+    "dist/",
+    ".wrangler/"
+  ],
+  "agents": "### Cloudflare Workers\n\n- Every `.xph` file in `src/pages` is a page, routed as Astro routes its pages: `index.xph` is `/`, `blog/[slug].xph` is `/blog/:slug`, `docs/[...path].xph` catches the rest. Names starting with `_` get no URL. Components live outside `src/pages`.\n- Route parameters arrive as string props of the same name; a rest parameter is `undefined` when it matches no segments, so declare it optional. Load other data in the server block, and `throw notFound()` (from `xph-cloudflare/runtime`) to answer with `404.xph`. `500.xph` gets `error`.\n- `npm run dev` builds with `xph-cloudflare build` and rebuilds on changes; check with `npx xph-cloudflare check`, not `xph build`. `public/` is served as is.\n- Read bindings (KV, D1, secrets) in server blocks with `import { env } from \"cloudflare:workers\"`. Run `npm run types` after changing `wrangler.jsonc`, so their types stay current.",
+  "next": [
+    "npm install",
+    "npm run types   # types of env and \"cloudflare:workers\" for server blocks",
+    "npm run dev   # http://localhost:8787",
+    "npm run deploy   # when you're ready, to your Cloudflare account"
+  ]
+}

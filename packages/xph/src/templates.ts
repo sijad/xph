@@ -20,6 +20,8 @@ export const templateNames = [
 	'laravel-go',
 	'wordpress-theme',
 	'wordpress-blocks',
+	'cloudflare-js',
+	'cloudflare-rust',
 ] as const;
 
 const REPOSITORY = 'sijad/xph';

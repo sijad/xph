@@ -1,0 +1,140 @@
+{
+	"environment": {
+		"date": "2026-12-22",
+		"locations": ["EVN"],
+		"astro": "7.5.3",
+		"adapter": "15.0.0",
+		"rustc": "1.100.1"
+	},
+	"settings": { "requests": 150, "interval": 100, "rounds": 2, "compatibilityDate": "2026-12-17" },
+	"pages": {
+		"static": {
+			"astro": {
+				"cpuP50": 839,
+				"cpuP75": 1022,
+				"cpuP99": 2754,
+				"cpuMean": 944.8940397350993,
+				"startupCpu": 0,
+				"requests": 151,
+				"errors": 0,
+				"sampleInterval": 2.7454545454545456
+			},
+			"xph-js": {
+				"cpuP50": 311,
+				"cpuP75": 362,
+				"cpuP99": 1096,
+				"cpuMean": 326.0993377483444,
+				"startupCpu": 4758,
+				"requests": 151,
+				"errors": 0,
+				"sampleInterval": 2.3230769230769233
+			},
+			"xph-rust": {
+				"cpuP50": 384,
+				"cpuP75": 428,
+				"cpuP99": 2013,
+				"cpuMean": 411.5933333333333,
+				"startupCpu": 0,
+				"requests": 150,
+				"errors": 0,
+				"sampleInterval": 2.380952380952381
+			}
+		},
+		"dynamic": {
+			"astro": {
+				"cpuP50": 793,
+				"cpuP75": 980,
+				"cpuP99": 2636,
+				"cpuMean": 933.2133333333334,
+				"startupCpu": 0,
+				"requests": 150,
+				"errors": 0,
+				"sampleInterval": 3.125
+			},
+			"xph-js": {
+				"cpuP50": 298,
+				"cpuP75": 340,
+				"cpuP99": 472,
+				"cpuMean": 292.80132450331126,
+				"startupCpu": 0,
+				"requests": 151,
+				"errors": 0,
+				"sampleInterval": 3.02
+			},
+			"xph-rust": {
+				"cpuP50": 387,
+				"cpuP75": 427,
+				"cpuP99": 643,
+				"cpuMean": 394.66,
+				"startupCpu": 0,
+				"requests": 150,
+				"errors": 0,
+				"sampleInterval": 2.6785714285714284
+			}
+		},
+		"list-100": {
+			"astro": {
+				"cpuP50": 966,
+				"cpuP75": 1461,
+				"cpuP99": 3317,
+				"cpuMean": 1375.3624161073826,
+				"startupCpu": 0,
+				"requests": 149,
+				"errors": 0,
+				"sampleInterval": 2.9215686274509802
+			},
+			"xph-js": {
+				"cpuP50": 476,
+				"cpuP75": 598,
+				"cpuP99": 2632,
+				"cpuMean": 544.8926174496644,
+				"startupCpu": 0,
+				"requests": 149,
+				"errors": 0,
+				"sampleInterval": 2.5689655172413794
+			},
+			"xph-rust": {
+				"cpuP50": 382,
+				"cpuP75": 483,
+				"cpuP99": 862,
+				"cpuMean": 405.11333333333334,
+				"startupCpu": 0,
+				"requests": 150,
+				"errors": 0,
+				"sampleInterval": 2.6785714285714284
+			}
+		},
+		"dashboard-nested": {
+			"astro": {
+				"cpuP50": 2771,
+				"cpuP75": 3350,
+				"cpuP99": 15236,
+				"cpuMean": 3224.4133333333334,
+				"startupCpu": 0,
+				"requests": 150,
+				"errors": 0,
+				"sampleInterval": 1.7647058823529411
+			},
+			"xph-js": {
+				"cpuP50": 1347,
+				"cpuP75": 1638,
+				"cpuP99": 5873,
+				"cpuMean": 1641.9066666666668,
+				"startupCpu": 0,
+				"requests": 150,
+				"errors": 0,
+				"sampleInterval": 2.2058823529411766
+			},
+			"xph-rust": {
+				"cpuP50": 665,
+				"cpuP75": 800,
+				"cpuP99": 1122,
+				"cpuMean": 693.5333333333333,
+				"startupCpu": 0,
+				"requests": 150,
+				"errors": 0,
+				"sampleInterval": 2.586206896551724
+			}
+		}
+	}
+}

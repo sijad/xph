@@ -1,0 +1,26 @@
+---
+import Layout from "../components/Layout.xph";
+import Group from "../components/Group.xph";
+export interface Item { name: string; href: string; active: boolean; featured: boolean; tags: string[]; }
+export interface GroupData { id: string; name: string; items: Item[]; }
+export interface Server { title: string; groups: GroupData[]; }
+---
+
+<script is:server>
+  Server {
+    title: "Dashboard <overview> & activity".into(),
+    groups: (0..10).map(|g| types::GroupData {
+      id: format!("group-{g}"),
+      name: format!("Group <{g}> & team"),
+      items: (0..if g % 4 == 0 { 0 } else { 20 }).map(|i| types::Item {
+        name: format!("Item \"{i}\" <details> & notes"),
+        href: format!("/items/{g}/{i}?view=full&sort=name"),
+        active: i % 3 != 0,
+        featured: i % 5 == 0,
+        tags: (0..3).map(|t| format!("Tag <{t}> & label")).collect(),
+      }).collect(),
+    }).collect(),
+  }
+</script>
+
+<Layout title={server.title}><h1>{server.title}</h1>{server.groups.map((group) => <Group group={group} />)}</Layout>

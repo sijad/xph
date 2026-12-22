@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadTemplate, type TemplateEdit, type TemplateStep } from './templates.js';
@@ -63,27 +63,48 @@ export async function scaffold(
 	directory: string,
 	options: ScaffoldOptions,
 ): Promise<ScaffoldResult> {
-	const result: ScaffoldResult = { created: [], updated: [], skipped: [] };
-	const write = async (path: string, content: string, kind: 'created' | 'updated') => {
+	const { edits, skipped } = planScaffold(directory, options);
+	return { ...(await writeEdits(directory, edits)), skipped };
+}
+
+async function writeEdits(directory: string, edits: FileEdit[]) {
+	const created: string[] = [];
+	const updated: string[] = [];
+	for (const { path, before, after } of edits) {
 		const file = join(directory, path);
 		await mkdir(dirname(file), { recursive: true });
-		await writeFile(file, content);
-		result[kind].push(path);
-	};
-	const read = async (path: string) => {
-		try {
-			return await readFile(join(directory, path), 'utf8');
-		} catch (e) {
-			if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-			throw e;
-		}
-	};
+		await writeFile(file, after);
+		(before === undefined ? created : updated).push(path);
+	}
+	return { created, updated };
+}
+
+/** A project file's text, or undefined when it does not exist. */
+function readProjectFile(directory: string, path: string): string | undefined {
+	try {
+		return readFileSync(join(directory, path), 'utf8');
+	} catch (e) {
+		if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+		throw e;
+	}
+}
+
+/** The files `scaffold` writes, and those it leaves unchanged. */
+function planScaffold(
+	directory: string,
+	options: ScaffoldOptions,
+): { edits: FileEdit[]; skipped: string[] } {
+	const edits: FileEdit[] = [];
+	const skipped: string[] = [];
+	const read = (path: string) => readProjectFile(directory, path);
+	const write = (path: string, before: string | undefined, after: string) =>
+		edits.push({ path, before, after });
 	for (const [path, content] of Object.entries(options.files)) {
-		if ((await read(path)) === undefined) await write(path, content, 'created');
-		else result.skipped.push(path);
+		if (read(path) === undefined) write(path, undefined, content);
+		else skipped.push(path);
 	}
 	if (options.packageJson) {
-		const existing = await read('package.json');
+		const existing = read('package.json');
 		const json = existing === undefined ? {} : JSON.parse(existing);
 		let changed = existing === undefined;
 		if (existing === undefined) {
@@ -103,44 +124,39 @@ export async function scaffold(
 			}
 		}
 		const indent = existing?.match(/^[ \t]+(?=")/m)?.[0] ?? '  ';
-		if (changed)
-			await write(
-				'package.json',
-				JSON.stringify(json, null, indent) + '\n',
-				existing === undefined ? 'created' : 'updated',
-			);
-		else result.skipped.push('package.json');
+		if (changed) write('package.json', existing, JSON.stringify(json, null, indent) + '\n');
+		else skipped.push('package.json');
 	}
 	if (options.gitignore) {
-		const existing = (await read('.gitignore')) ?? '';
+		const before = read('.gitignore');
+		const existing = before ?? '';
 		const lines = new Set(existing.split(/\r?\n/).map((line) => line.trim()));
 		const missing = options.gitignore.filter((line) => !lines.has(line));
 		if (missing.length)
-			await write(
+			write(
 				'.gitignore',
+				before,
 				existing + (existing && !existing.endsWith('\n') ? '\n' : '') + missing.join('\n') + '\n',
-				existing ? 'updated' : 'created',
 			);
-		else result.skipped.push('.gitignore');
+		else skipped.push('.gitignore');
 	}
 	if (options.agents) {
 		// Blank lines around the content keep it as Prettier formats Markdown.
 		const block = `${AGENTS_START}\n\n${options.agents.trim()}\n\n${AGENTS_END}`;
-		const existing = await read('AGENTS.md');
-		if (existing === undefined) await write('AGENTS.md', block + '\n', 'created');
+		const existing = read('AGENTS.md');
+		if (existing === undefined) write('AGENTS.md', undefined, block + '\n');
 		else {
 			const current = agentsBlock(existing);
 			const next = current
 				? existing.slice(0, current.start) + block + existing.slice(current.end)
 				: existing.trimEnd() + '\n\n' + block + '\n';
-			if (next !== existing) await write('AGENTS.md', next, 'updated');
-			else result.skipped.push('AGENTS.md');
+			if (next !== existing) write('AGENTS.md', existing, next);
+			else skipped.push('AGENTS.md');
 		}
 		// Claude Code reads CLAUDE.md, which can import AGENTS.md.
-		if ((await read('CLAUDE.md')) === undefined)
-			await write('CLAUDE.md', '@AGENTS.md\n', 'created');
+		if (read('CLAUDE.md') === undefined) write('CLAUDE.md', undefined, '@AGENTS.md\n');
 	}
-	return result;
+	return { edits, skipped };
 }
 
 function packageName(directory: string) {
@@ -222,10 +238,12 @@ export interface InitOptions {
 	/** A template name, a local directory, or `github:owner/repo/path#ref`. */
 	template: string;
 	/**
-	 * Asked before init changes files that already exist, such as adding routes; resolve true to
-	 * make the changes. Without it, or when it resolves false, init prints them as next steps.
+	 * Asked before init writes anything, when it would change files that already exist or make a
+	 * next step's change itself. Gets every file init would write, and the existing files it keeps.
+	 * When it resolves false, nothing is written. Without it, init adds the template's files and
+	 * returns the changes to the project's own code as next steps.
 	 */
-	confirm?: (edits: FileEdit[]) => boolean | Promise<boolean>;
+	confirm?: (edits: FileEdit[], kept: string[]) => boolean | Promise<boolean>;
 }
 
 /** A change init can make to a project file. */
@@ -242,6 +260,8 @@ export interface InitResult extends ScaffoldResult {
 	source: string;
 	/** What to do next, given what the directory already has. */
 	next: string[];
+	/** Files `next` says to change by hand, which init changes itself once confirmed. */
+	pending: string[];
 }
 
 /** Create a project from a template, or add xph to an existing one, in `directory`. */
@@ -254,7 +274,7 @@ export async function init(directory: string, options: InitOptions): Promise<Ini
 		if (manifest.skip?.[path]?.some((other) => existsSync(join(directory, other)))) continue;
 		project[path] = content.replaceAll('{{name}}', name).replaceAll('{{title}}', title);
 	}
-	const result = await scaffold(directory, {
+	const { edits, skipped } = planScaffold(directory, {
 		files: project,
 		packageJson: {
 			scripts: manifest.scripts,
@@ -270,39 +290,45 @@ export async function init(directory: string, options: InitOptions): Promise<Ini
 		}),
 	});
 	const steps = manifest.next ?? [];
-	let plan = planSteps(directory, steps, true);
-	if (plan.edits.length) {
-		if (options.confirm && (await options.confirm(plan.edits))) {
-			for (const edit of plan.edits) {
-				const file = join(directory, edit.path);
-				await mkdir(dirname(file), { recursive: true });
-				await writeFile(file, edit.after);
-				if (edit.before === undefined) result.created.push(edit.path);
-				else if (!result.updated.includes(edit.path)) result.updated.push(edit.path);
-			}
-		} else plan = planSteps(directory, steps, false);
-	}
-	return { ...result, source, next: plan.next };
+	const automatic = planSteps(directory, edits, steps, true);
+	const manual = planSteps(directory, edits, steps, false);
+	const pending = automatic.edits
+		.filter((edit) => edit.after !== edits.find((other) => other.path === edit.path)?.after)
+		.map((edit) => edit.path);
+	const { confirm } = options;
+	if (!confirm)
+		return {
+			...(await writeEdits(directory, edits)),
+			skipped,
+			source,
+			next: manual.next,
+			pending,
+		};
+	const kept = skipped.filter((path) => !pending.includes(path));
+	const ask = pending.length > 0 || edits.some((edit) => edit.before !== undefined);
+	if (ask && !(await confirm(automatic.edits, kept)))
+		return { created: [], updated: [], skipped, source, next: manual.next, pending };
+	return {
+		...(await writeEdits(directory, automatic.edits)),
+		skipped: kept,
+		source,
+		next: automatic.next,
+		pending: [],
+	};
 }
 
 /**
- * The template's next steps, leaving out those the directory has already done. With `edit`, the
- * steps init can do itself become edits instead of lines to print.
+ * The template's next steps, leaving out those already done once `planned` is written. With
+ * `edit`, the steps init can do itself are added to the planned edits instead.
  */
 function planSteps(
 	directory: string,
+	planned: FileEdit[],
 	steps: TemplateStep[],
 	edit: boolean,
 ): { next: string[]; edits: FileEdit[] } {
-	const contents = new Map<string, string | undefined>();
-	const read = (file: string) => {
-		if (contents.has(file)) return contents.get(file);
-		try {
-			return readFileSync(join(directory, file), 'utf8');
-		} catch {
-			return undefined;
-		}
-	};
+	const edits = new Map(planned.map((edit) => [edit.path, edit]));
+	const read = (file: string) => edits.get(file)?.after ?? readProjectFile(directory, file);
 	const next: string[] = [];
 	for (const step of steps) {
 		if (typeof step === 'string') {
@@ -311,20 +337,15 @@ function planSteps(
 		}
 		const done = new RegExp(step.unless.matches, 'm');
 		if (step.unless.files.some((file) => done.test(read(file) ?? ''))) continue;
-		const file = step.unless.files.find((file) => read(file) !== undefined) ?? step.unless.files[0];
-		const changed = edit && step.edit ? applyEdit(read(file), step.edit) : undefined;
-		if (changed === undefined) next.push(...step.say);
-		else contents.set(file, changed);
+		const path = step.unless.files.find((file) => read(file) !== undefined) ?? step.unless.files[0];
+		const after = edit && step.edit ? applyEdit(read(path), step.edit) : undefined;
+		if (after === undefined) next.push(...step.say);
+		else {
+			const before = edits.has(path) ? edits.get(path)!.before : readProjectFile(directory, path);
+			edits.set(path, { path, before, after });
+		}
 	}
-	const edits: FileEdit[] = [];
-	for (const [path, after] of contents) {
-		let before: string | undefined;
-		try {
-			before = readFileSync(join(directory, path), 'utf8');
-		} catch {}
-		if (after !== undefined && after !== before) edits.push({ path, before, after });
-	}
-	return { next, edits };
+	return { next, edits: [...edits.values()] };
 }
 
 /** The file with the edit made, or undefined when the edit has nowhere to go. */

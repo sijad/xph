@@ -11,6 +11,10 @@ import { renderReference } from './reference.mjs';
 
 export const referencePath = resolve(import.meta.dirname, '../docs/reference.md');
 export const benchmarksPath = resolve(import.meta.dirname, '../benchmarks/results.json');
+export const cloudflareBenchmarksPath = resolve(
+	import.meta.dirname,
+	'../benchmarks/cloudflare-live-results.json',
+);
 
 const root = resolve(import.meta.dirname, '..');
 const lenisPath = resolve(root, 'node_modules/lenis/dist/lenis.min.js');
@@ -20,6 +24,7 @@ export async function buildWebsite({
 	outDir = resolve(sourceDir, 'dist'),
 	referenceFile = referencePath,
 	benchmarksFile = benchmarksPath,
+	cloudflareBenchmarksFile = cloudflareBenchmarksPath,
 } = {}) {
 	const grammar = await readGrammar();
 	const highlighter = await createHighlighter({
@@ -48,8 +53,9 @@ export async function buildWebsite({
 		}
 		if (source.includes('<!-- xph:benchmarks -->')) {
 			const results = JSON.parse(await readFile(benchmarksFile, 'utf8'));
+			const cloudflareResults = JSON.parse(await readFile(cloudflareBenchmarksFile, 'utf8'));
 			source = source
-				.replace(/^\t*<!-- xph:benchmarks -->/m, () => renderBenchmarks(results))
+				.replace(/^\t*<!-- xph:benchmarks -->/m, () => renderBenchmarks(results, cloudflareResults))
 				.replace(/^\t*<!-- xph:speedups -->/m, () => renderSpeedups(results));
 		}
 		let count = 0;

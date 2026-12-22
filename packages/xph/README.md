@@ -5,7 +5,7 @@ A fast, typesafe template engine built for both humans and LLMs.
 Write Astro-like components with typed props, scoped CSS and bundled JavaScript, and compile
 them to native JavaScript, PHP, Rust or Go.
 
-[Website](https://xph.js.org/) · [Syntax reference](https://github.com/sijad/xph/blob/main/docs/reference.md) · [JavaScript guide](https://github.com/sijad/xph/blob/main/docs/js.md) · [PHP guide](https://github.com/sijad/xph/blob/main/docs/php.md) · [Rust guide](https://github.com/sijad/xph/blob/main/docs/rust.md) · [Go guide](https://github.com/sijad/xph/blob/main/docs/go.md) · [WordPress](https://www.npmjs.com/package/xph-wordpress) · [Laravel](https://github.com/sijad/xph-laravel)
+[Website](https://xph.js.org/) · [Syntax reference](https://github.com/sijad/xph/blob/main/docs/reference.md) · [JavaScript guide](https://github.com/sijad/xph/blob/main/docs/js.md) · [PHP guide](https://github.com/sijad/xph/blob/main/docs/php.md) · [Rust guide](https://github.com/sijad/xph/blob/main/docs/rust.md) · [Go guide](https://github.com/sijad/xph/blob/main/docs/go.md) · [WordPress](https://www.npmjs.com/package/xph-wordpress) · [Cloudflare Workers](https://www.npmjs.com/package/xph-cloudflare) · [Laravel](https://github.com/sijad/xph-laravel)
 
 ## Get started
 
@@ -14,7 +14,7 @@ npx xph init my-site --template=js
 ```
 
 Pick the starter for your server: `js`, `php`, `rust`, `go`, `laravel`, `laravel-rust`,
-`laravel-go`, `wordpress-theme` or `wordpress-blocks`. Run it inside an existing project to
+`laravel-go`, `wordpress-theme`, `wordpress-blocks`, `cloudflare-js` or `cloudflare-rust`. Run it inside an existing project to
 add xph to it; it asks before changing any of your files.
 
 See [Getting started](https://xph.js.org/#get-started) for each starter's commands and for

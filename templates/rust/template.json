@@ -52,11 +52,11 @@
         "insert": [
           {
             "after": "^\\[dependencies\\]\\s*$",
-            "text": "xph = \"0.1.3\""
+            "text": "xph = \"0.2.0\""
           },
           {
             "at": "end",
-            "text": "\n[dependencies]\nxph = \"0.1.3\""
+            "text": "\n[dependencies]\nxph = \"0.2.0\""
           }
         ]
       }
@@ -75,11 +75,11 @@
         "insert": [
           {
             "after": "^\\[build-dependencies\\]\\s*$",
-            "text": "xph = { version = \"0.1.3\", features = [\"build\"] }"
+            "text": "xph = { version = \"0.2.0\", features = [\"build\"] }"
           },
           {
             "at": "end",
-            "text": "\n[build-dependencies]\nxph = { version = \"0.1.3\", features = [\"build\"] }"
+            "text": "\n[build-dependencies]\nxph = { version = \"0.2.0\", features = [\"build\"] }"
           }
         ]
       }

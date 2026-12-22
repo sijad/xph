@@ -1,0 +1,5 @@
+{
+	"name": "bench-rust",
+	"main": "build/index.js",
+	"compatibility_date": "2026-06-01",
+}

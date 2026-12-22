@@ -496,16 +496,16 @@ export class RustExpressions extends Expressions {
 			const name = this.typed(n.arguments[0]);
 			const list = n.arguments[1];
 			const args = !list
-				? '&[]'
+				? 'vec![]'
 				: ts.isArrayLiteralExpression(list)
-					? `&[${list.elements
+					? `vec![${list.elements
 							.map((item) => {
 								return `::xph::to_data(&(${this.typed(item).code}))`;
 							})
 							.join(', ')}]`
-					: `&::xph::args(&(${this.typed(list).code}))?`;
+					: `::xph::args(&(${this.typed(list).code}))?`;
 			return {
-				code: `slots.render_to_string(&::xph::string(&(${name.code})), ${args})?`,
+				code: `slots.render_to_string(&::xph::string(&(${name.code})), ${args}).await?`,
 				rt: string,
 				place: false,
 			};

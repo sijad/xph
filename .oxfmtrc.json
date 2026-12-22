@@ -11,6 +11,7 @@
 		"**/__snapshots__/**",
 		"pnpm-lock.yaml",
 		"**/AGENTS.md",
-		"templates/**"
+		"templates/**",
+		"website/particles.js"
 	]
 }

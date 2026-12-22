@@ -1,0 +1,12 @@
+---
+import Layout from "../components/Layout.xph";
+import ListItem from "../components/ListItem.xph";
+export interface Entry { name: string; active: boolean; }
+export interface Server { items: Entry[]; }
+---
+
+<script is:server>
+  Server { items: crate::data::list().into_iter().map(|(name, active)| types::Entry { name, active }).collect() }
+</script>
+
+<Layout title="List"><ul>{server.items.map((item) => <ListItem name={item.name} active={item.active} />)}</ul></Layout>

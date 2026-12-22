@@ -6,6 +6,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { linkRust } from '../packages/xph/src/index.js';
+import { endsInValue } from '../packages/xph/src/rust/emit.js';
 import { componentStruct, moduleName } from '../packages/xph/src/rust/types.js';
 import { cases, servers, shared, svg } from './fixtures/parity.js';
 
@@ -67,7 +68,7 @@ ${ids
 			: '';
 		return `        ${JSON.stringify(id)} => match ${props} {
             Ok(props) => {
-                ${same}<${path}::${componentStruct(id)} as xph::Component>::render(&props)
+                ${same}xph::block_on(<${path}::${componentStruct(id)} as xph::Component>::render(&props))
             }
             Err(error) => return json!({ "invalid": error }),
         },`;
@@ -212,7 +213,10 @@ describe.skipIf(!hasCargo)('Rust target parity with PHP', () => {
 		expect(exprs).toContain('pub scores: ::xph::IndexMap<String, f64>,');
 		expect(exprs).toContain('pub user: Option<super::types::ExprsUser>,');
 		const server = await readFile(join(views, 'server.rs'), 'utf8');
-		expect(server).toContain("pub double: Box<dyn Fn(f64) -> f64 + 'a>,");
+		expect(server).toContain(
+			'pub struct Server<DoubleFn, LabelFn>\nwhere\n\tDoubleFn: Fn(f64) -> f64,',
+		);
+		expect(server).toContain('pub double: DoubleFn,');
 		const types = await readFile(join(views, 'types.rs'), 'utf8');
 		expect(types).toContain('pub enum ExprsVariant {');
 		// Without rust: { serde: true }, types convert through xph::Data only.
@@ -305,7 +309,10 @@ describe('Rust target compilation', () => {
 		);
 		expect(parent.diagnostics).toEqual([]);
 		expect(parent.rust!.code).toContain(
-			'super::child::render_into(&super::child::Props { count: 2.0_f64, label: Some(String::from("x")) }',
+			'let __xph_props = super::child::Props { count: 2.0_f64, label: Some(String::from("x")) };',
+		);
+		expect(parent.rust!.code).toContain(
+			'super::child::render_into(&__xph_props, &__xph_slots, out).await?;',
 		);
 		const wrong = await rust('---\nimport Child from "./Child.xph";\n---\n<Child count="2" />', {
 			filename: 'Parent.xph',
@@ -423,7 +430,7 @@ describe.skipIf(!hasCargo)('Rust server values', () => {
 			);
 			await writeFile(
 				join(app, 'src', 'main.rs'),
-				'mod views;\n\nfn main() {\n    use xph::Component;\n    print!("{}", views::game::Game::render(&views::game::Props {}).unwrap());\n}\n',
+				'mod views;\n\nfn main() {\n    use xph::Component;\n    print!("{}", xph::block_on(views::game::Game::render(&views::game::Props {})).unwrap());\n}\n',
 			);
 			const ran = cargo(app, ['run', '--quiet']);
 			expect(ran.stderr).toBe('');
@@ -434,4 +441,122 @@ describe.skipIf(!hasCargo)('Rust server values', () => {
 			await rm(root, { recursive: true, force: true });
 		}
 	}, 600_000);
+});
+
+describe.skipIf(!hasCargo)('Rust async rendering', () => {
+	const components: Record<string, string> = {
+		// Passes its slot content on to itself, with an argument: slots behind a pointer.
+		'Tree.xph':
+			"---\nexport interface Props { depth: number }\n---\n<ul>{props.depth > 0 ? <xph.self depth={props.depth - 1}>{(n: number) => <i set:html={xph.slots.render('default', [n + 1])} />}</xph.self> : <b set:html={xph.slots.render('default', [0])} />}</ul>",
+		// Passes its default slot on to itself.
+		'Nest.xph':
+			'---\nexport interface Props { n: number }\n---\n{props.n > 0 ? <xph.self n={props.n - 1}>{props.n}<slot /></xph.self> : <slot />}',
+		// Holds a value that is not Send across an await, as Workers bindings are.
+		// The ways a block may end: a value, a final return, or a value after early returns.
+		'Plain.xph':
+			'---\nexport interface Server { n: number }\n---\n<script is:server>\n  let n: f64 = "5".parse()?;\n  Server { n }\n</script>\n<w>{server.n}</w>',
+		'Returned.xph':
+			'---\nexport interface Server { n: number }\n---\n<script is:server>\n  return Ok(Server { n: 6.0 }); // as a function would\n</script>\n<r>{server.n}</r>',
+		'Early.xph':
+			'---\nexport interface Props { big: boolean }\nexport interface Server { n: number }\n---\n<script is:server>\n  if props.big {\n    return Ok(Server { n: 100.0 });\n  }\n  if props.big && props.big {\n    return Err("unreachable".into());\n  }\n  Server { n: 7.0 }\n</script>\n<e>{server.n}</e>',
+		'Local.xph':
+			'---\nexport interface Server { n: number }\n---\n<script is:server>\n  let shared = std::rc::Rc::new(4.0);\n  std::future::ready(()).await;\n  Server { n: *shared }\n</script>\n<s>{server.n}</s>',
+		'Card.xph':
+			"---\nexport interface Props { title: string }\n---\n<section><h2>{props.title}</h2><slot /><div set:html={xph.slots.render('row', [props.title, 2])} /></section>",
+		'Countdown.xph':
+			'---\nexport interface Props { count: number }\n---\n<li>{props.count}</li>{props.count > 1 && <xph.self count={props.count - 1} />}',
+		// Awaits, calls itself and passes slot content: its future must still be Send.
+		'Page.xph':
+			'---\nimport Card from "./Card.xph";\nimport Countdown from "./Countdown.xph";\nexport interface Server { label: string; twice(n: number): number }\n---\n<script is:server>\n  let label = std::future::ready(String::from("ready")).await;\n  Server { label, twice: |n| n * 2.0 }\n</script>\n{["a", "b"].map((item) => <Card title={item}><p>{item} {server.label} {server.twice(2)}</p><Fragment slot="row">{(label: string, n: number) => <em>{label} x{n}</em>}</Fragment></Card>)}<ol><Countdown count={2} /></ol>',
+		'Recursive.xph':
+			'---\nimport Tree from "./Tree.xph";\nimport Nest from "./Nest.xph";\nimport Local from "./Local.xph";\nimport Plain from "./Plain.xph";\nimport Returned from "./Returned.xph";\nimport Early from "./Early.xph";\n---\n<Tree depth={2}>{(n: number) => <u>{n}</u>}</Tree><Nest n={3}>!</Nest><Local /><Plain /><Returned /><Early big={true} /><Early big={false} />',
+	};
+
+	it('renders recursion, slot content and futures that are not Send', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'xph-rust-async-'));
+		try {
+			await mkdir(join(root, 'src'));
+			for (const [name, source] of Object.entries(components))
+				await writeFile(join(root, 'src', name), source);
+			const built = await build({ target: 'rust', root, srcDir: 'src', outDir: 'app/src/views' });
+			expect(built.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+			const tree = await readFile(join(root, 'app/src/views/tree.rs'), 'utf8');
+			expect(tree).toContain(
+				'Box::pin(render_into(&__xph_props, &::xph::DynSlots::new(&__xph_slots), out)).await?;',
+			);
+			const page = await readFile(join(root, 'app/src/views/page.rs'), 'utf8');
+			expect(page).toContain('super::card::render_into(&__xph_props, &__xph_slots, out).await?;');
+			const app = join(root, 'app');
+			await writeFile(
+				join(app, 'Cargo.toml'),
+				`[package]\nname = "xph-async"\nversion = "0.0.0"\nedition = "2024"\n\n[dependencies]\nxph = { path = ${JSON.stringify(runtime)} }\n`,
+			);
+			await writeFile(
+				join(app, 'src', 'main.rs'),
+				[
+					'mod views;',
+					'',
+					'/// Multithreaded servers such as axum need Send futures.',
+					'fn send<F: std::future::Future + Send>(future: F) -> F {',
+					'    future',
+					'}',
+					'',
+					'fn main() {',
+					'    let page = xph::block_on(send(views::page::render(&views::page::Props {}))).unwrap();',
+					'    let recursive = xph::block_on(views::recursive::render(&views::recursive::Props {})).unwrap();',
+					'    print!("{page}\\n{recursive}");',
+					'}',
+				].join('\n'),
+			);
+			const ran = cargo(app, ['run', '--quiet']);
+			expect(ran.stderr).toBe('');
+			expect(ran.stdout).toBe(
+				'<section><h2>a</h2><p>a ready 4</p><div><em>a x2</em></div></section>' +
+					'<section><h2>b</h2><p>b ready 4</p><div><em>b x2</em></div></section>' +
+					'<ol><li>2</li><li>1</li></ol>\n' +
+					'<ul><ul><ul><b><i><i><u>2</u></i></i></b></ul></ul></ul>' +
+					'123!<s>4</s><w>5</w><r>6</r><e>100</e><e>7</e>',
+			);
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	}, 600_000);
+});
+
+describe('Rust server block endings', () => {
+	it('tells a final value from a final statement', () => {
+		expect(endsInValue('Server { n: 1.0 }')).toBe(true);
+		expect(endsInValue('Ok(Server { url: "http://x".into() }) // done')).toBe(true);
+		expect(endsInValue('return Ok(Server { n: 1.0 }); // done\n// more\n/* end */\n')).toBe(false);
+		expect(endsInValue('let s = "a // b";')).toBe(false);
+		expect(endsInValue('// nothing')).toBe(false);
+	});
+
+	it.skipIf(!hasCargo)(
+		'rejects a block that ends in Ok(…) with a clear error',
+		async () => {
+			const root = await mkdtemp(join(tmpdir(), 'xph-rust-ok-'));
+			try {
+				await mkdir(join(root, 'src'));
+				await writeFile(
+					join(root, 'src', 'Wrapped.xph'),
+					'---\nexport interface Server { n: number }\n---\n<script is:server>\n  Ok(Server { n: 1.0 })\n</script>\n<p>{server.n}</p>',
+				);
+				const built = await build({ target: 'rust', root, srcDir: 'src', outDir: 'app/src/views' });
+				expect(built.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+				const app = join(root, 'app');
+				await writeFile(
+					join(app, 'Cargo.toml'),
+					`[package]\nname = "xph-ok"\nversion = "0.0.0"\nedition = "2024"\n\n[dependencies]\nxph = { path = ${JSON.stringify(runtime)} }\n`,
+				);
+				await writeFile(join(app, 'src', 'main.rs'), 'mod views;\n\nfn main() {}\n');
+				const checked = cargo(app, ['check', '--quiet']);
+				expect(checked.status).not.toBe(0);
+				expect(checked.stderr).toContain('end the server block in `Server { … }`, not `Result<');
+			} finally {
+				await rm(root, { recursive: true, force: true });
+			}
+		},
+		600_000,
+	);
 });

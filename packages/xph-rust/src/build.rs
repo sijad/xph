@@ -4,10 +4,10 @@
 //!
 //! ```toml
 //! [dependencies]
-//! xph = "0.1"
+//! xph = "0.2"
 //!
 //! [build-dependencies]
-//! xph = { version = "0.1.3", features = ["build"] }
+//! xph = { version = "0.2.0", features = ["build"] }
 //! ```
 //!
 //! ```ignore
