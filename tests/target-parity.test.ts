@@ -134,3 +134,35 @@ it.each([
 		else expect(php).toEqual([]);
 	},
 );
+
+// TypeScript's error says what is wrong; the type rules that follow from it stay silent.
+it.each([
+	'<p>{props.missing}</p>',
+	'<p title={props.missing} />',
+	'<p>{`a ${props.user.missing}`}</p>',
+	'<p style={props.missing} />',
+	'<p {...props.missing} />',
+	'<p set:html={props.missing} />',
+	"<p>{props.missing + 'a'}</p>",
+	"<p>{props.missing > 1 ? 'a' : 'b'}</p>",
+	'<p>{props.items[props.missing]}</p>',
+	'<p>{props.missing.map(() => <i />)}</p>',
+	'<p>{props.missing && <i />}</p>',
+])('reports an unknown property once on every target: %s', async (template) => {
+	for (const target of ['php', 'rust', 'go', 'js'] as const) {
+		const { diagnostics } = await compile(`---\n${props}\n---\n${template}`, {
+			filename: 'Case.xph',
+			target,
+		});
+		expect(diagnostics.map((d) => d.message)).toEqual([
+			expect.stringContaining("Property 'missing' does not exist"),
+		]);
+	}
+});
+
+it('keeps xph errors beside a TypeScript error elsewhere, or about unsupported syntax', async () => {
+	expect(await messages(`---\n${props}\n---\n{props.missing}{props.user}`, 'php')).toHaveLength(1);
+	expect(
+		await messages(`---\n${props}\n---\n{props.items.filter((item) => item.missing)}`, 'php'),
+	).toEqual(['Unsupported call: .filter().']);
+});
