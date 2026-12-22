@@ -13,6 +13,8 @@ import {
 	moduleName,
 	pascal,
 	rustString,
+	generics,
+	serverMethods,
 	structOf,
 	type RT,
 } from './types.js';
@@ -43,10 +45,12 @@ export function emitRust(
 	const markupHelpers: MarkupHelper[] = lowering.markupHelpers;
 	const isRenderless = (component: string) =>
 		Object.values(options.components ?? {}).some((c) => c.id === component && c.renderless);
+	/** Owned locals of enclosing slots, which a nested slot's content clones. */
+	const owned: string[] = [];
 	const props = expressions.props;
 	const server = expressions.server;
 	const hasServer = !!block || server.of.fields.length > 0;
-	const serverLifetime = server.of.fields.some((f) => f.rt.k === 'fn');
+	const methods = serverMethods(types.fields(server.of));
 	if (!block && server.of.fields.length)
 		error('A Server contract requires a <script is:server> block that returns it.');
 
@@ -123,8 +127,7 @@ export function emitRust(
 			return true;
 		});
 
-	let tagIndex = 0,
-		slotIndex = 0;
+	let tagIndex = 0;
 
 	/** The struct literal of a child's props, or a JSON merge cast to them. */
 	function componentProps(n: Element, target: RT, path: string): string {
@@ -192,7 +195,11 @@ export function emitRust(
 		const attributes = n.attributes.filter((a) => a.name !== 'slot');
 		line('{');
 		indent++;
-		const slots: string[] = [];
+		line(
+			`let __xph_props = ${componentProps({ ...n, attributes }, target, self ? 'Props' : `${module}::Props`)};`,
+		);
+		const keys: string[] = [];
+		const arms: (() => void)[] = [];
 		for (const [key, children] of groups) {
 			const callbacks = children.filter((c) => c.kind === 'slot-callback');
 			if (
@@ -206,26 +213,54 @@ export function emitRust(
 				continue;
 			}
 			const callback = callbacks[0]?.kind === 'slot-callback' ? callbacks[0] : undefined;
-			const name = `__xph_slot_${slotIndex++}`;
-			slots.push(`(${rustString(key)}, &${name} as &::xph::SlotFn<'_>)`);
+			keys.push(key);
+			arms.push(() => {
+				line(`${rustString(key)} => {`);
+				indent++;
+				const parameters = callback?.parameters ?? [];
+				for (const [i, parameter] of parameters.entries())
+					line(
+						`let ${parameter}: ${lowering.slotParameters.get(parameter) ?? '::xph::Data'} = ::xph::arg(&__xph_args, ${i})?;`,
+					);
+				owned.push(...parameters);
+				emit(callback ? callback.children : children);
+				flush();
+				owned.splice(owned.length - parameters.length);
+				indent--;
+				line('}');
+			});
+		}
+		if (keys.length) {
+			// The content renders when the child renders a slot, straight into the page's output,
+			// which it takes and gives back. Its future outlives this call of the closure: it
+			// copies the references it uses and clones the owned values of enclosing slots.
 			line(
-				`let ${name} = |out: &mut ::xph::Out, __xph_args: &[::xph::Data]| -> ::xph::Result<()> {`,
+				`let __xph_slots = ::xph::slots(&[${keys.map(rustString).join(', ')}], |__xph_name: ::xph::SlotName, __xph_args: Vec<::xph::Data>, mut __xph_out: ::xph::Out| {`,
 			);
 			indent++;
-			for (const [i, parameter] of (callback?.parameters ?? []).entries())
-				line(
-					`let ${parameter}: ${lowering.slotParameters.get(parameter) ?? '::xph::Data'} = ::xph::arg(__xph_args, ${i})?;`,
-				);
-			emit(callback ? callback.children : children);
-			line('Ok(())');
+			for (const local of new Set(owned)) line(`let ${local} = ${local}.clone();`);
+			line('async move {');
+			indent++;
+			line('let out = &mut __xph_out;');
+			line('match __xph_name.0 {');
+			indent++;
+			for (const arm of arms) arm();
+			line('_ => {}');
 			indent--;
-			line('};');
-		}
-		const call = self ? 'render_into' : `${module}::render_into`;
-		const path = self ? 'Props' : `${module}::Props`;
-		line(
-			`${call}(&${componentProps({ ...n, attributes }, target, path)}, &${slots.length ? `::xph::Slots::new(&[${slots.join(', ')}])` : '::xph::Slots::NONE'}, out)?;`,
-		);
+			line('}');
+			line('Ok(__xph_out)');
+			indent--;
+			line('}');
+			indent--;
+			line('});');
+		} else line('let __xph_slots = ::xph::NoSlots;');
+		if (self)
+			// A future that contains itself must be boxed. Slot content passed on goes behind a
+			// pointer: as a new type at every level, it would never end.
+			line(
+				`Box::pin(render_into(&__xph_props, ${keys.length ? '&::xph::DynSlots::new(&__xph_slots)' : '&__xph_slots'}, out)).await?;`,
+			);
+		else line(`${module}::render_into(&__xph_props, &__xph_slots, out).await?;`);
 		indent--;
 		line('}');
 	}
@@ -265,6 +300,8 @@ export function emitRust(
 	}
 
 	function emit(nodes: IR[]) {
+		// Locals declared in these nodes go out of scope after them.
+		const scope = owned.length;
 		for (const n of nodes) {
 			switch (n.kind) {
 				case 'text':
@@ -305,18 +342,21 @@ export function emitRust(
 				case 'slot': {
 					const name = n.name ? String(staticValues.get(n.name)?.value ?? 'default') : 'default';
 					if (hasWork(n.children)) {
-						line(`if !slots.render(out, ${rustString(name)}, &[])? {`);
+						line(`if !slots.render(out, ${rustString(name)}, vec![]).await? {`);
 						indent++;
 						emit(n.children);
 						flush();
 						indent--;
 						line('}');
-					} else line(`slots.render(out, ${rustString(name)}, &[])?;`);
+					} else line(`slots.render(out, ${rustString(name)}, vec![]).await?;`);
 					break;
 				}
-				case 'statement':
+				case 'statement': {
 					line(code(n.code));
+					const local = /^let\s+(?:mut\s+)?([A-Za-z_]\w*)/.exec(n.code)?.[1];
+					if (local) owned.push(local);
 					break;
+				}
 				case 'element':
 					if (n.fragment) {
 						if (n.html !== undefined) line(`out.html(&(${code(n.html)}));`);
@@ -329,6 +369,7 @@ export function emitRust(
 					break;
 			}
 		}
+		owned.length = scope;
 	}
 
 	emit(ir);
@@ -340,27 +381,58 @@ export function emitRust(
 	rust +=
 		'#![allow(unused_variables, unused_mut, unused_parens, unused_braces, unreachable_code, clippy::all)]\n\n';
 	rust += structDecl(types, props, 'Props', true, !!options.rust?.serde);
-	if (hasServer) rust += structDecl(types, server, serverLifetime ? "Server<'a>" : 'Server', false);
+	if (hasServer) rust += structDecl(types, server, 'Server', false);
 	for (const declaration of expressions.statics.values()) rust += declaration + '\n\n';
 	if (hasServer) {
-		const lt = serverLifetime ? "<'a>" : '';
-		rust += `#[allow(clippy::needless_return)]\nfn ${SERVER_FN}${lt}(props: &${lt ? "'a " : ''}Props) -> ${serverLifetime ? "Server<'a>" : 'Server'} {\n`;
+		const lt = methods.length ? "<'a>" : '';
+		// Methods may borrow props.
+		const type = `Server${generics(methods.map(({ field }) => `impl ${types.code(field.rt)} + 'a`))}`;
+		// An async function: the block can await, and fail with `?` on any error.
+		rust += `#[allow(clippy::needless_return)]\nasync fn ${SERVER_FN}${lt}(props: &${lt ? "'a " : ''}Props) -> ::std::result::Result<${type}, ::xph::ServerError> {\n`;
 		rust += `\t#[allow(unused_imports)]\n\tuse super::types;\n`;
-		// The markers let xph lsp splice an edited block into the generated module.
+		// The markers let xph lsp splice an edited block into the generated module. A block that
+		// ends in `Server { … }` gets its `Ok` here; one that ends in a statement, such as
+		// `return Ok(…);`, is the function's body as written.
+		const value = block && endsInValue(block.code);
 		rust += block
-			? `\t${SERVER_BLOCK_START}\n${block.code}\n\t${SERVER_BLOCK_END}\n}\n\n`
+			? `${value ? '\t::xph::server_value({\n' : ''}\t${SERVER_BLOCK_START}\n${block.code}\n\t${SERVER_BLOCK_END}\n${value ? '\t})\n' : ''}}\n\n`
 			: '\tunreachable!()\n}\n\n';
 	}
 	rust += `/// Render the component into \`out\`.\n`;
-	rust += `pub fn render_into(props: &Props, slots: &::xph::Slots<'_>, out: &mut ::xph::Out) -> ::xph::Result<()> {\n`;
-	rust += `\t(|| -> ::xph::Result<()> {\n`;
-	if (hasServer) rust += `\t\tlet server = ${SERVER_FN}(props);\n`;
-	rust += body.replace(/^(?=.)/gm, '\t') + '\t\tOk(())\n';
-	rust += `\t})().map_err(|error| error.in_component(${rustString(id)}))\n}\n\n`;
-	rust += `/// Render the component to HTML.\npub fn render(props: &Props) -> ::xph::Result<::xph::Html> {\n\t<${name} as ::xph::Component>::render(props)\n}\n\n`;
+	rust += `pub async fn render_into(props: &Props, slots: &impl ::xph::Slots, out: &mut ::xph::Out) -> ::xph::Result<()> {\n`;
+	rust += `\tasync {\n`;
+	if (hasServer)
+		rust += `\t\tlet __xph_server = ${SERVER_FN}(props).await.map_err(|error| ::xph::Error::from_server(error))?;\n\t\tlet server = &__xph_server;\n`;
+	rust += body.replace(/^(?=.)/gm, '\t') + '\t\tOk::<(), ::xph::Error>(())\n';
+	rust += `\t}\n\t.await\n\t.map_err(|error| error.in_component(${rustString(id)}))\n}\n\n`;
+	rust += `/// Render the component to HTML.\npub async fn render(props: &Props) -> ::xph::Result<::xph::Html> {\n\t<${name} as ::xph::Component>::render(props).await\n}\n\n`;
 	rust += `/// The \`${id}\` component.\n#[derive(Debug, Clone, Copy, Default)]\npub struct ${name};\n\n`;
-	rust += `impl ::xph::Component for ${name} {\n\ttype Props = Props;\n\tconst ID: &'static str = ${rustString(id)};\n\n\tfn render_into(props: &Props, slots: &::xph::Slots<'_>, out: &mut ::xph::Out) -> ::xph::Result<()> {\n\t\trender_into(props, slots, out)\n\t}\n}\n`;
+	rust += `impl ::xph::Component for ${name} {\n\ttype Props = Props;\n\tconst ID: &'static str = ${rustString(id)};\n\n\tfn render_into(props: &Props, slots: &impl ::xph::Slots, out: &mut ::xph::Out) -> impl ::std::future::Future<Output = ::xph::Result<()>> {\n\t\trender_into(props, slots, out)\n\t}\n}\n`;
 	return rust;
+}
+
+/**
+ * Whether Rust code ends in an expression rather than a statement: whether, after comments,
+ * its last character is anything but `;`. Strings are not parsed: a `//` after an odd number
+ * of quotes on the last line is taken to be in a string.
+ */
+export function endsInValue(code: string): boolean {
+	let rest = code;
+	for (;;) {
+		rest = rest.trimEnd();
+		if (rest.endsWith('*/') && rest.includes('/*')) {
+			rest = rest.slice(0, rest.lastIndexOf('/*'));
+			continue;
+		}
+		const lineStart = rest.lastIndexOf('\n') + 1;
+		const line = rest.slice(lineStart);
+		const comment = line.lastIndexOf('//');
+		if (comment >= 0 && (line.slice(0, comment).match(/"/g)?.length ?? 0) % 2 === 0) {
+			rest = rest.slice(0, lineStart + comment);
+			continue;
+		}
+		return rest !== '' && !rest.endsWith(';');
+	}
 }
 
 const VOIDS = new Set(
@@ -379,18 +451,23 @@ export function structDecl(
 	serde = false,
 ): string {
 	const struct = structOf(rt)!;
-	const fields = types.fields(struct, "'a");
+	const fields = types.fields(struct);
 	const withSerde = data && serde;
+	// A Server's methods are type parameters.
+	const methods = data ? [] : serverMethods(fields);
+	const params = methods.map(({ param }) => param);
+	const bounds = methods.map(({ field, param }) => `${param}: ${types.code(field.rt)}`);
+	for (const { field, param } of methods) field.type = field.optional ? `Option<${param}>` : param;
 	let code = '';
 	if (data)
 		code += `#[derive(Debug, Clone, PartialEq${hasDefault(struct) ? ', Default' : ''}${withSerde ? ', ' + SERDE_DERIVE : ''})]\n`;
 	if (withSerde) code += '#[serde(crate = "::xph::serde")]\n';
-	code += `pub struct ${name} {\n`;
+	code += `pub struct ${name}${generics(params)}${bounds.length ? `\nwhere\n${bounds.map((b) => `\t${b},\n`).join('')}` : ' '}{\n`;
 	for (const f of fields) {
 		if (withSerde) code += serdeFieldAttributes(f);
 		code += `\tpub ${f.rust}: ${f.type},\n`;
 	}
-	const extra = types.extra(struct, "'a");
+	const extra = types.extra(struct);
 	if (extra)
 		code += `\t/// Keys of the index signature.\n${withSerde ? '\t#[serde(flatten)]\n' : ''}\tpub ${extra.rust}: ${extra.type},\n`;
 	code += '}\n\n';
@@ -398,11 +475,12 @@ export function structDecl(
 	// A Server converts to data too, as PHP and Go convert it, for `{...server}` and the like;
 	// its methods are no data.
 	else
-		code += structToData(
-			name,
-			fields.filter((f) => f.rt.k !== 'fn'),
-			extra,
-			name.includes("<'a>") ? "<'a>" : '',
-		);
+		code +=
+			structToData(
+				name + generics(params),
+				fields.filter((f) => f.rt.k !== 'fn'),
+				extra,
+				generics(bounds),
+			) + `impl${generics(bounds)} ::xph::ServerData for ${name}${generics(params)} {}\n\n`;
 	return code;
 }

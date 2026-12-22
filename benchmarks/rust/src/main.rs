@@ -23,7 +23,7 @@ type Render = Box<dyn Fn() -> String>;
 fn xph<C: Component + 'static>(data: &serde_json::Value) -> Render {
     let data: Data = serde_json::from_value(data.clone()).expect("fixture data");
     let props = C::Props::from_data(data).expect("valid fixture props");
-    Box::new(move || C::render(&props).expect("xph render").into())
+    Box::new(move || xph::block_on(C::render(&props)).expect("xph render").into())
 }
 
 fn xph_renderer(name: &str, data: &serde_json::Value) -> Render {

@@ -775,6 +775,11 @@ include!(concat!(env!("OUT_DIR"), "/xph.rs"));
 use views::welcome;
 
 fn main() -&gt; xph::Result&lt;()&gt; {
+    // Rendering is async; block_on runs it without an async runtime.
+    xph::block_on(page())
+}
+
+async fn page() -&gt; xph::Result&lt;()&gt; {
     // Prepare all page components before emitting styles.
     let mut renderer = xph::Renderer::new(&amp;views::MANIFEST);
     renderer.prepare(&amp;["Welcome"])?;
@@ -782,7 +787,7 @@ fn main() -&gt; xph::Result&lt;()&gt; {
     // Typed props: a missing or mistyped prop is a compile error.
     let body = renderer.render::&lt;views::Welcome&gt;(&amp;welcome::Props {
         name: "world".into(),
-    })?;
+    }).await?;
 
     // Styles go in the head, bundled modules after the content.
     println!("{}\n{body}\n{}", renderer.styles(), renderer.scripts());

@@ -10,17 +10,25 @@ use std::net::{TcpListener, TcpStream};
 
 use views::page;
 
+/// Rendering is async, so server blocks can await. This server has no async runtime, so it
+/// runs the render to completion with `xph::block_on`.
 fn page() -> xph::Result<String> {
+    xph::block_on(render_page())
+}
+
+async fn render_page() -> xph::Result<String> {
     let mut renderer = xph::Renderer::new(&views::MANIFEST);
     let title = "Hello from xph";
-    let body = renderer.render::<views::Page>(&page::Props {
-        title: title.into(),
-        items: vec![
-            "Typed props".into(),
-            "Native Rust".into(),
-            "Scoped CSS".into(),
-        ],
-    })?;
+    let body = renderer
+        .render::<views::Page>(&page::Props {
+            title: title.into(),
+            items: vec![
+                "Typed props".into(),
+                "Native Rust".into(),
+                "Scoped CSS".into(),
+            ],
+        })
+        .await?;
     Ok(format!(
         "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n{}\n</head>\n<body>\n{body}\n{}\n</body>\n</html>\n",
         xph::escape(title),
