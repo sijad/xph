@@ -37,6 +37,7 @@
 		"entities": "^8.1.0",
 		"lightningcss": "^1.33.0",
 		"postcss": "^8.5.31",
+		"postcss-import": "^17.0.1",
 		"postcss-load-config": "^6.0.1",
 		"postcss-selector-parser": "^7.1.7",
 		"rolldown": "^1.4.0",

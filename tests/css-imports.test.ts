@@ -111,3 +111,27 @@ it('still reports dynamic imports of missing scripts', async () => {
 	const result = await compile(`<p>Hello</p>\n<script>\nimport('./missing.ts');\n</script>`);
 	expect(result.diagnostics.some((d) => /Cannot find module/.test(d.message))).toBe(true);
 });
+
+it('keeps the last copy of a repeated import, and remote imports first', async () => {
+	const root = await mkdtemp(join(tmpdir(), 'xph-css-repeat-'));
+	try {
+		const files = {
+			'a.css': '@import "./reset.css"; .a { color: red }',
+			'b.css': '@import "https://example.com/font.css"; @import "./reset.css"; .b { color: blue }',
+			'reset.css': '@import "./a.css"; .a, .b { color: black }',
+			'print.css': '.a { color: white }',
+			'media.css': '@import "./print.css" layer(p) print;',
+		};
+		for (const [name, css] of Object.entries(files)) await writeFile(join(root, name), css);
+		const compiled = await compile(
+			"---\nimport './a.css';\nimport './media.css';\nimport './b.css';\n---\n<p>Hello</p>",
+			{ filename: join(root, 'Page.xph') },
+		);
+		expect(compiled.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+		expect(compiled.assets[0].content.trim()).toBe(
+			'@import "https://example.com/font.css";@media print{@layer p{.a{color:#fff}}}.a{color:red}.a,.b{color:#000}.b{color:#00f}',
+		);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});

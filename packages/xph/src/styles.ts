@@ -118,7 +118,7 @@ export class Assets {
 				inputs,
 			);
 			// Minify after PostCSS so plugin output is minified too.
-			const processed = (await this.process(built, fm.start)).toString();
+			const processed = await this.process(built.toString(), fm.start);
 			const content = minifyCSS(processed, ctx.filename + '.css');
 			ctx.result.assets.push({
 				type: 'css',
@@ -190,7 +190,7 @@ export class Assets {
 			}
 			content =
 				type === 'css'
-					? await bundleCSS(content, dirname(filename), inputs, true)
+					? minifyCSS(await bundleCSS(content, dirname(filename), inputs), filename + '.css')
 					: await bundleScript(content, filename, inputs);
 			ctx.result.assets.push({ type, content, filename: `${hash(content)}.${type}` });
 		} catch (e) {
