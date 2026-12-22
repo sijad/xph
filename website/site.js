@@ -23,11 +23,41 @@ document.addEventListener('click', (event) => {
 	if (!target) return;
 	event.preventDefault();
 	if (link.hash !== location.hash) history.pushState(null, '', link.hash);
-	lenis.scrollTo(target);
+	lenis.scrollTo(target, {
+		offset: -parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0,
+	});
 	// Continue keyboard navigation from the target, as a normal link does.
 	target.setAttribute('tabindex', '-1');
 	target.focus({ preventScroll: true });
 });
+// The fixed menu slides away while the page scrolls down, comes back as soon as it
+// scrolls up, and marks the link of the section being read.
+const header = document.querySelector('.header');
+const menuLinks = [...header.querySelectorAll('nav a')].map((link) => ({
+	link,
+	section: document.getElementById(link.hash.slice(1)),
+}));
+let lastHeaderScroll = scrollY;
+let menuFrame;
+const updateMenu = () => {
+	menuFrame = 0;
+	const y = scrollY;
+	if (y !== lastHeaderScroll)
+		header.classList.toggle('menu-hidden', y > 200 && y > lastHeaderScroll);
+	lastHeaderScroll = y;
+	// The section crossing a line a third of the way down the screen counts as being read.
+	const line = innerHeight / 3;
+	for (const { link, section } of menuLinks) {
+		const box = section?.getBoundingClientRect();
+		if (box && box.top <= line && box.bottom > line) link.setAttribute('aria-current', 'true');
+		else link.removeAttribute('aria-current');
+	}
+};
+const queueMenu = () => (menuFrame ||= requestAnimationFrame(updateMenu));
+addEventListener('scroll', queueMenu, { passive: true });
+addEventListener('resize', queueMenu);
+updateMenu();
+
 const moveBy = (distance) => {
 	if (!distance) return;
 	if (!lenis) return scrollBy({ top: distance, behavior: 'instant' });
@@ -85,6 +115,9 @@ if (tickerTrack) {
 	let request = 0;
 	const tick = (now) => {
 		request = requestAnimationFrame(tick);
+		// Firefox can run two frames with the same time (after a click that scrolls, for one).
+		// With no time passed, wait for the next frame: dividing by zero would make x NaN for good.
+		if (last && now <= last) return;
 		const frames = last ? Math.min((now - last) / (1000 / 60), 4) : 1;
 		last = now;
 		const moved = scrollY - lastScroll;
@@ -131,48 +164,53 @@ for (const button of targetButtons) {
 	button.addEventListener('click', () => {
 		// Keep the clicked switch in place when content above it changes height.
 		const top = button.getBoundingClientRect().top;
-		showTarget(button.dataset.targetChoice);
-		// Follow with the starter, unless the open one already covers this language.
-		if (template !== 'manual' && templateTargets[template] !== button.dataset.targetChoice)
-			showTemplate(button.dataset.targetChoice);
+		chooseTarget(button.dataset.targetChoice);
+		// Follow with the starter, if the open platform has one in this language.
+		const starter = starterFor(platform, button.dataset.targetChoice);
+		if (starter && starter.dataset.platform !== 'wordpress') showStarter(starter);
 		moveBy(button.getBoundingClientRect().top - top);
-		try {
-			localStorage.setItem('xph-target', button.dataset.targetChoice);
-		} catch {}
 	});
 }
+const chooseTarget = (target) => {
+	showTarget(target);
+	try {
+		localStorage.setItem('xph-target', target);
+	} catch {}
+};
 
-// Starter picker: show one way to set up xph. Starters of other languages also switch the page's language.
-const templateButtons = document.querySelectorAll('[data-template-choice]');
-const templateTargets = {
-	js: 'js',
-	php: 'php',
-	laravel: 'php',
-	'wordpress-theme': 'php',
-	'wordpress-blocks': 'php',
-	rust: 'rust',
-	'laravel-rust': 'rust',
-	go: 'go',
-	'laravel-go': 'go',
-};
-let template;
-const showTemplate = (name) => {
-	template = name;
-	for (const button of templateButtons)
-		button.setAttribute('aria-pressed', String(button.dataset.templateChoice === template));
+// Starter picker: where it runs, then the language (or kind) of starter. A language that the
+// platform offers follows the page's; choosing a starter's language switches the page's.
+const platformButtons = document.querySelectorAll('[data-platform-choice]');
+const starterButtons = document.querySelectorAll('[data-template-choice]');
+let platform = 'server';
+const startersOf = (name) =>
+	[...starterButtons].filter((button) => button.dataset.platform === name);
+const starterFor = (name, target) =>
+	startersOf(name).find((button) => button.dataset.lang === target);
+const showStarter = (chosen) => {
+	platform = chosen.dataset.platform;
+	for (const button of platformButtons)
+		button.setAttribute('aria-pressed', String(button.dataset.platformChoice === platform));
+	for (const button of starterButtons) {
+		button.hidden = button.dataset.platform !== platform;
+		button.setAttribute('aria-pressed', String(button === chosen));
+	}
 	for (const panel of document.querySelectorAll('[data-template-panel]'))
-		panel.hidden = panel.dataset.templatePanel !== template;
+		panel.hidden = panel.dataset.templatePanel !== chosen.dataset.templateChoice;
 };
-showTemplate(initialTarget);
-for (const button of templateButtons) {
+showStarter(starterFor('server', initialTarget));
+for (const button of platformButtons) {
 	button.addEventListener('click', () => {
-		showTemplate(button.dataset.templateChoice);
-		const target = templateTargets[template];
-		if (!target) return;
-		showTarget(target);
-		try {
-			localStorage.setItem('xph-target', target);
-		} catch {}
+		// The page's language if this platform has it, else its first starter. That one leaves
+		// the page's language alone.
+		const name = button.dataset.platformChoice;
+		showStarter(starterFor(name, document.documentElement.dataset.target) ?? startersOf(name)[0]);
+	});
+}
+for (const button of starterButtons) {
+	button.addEventListener('click', () => {
+		showStarter(button);
+		if (button.dataset.lang) chooseTarget(button.dataset.lang);
 	});
 }
 
