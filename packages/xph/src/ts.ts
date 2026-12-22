@@ -35,6 +35,7 @@ import {
 	type Symbol,
 	type Type,
 	type TypeReference,
+	type RetainedSourceFile,
 } from 'typescript/sync';
 
 export * from 'typescript/ast';
@@ -82,11 +83,18 @@ export function lease(name: string, text: string): Lease {
 	return { file: retained.sourceFile, release: () => retained.dispose() };
 }
 
+/** Files to let TypeScript forget, which is done for many at once: each request has a cost. */
+let parsed: RetainedSourceFile[] = [];
+
 /** The syntax of `text`; the extension of `name` is its language. */
 export function parse(name: string, text: string): SourceFile {
-	const { file, release } = lease(name, text);
-	release();
-	return file;
+	const retained = api().createSourceFile(name, text);
+	parsed.push(retained);
+	if (parsed.length >= 64) {
+		api().batch(...parsed.map((file) => file.dispose.gen()));
+		parsed = [];
+	}
+	return retained.sourceFile;
 }
 
 /** Errors in the syntax of a TypeScript file. */
@@ -256,6 +264,23 @@ export class Program {
 	}
 }
 
+/** Whether an identifier refers to a value, instead of naming a member, an attribute or a tag. */
+function isReference(node: Node) {
+	const parent = node.parent as Node & { name?: Node; tagName?: Node };
+	if (parent.kind === SyntaxKind.VariableDeclaration) return true;
+	return parent.name !== node && parent.tagName !== node;
+}
+
+const MARKUP = new Set([
+	SyntaxKind.JsxElement,
+	SyntaxKind.JsxSelfClosingElement,
+	SyntaxKind.JsxOpeningElement,
+	SyntaxKind.JsxFragment,
+	SyntaxKind.JsxAttributes,
+	SyntaxKind.JsxExpression,
+]);
+const isMarkup = (node: Node) => MARKUP.has(node.kind);
+
 /** The type checker of a program. It asks about all of a file at once, and keeps the answers. */
 export class Checker {
 	private readonly types = new Map<Node, Type>();
@@ -270,7 +295,10 @@ export class Checker {
 		private readonly remote: RemoteChecker,
 	) {}
 
-	/** Ask about every expression of one of the program's own files. */
+	/**
+	 * Ask about the expressions of one of the program's own files that code is generated from. The
+	 * answers are most of what TypeScript sends; any other node is asked about when it is needed.
+	 */
 	private ask(node: Node) {
 		const file = node.getSourceFile();
 		if (this.asked.has(file)) return;
@@ -279,8 +307,12 @@ export class Checker {
 		const expressions: Node[] = [];
 		const names: Node[] = [];
 		const visit = (node: Node): void => {
-			if (isIdentifier(node)) names.push(node);
-			if (isExpression(node)) expressions.push(node);
+			if (isIdentifier(node)) {
+				if (isReference(node)) {
+					names.push(node);
+					expressions.push(node);
+				}
+			} else if (isExpression(node) && !isMarkup(node)) expressions.push(node);
 			node.forEachChild(visit);
 		};
 		// Declarations before the expressions are only read through them.
