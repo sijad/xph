@@ -1,10 +1,11 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { access, mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir, cpus } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { format } from 'prettier';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { build as bundle } from 'rolldown';
 import { build as buildXph } from '../packages/xph/dist/index.js';
 import { phpLiteral } from '../packages/xph/dist/contracts.js';
@@ -28,7 +29,9 @@ const samples = Number(process.env.BENCH_SAMPLES ?? 7);
 const renders = Number(process.env.BENCH_RENDERS ?? 1000);
 // Milliseconds: long enough for just-in-time compilers and the CPU to reach full speed.
 const warmup = Number(process.env.BENCH_WARMUP ?? 300);
-for (const value of [iterations, samples, renders, warmup]) {
+// Milliseconds a sample takes at most: a slow engine is compiled and rendered fewer times.
+const sampleMs = Number(process.env.BENCH_SAMPLE_MS ?? 50);
+for (const value of [iterations, samples, renders, warmup, sampleMs]) {
 	if (!Number.isSafeInteger(value) || value < 1)
 		throw new Error('Benchmark counts must be positive integers');
 }
@@ -146,6 +149,7 @@ const freePort = () =>
 		});
 		server.on('error', fail);
 	});
+const run = promisify(execFile);
 const directory = await mkdtemp(join(tmpdir(), 'xph-template-bench-'));
 const median = (values) => {
 	const sorted = [...values].sort((a, b) => a - b);
@@ -165,16 +169,6 @@ try {
 				maxBuffer: 10 * 1024 * 1024,
 			}),
 		);
-	const compilation = {};
-	for (const engine of ['php', 'rust', 'go', 'js', 'jsx', 'astro'])
-		compilation[engine] = timed(process.execPath, [
-			join(root, 'compile.mjs'),
-			engine,
-			fixturesFile,
-			warmup,
-			iterations,
-			samples,
-		]);
 	const manifest = {};
 	const compilePHP = await compiler('php');
 	const compileAstro = await compiler('astro');
@@ -245,9 +239,69 @@ export const render = (name, props) =>
 			// Rolldown gives bundled CommonJS (react-dom/server) a `require` for Node built-ins.
 			output: { file, format: 'esm', codeSplitting: false },
 		});
-	await bundlePages(ssrEntry, ssrFile);
-	await bundlePages(reactEntry, reactFile);
-	await bundlePages(astroEntry, astroFile);
+	// Rust: build the fixtures with the Rust target into the benchmark crate and run it.
+	await mkdir(join(directory, 'rust'));
+	for (const fixture of fixtures)
+		await writeFile(join(directory, 'rust', `${fixture.name}.xph`), fixture.xph);
+	const rustBuild = await buildXph({
+		target: 'rust',
+		root: directory,
+		srcDir: 'rust',
+		outDir: relative(directory, join(rustCrate, 'src', 'views')),
+		debug: false,
+	});
+	if (rustBuild.diagnostics.some((d) => d.severity === 'error'))
+		throw new Error(JSON.stringify(rustBuild.diagnostics));
+	const rustReady = run(cargo, ['build', '--release', '--quiet'], { cwd: rustCrate });
+	// Go: build the fixtures with the Go target into the benchmark module and run it.
+	await mkdir(join(directory, 'go'));
+	for (const fixture of fixtures)
+		await writeFile(join(directory, 'go', `${fixture.name}.xph`), fixture.xph);
+	const goBuild = await buildXph({
+		target: 'go',
+		root: directory,
+		srcDir: 'go',
+		outDir: relative(directory, join(goModule, 'views')),
+		debug: false,
+	});
+	if (goBuild.diagnostics.some((d) => d.severity === 'error'))
+		throw new Error(JSON.stringify(goBuild.diagnostics));
+	const goBinary = join(directory, 'xph-bench-go');
+	const goReady = run(go, ['build', '-trimpath', '-o', goBinary, '.'], { cwd: goModule });
+	// JavaScript: build the fixtures with the JavaScript target and render them.
+	await mkdir(join(directory, 'js'));
+	for (const fixture of fixtures)
+		await writeFile(join(directory, 'js', `${fixture.name}.xph`), fixture.xph);
+	// The output is ES modules.
+	await writeFile(join(directory, 'package.json'), '{"type":"module"}');
+	const jsBuild = await buildXph({
+		target: 'js',
+		root: directory,
+		srcDir: 'js',
+		outDir: 'js-views',
+		debug: false,
+	});
+	if (jsBuild.diagnostics.some((d) => d.severity === 'error'))
+		throw new Error(JSON.stringify(jsBuild.diagnostics));
+	// Nothing is timed until all of these are done.
+	await Promise.all([
+		rustReady,
+		goReady,
+		bundlePages(ssrEntry, ssrFile),
+		bundlePages(reactEntry, reactFile),
+		bundlePages(astroEntry, astroFile),
+	]);
+	const compilation = {};
+	for (const engine of ['php', 'rust', 'go', 'js', 'jsx', 'astro'])
+		compilation[engine] = timed(process.execPath, [
+			join(root, 'compile.mjs'),
+			engine,
+			fixturesFile,
+			warmup,
+			iterations,
+			samples,
+			sampleMs,
+		]);
 	// Inertia's rendering is timed from PHP, Rust and Go, each posting pages to the SSR server as
 	// Laravel, Laravel for Rust and Laravel Go do. Each gets a new server, so that none finds it
 	// warmed up by another.
@@ -279,66 +333,26 @@ export const render = (name, props) =>
 		const results = {};
 		for (const engine of engines) {
 			const run = (url) =>
-				timed(command, [...args, engine, fixturesFile, url, warmup, iterations, samples, renders]);
+				timed(command, [
+					...args,
+					engine,
+					fixturesFile,
+					url,
+					warmup,
+					iterations,
+					samples,
+					renders,
+					sampleMs,
+				]);
 			results[engine] = engine === 'inertia' ? await withSSR(run) : run('-');
 		}
 		return results;
 	};
-	// Rust: build the fixtures with the Rust target into the benchmark crate and run it.
-	await mkdir(join(directory, 'rust'));
-	for (const fixture of fixtures)
-		await writeFile(join(directory, 'rust', `${fixture.name}.xph`), fixture.xph);
-	const rustBuild = await buildXph({
-		target: 'rust',
-		root: directory,
-		srcDir: 'rust',
-		outDir: relative(directory, join(rustCrate, 'src', 'views')),
-		debug: false,
-	});
-	if (rustBuild.diagnostics.some((d) => d.severity === 'error'))
-		throw new Error(JSON.stringify(rustBuild.diagnostics));
-	execFileSync(cargo, ['build', '--release', '--quiet'], {
-		cwd: rustCrate,
-		stdio: 'inherit',
-	});
 	const rust = await renderEach(
 		['xph', 'minijinja', 'inertia'],
 		join(rustCrate, 'target', 'release', 'xph-bench'),
 	);
-	// Go: build the fixtures with the Go target into the benchmark module and run it.
-	await mkdir(join(directory, 'go'));
-	for (const fixture of fixtures)
-		await writeFile(join(directory, 'go', `${fixture.name}.xph`), fixture.xph);
-	const goBuild = await buildXph({
-		target: 'go',
-		root: directory,
-		srcDir: 'go',
-		outDir: relative(directory, join(goModule, 'views')),
-		debug: false,
-	});
-	if (goBuild.diagnostics.some((d) => d.severity === 'error'))
-		throw new Error(JSON.stringify(goBuild.diagnostics));
-	const goBinary = join(directory, 'xph-bench-go');
-	execFileSync(go, ['build', '-trimpath', '-o', goBinary, '.'], {
-		cwd: goModule,
-		stdio: 'inherit',
-	});
 	const goResults = await renderEach(['xph', 'template', 'inertia'], goBinary);
-	// JavaScript: build the fixtures with the JavaScript target and render them.
-	await mkdir(join(directory, 'js'));
-	for (const fixture of fixtures)
-		await writeFile(join(directory, 'js', `${fixture.name}.xph`), fixture.xph);
-	// The output is ES modules.
-	await writeFile(join(directory, 'package.json'), '{"type":"module"}');
-	const jsBuild = await buildXph({
-		target: 'js',
-		root: directory,
-		srcDir: 'js',
-		outDir: 'js-views',
-		debug: false,
-	});
-	if (jsBuild.diagnostics.some((d) => d.severity === 'error'))
-		throw new Error(JSON.stringify(jsBuild.diagnostics));
 	const js = {};
 	for (const [engine, path] of [
 		['xph', join(directory, 'js-views')],
@@ -353,6 +367,7 @@ export const render = (name, props) =>
 			warmup,
 			samples,
 			renders,
+			sampleMs,
 		]);
 	const lock = await readFile(join(rustCrate, 'Cargo.lock'), 'utf8');
 	const crateVersion = (crate) =>
@@ -397,6 +412,7 @@ export const render = (name, props) =>
 			samples,
 			renders,
 			warmupMs: warmup,
+			sampleMs,
 			debug: false,
 			phpCheck: false,
 		},
@@ -467,7 +483,7 @@ export const render = (name, props) =>
 	}
 	console.log(JSON.stringify(results.environment));
 	console.log(
-		`Median microseconds/op; ${samples} samples, ${iterations} compiles, ${renders} renders per sample. Lower is better.`,
+		`Median microseconds/op; ${samples} samples of up to ${iterations} compiles or ${renders} renders, and ${sampleMs} ms. Lower is better.`,
 	);
 	const stacks = [
 		{

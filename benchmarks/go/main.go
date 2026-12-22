@@ -4,7 +4,7 @@
 //
 // It times one engine, so that none affects another.
 //
-// Usage: xph-bench <xph|template|inertia> <fixtures.json> <ssr url> <warmup ms> <iterations> <samples> <renders>
+// Usage: xph-bench <xph|template|inertia> <fixtures.json> <ssr url> <warmup ms> <iterations> <samples> <renders> <sample ms>
 package main
 
 import (
@@ -15,6 +15,7 @@ import (
 	"html/template"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -81,11 +82,14 @@ func measure(count int, operation func()) float64 {
 	return float64(time.Since(start).Nanoseconds()) / 1e3 / float64(count)
 }
 
-// warm runs an operation for a while, so that it is measured at its usual speed.
-func warm(duration time.Duration, operation func()) {
-	for start := time.Now(); time.Since(start) < duration; {
+// warm runs an operation for a while, so that it is measured at its usual speed. It returns how
+// many fit in a sample, which are at most limit.
+func warm(duration, sample time.Duration, limit int, operation func()) int {
+	warmed := 0
+	for start := time.Now(); time.Since(start) < duration; warmed++ {
 		operation()
 	}
+	return min(limit, int(math.Ceil(float64(warmed)*float64(sample)/float64(duration))))
 }
 
 // inertiaApp is a Laravel Go application whose web routes render each fixture's page with
@@ -150,8 +154,8 @@ func inertiaPage(document string) string {
 }
 
 func main() {
-	if len(os.Args) != 8 {
-		panic("usage: xph-bench <engine> <fixtures.json> <ssr url> <warmup ms> <iterations> <samples> <renders>")
+	if len(os.Args) != 9 {
+		panic("usage: xph-bench <engine> <fixtures.json> <ssr url> <warmup ms> <iterations> <samples> <renders> <sample ms>")
 	}
 	count := func(value string) int {
 		n, err := strconv.Atoi(value)
@@ -162,6 +166,7 @@ func main() {
 	}
 	warmup := time.Duration(count(os.Args[4])) * time.Millisecond
 	iterations, samples, renders := count(os.Args[5]), count(os.Args[6]), count(os.Args[7])
+	sampleTime := time.Duration(count(os.Args[8])) * time.Millisecond
 	source, err := os.ReadFile(os.Args[2])
 	if err != nil {
 		panic(err)
@@ -217,16 +222,17 @@ func main() {
 		if engine == "inertia" {
 			html = inertiaPage(html)
 		}
-		warm(warmup, func() { render() })
+		renderCount := warm(warmup, sampleTime, renders, func() { render() })
+		compileCount := 0
 		if compile != nil {
-			warm(warmup, compile)
+			compileCount = warm(warmup, sampleTime, iterations, compile)
 		}
 		var renderTimes, compileTimes []float64
 		for range samples {
 			if compile != nil {
-				compileTimes = append(compileTimes, measure(iterations, compile))
+				compileTimes = append(compileTimes, measure(compileCount, compile))
 			}
-			renderTimes = append(renderTimes, measure(renders, func() { render() }))
+			renderTimes = append(renderTimes, measure(renderCount, func() { render() }))
 		}
 		results[f.Name] = map[string]any{
 			"html":    html,

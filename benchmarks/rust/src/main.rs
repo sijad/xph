@@ -4,7 +4,7 @@
 //!
 //! It times one engine, so that none affects another.
 //!
-//! Usage: `xph-bench <xph|minijinja|inertia> <fixtures.json> <ssr url> <warmup ms> <iterations> <samples> <renders>`
+//! Usage: `xph-bench <xph|minijinja|inertia> <fixtures.json> <ssr url> <warmup ms> <iterations> <samples> <renders> <sample ms>`
 
 mod views;
 
@@ -98,13 +98,32 @@ fn measure(count: usize, mut operation: impl FnMut()) -> f64 {
     start.elapsed().as_secs_f64() * 1e6 / count as f64
 }
 
-/// Warms an operation up, then measures it `samples` times.
-fn sample(warmup: Duration, samples: usize, count: usize, mut operation: impl FnMut()) -> Vec<f64> {
-    let start = Instant::now();
-    while start.elapsed() < warmup {
-        operation();
+/// How long to warm an operation up, and how often and how long to measure it.
+#[derive(Clone, Copy)]
+struct Plan {
+    warmup: Duration,
+    samples: usize,
+    sample: Duration,
+}
+
+impl Plan {
+    /// How many operations fit in a sample, at most `limit`, given those done in the warmup.
+    fn count(&self, warmed: usize, limit: usize) -> usize {
+        let fit = warmed as f64 * self.sample.as_secs_f64() / self.warmup.as_secs_f64();
+        limit.min(fit.ceil() as usize)
     }
-    (0..samples)
+}
+
+/// Warms an operation up, then measures it.
+fn sample(plan: Plan, limit: usize, mut operation: impl FnMut()) -> Vec<f64> {
+    let start = Instant::now();
+    let mut warmed = 0;
+    while start.elapsed() < plan.warmup {
+        operation();
+        warmed += 1;
+    }
+    let count = plan.count(warmed, limit);
+    (0..plan.samples)
         .map(|_| measure(count, &mut operation))
         .collect()
 }
@@ -140,15 +159,20 @@ async fn main() {
         iterations,
         samples,
         renders,
+        sample_ms,
     ] = args.as_slice()
     else {
         panic!(
-            "usage: xph-bench <engine> <fixtures.json> <ssr url> <warmup ms> <iterations> <samples> <renders>"
+            "usage: xph-bench <engine> <fixtures.json> <ssr url> <warmup ms> <iterations> <samples> <renders> <sample ms>"
         );
     };
     let count = |value: &str| value.parse::<usize>().expect("a positive count");
-    let warmup = Duration::from_millis(count(warmup) as u64);
-    let (iterations, samples, renders) = (count(iterations), count(samples), count(renders));
+    let plan = Plan {
+        warmup: Duration::from_millis(count(warmup) as u64),
+        samples: count(samples),
+        sample: Duration::from_millis(count(sample_ms) as u64),
+    };
+    let (iterations, renders) = (count(iterations), count(renders));
     let fixtures: Vec<serde_json::Value> =
         serde_json::from_str(&std::fs::read_to_string(fixtures).expect("fixtures"))
             .expect("fixtures JSON");
@@ -161,11 +185,7 @@ async fn main() {
             "xph" => {
                 let render = xph_renderer(name, data);
                 let html = render();
-                (
-                    html,
-                    Vec::new(),
-                    sample(warmup, samples, renders, || drop(render())),
-                )
+                (html, Vec::new(), sample(plan, renders, || drop(render())))
             }
             "minijinja" => {
                 let source = fixture["jinja"].as_str().expect("a MiniJinja template");
@@ -183,11 +203,11 @@ async fn main() {
                         .expect("a valid template");
                 };
                 let html = render();
-                let compile_times = sample(warmup, samples, iterations, compile);
+                let compile_times = sample(plan, iterations, compile);
                 (
                     html,
                     compile_times,
-                    sample(warmup, samples, renders, || drop(render())),
+                    sample(plan, renders, || drop(render())),
                 )
             }
             "inertia" => {
@@ -209,12 +229,15 @@ async fn main() {
                 };
                 let html = render().await;
                 let start = Instant::now();
-                while start.elapsed() < warmup {
+                let mut warmed = 0;
+                while start.elapsed() < plan.warmup {
                     render().await;
+                    warmed += 1;
                 }
+                let count = plan.count(warmed, renders);
                 let mut times = Vec::new();
-                for _ in 0..samples {
-                    times.push(measure_async(renders, render).await);
+                for _ in 0..plan.samples {
+                    times.push(measure_async(count, render).await);
                 }
                 (html, Vec::new(), times)
             }
