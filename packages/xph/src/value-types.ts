@@ -283,6 +283,7 @@ export function typeModel(language: string): TypeModel {
 		if (seen.has(type))
 			throw new UnsupportedType(`Recursive types are unsupported by the ${language} target.`);
 		const next = new Set(seen).add(type);
+		checker.load([type]);
 		const alias = type.getAliasSymbol()?.name;
 		if (type.isUnionType())
 			return unionType(
@@ -330,6 +331,7 @@ export function typeModel(language: string): TypeModel {
 				: undefined;
 			if (extra && !properties.length) return { k: 'map', of: extra };
 			const types = checker.getTypesOfSymbols(properties);
+			checker.load(types);
 			const fields: Field[] = properties.map((property, i) => {
 				const optional = !!(property.flags & ts.SymbolFlags.Optional);
 				let value = types[i];

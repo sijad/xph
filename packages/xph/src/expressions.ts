@@ -34,7 +34,12 @@ export abstract class Expressions {
 	get checker(): ts.Checker {
 		return this.getProgram().checker;
 	}
-	file: ts.SourceFile;
+	/** The virtual file, parsed when it is first needed: a static template never does. */
+	get file(): ts.SourceFile {
+		return (this.leased ??= ts.lease(this.name, this.code)).file;
+	}
+	private leased?: ts.Lease;
+	private readonly name: string;
 	nodes: ts.Expression[] = [];
 	constantNamesUsed = new Set<string>();
 	constants: Record<string, unknown> = {};
@@ -168,23 +173,30 @@ export abstract class Expressions {
 			});
 			this.code += '); }\n';
 		}
-		const name = ts.typescriptName(filename + '.tsx');
-		// The program below parses the same file, and so shares its nodes.
-		const { file, release } = ts.lease(name, this.code);
-		this.file = file;
-		shared?.add(name, this.code);
+		const name = (this.name = ts.typescriptName(filename + '.tsx'));
+		this.checked = !!(inputs.length || prefixMappings.length);
+		if (this.checked) {
+			// A program shares the nodes of a file that is held before the program is created.
+			void this.file;
+			shared?.add(name, this.code);
+		}
 		let program: ts.Program | undefined;
 		let own: ts.Program | undefined;
-		this.getProgram = () =>
-			(program ??=
+		this.getProgram = () => {
+			if (!program) void this.file;
+			return (program ??=
 				shared?.program(name) ??
 				(own = ts.createProgram(new Map([[name, this.code]]), expressionOptions)));
-		this.files = () =>
-			own ? own.imported.map((file) => resolve(file)) : program ? shared!.files(name) : [];
+		};
+		this.files = () => {
+			if (!own) return program ? shared!.files(name) : [];
+			return ts.reachesFiles(this.file) ? own.imported.map((file) => resolve(file)) : [];
+		};
 		this.dispose = () => {
-			release();
+			this.leased?.release();
 			own?.dispose();
 		};
+		if (!inputs.length) return;
 		for (const statement of this.file.statements) {
 			if (!ts.isFunctionDeclaration(statement) || !/^__xph\d+$/.test(statement.name?.text ?? ''))
 				continue;
@@ -192,7 +204,20 @@ export abstract class Expressions {
 			const value = returned && ts.isReturnStatement(returned) ? returned.expression : undefined;
 			if (value) this.nodes.push(ts.isParenthesizedExpression(value) ? value.expression : value);
 		}
-		this.checked = !!(inputs.length || prefixMappings.length);
+	}
+	/** Whether a contract has no members to ask TypeScript about, as when it is not declared. */
+	protected declaresNothing(contract: 'Props' | 'Server'): boolean {
+		if (!this.checked) return true;
+		const declarations = this.file.statements.filter(
+			(n) => (n as ts.Statement & { name?: ts.Node }).name?.getText() === contract,
+		);
+		return (
+			declarations.length === 1 &&
+			ts.isInterfaceDeclaration(declarations[0]) &&
+			!declarations[0].members.length &&
+			!declarations[0].heritageClauses?.length &&
+			!declarations[0].typeParameters?.length
+		);
 	}
 	/** Whether the template or frontmatter has user TypeScript to check. */
 	private checked: boolean;
@@ -206,7 +231,7 @@ export abstract class Expressions {
 		// Imported modules provide types, but their diagnostics are not reported by
 		// this virtual file. Avoid checking every dependency only to discard them.
 		if (!this.checked) return;
-		const { syntax, types } = this.getProgram().diagnostics(this.file.fileName);
+		const { syntax, types } = this.getProgram().diagnostics(this.name);
 		for (const d of [...syntax, ...types]) {
 			const m = this.mappings.find((m) => d.pos >= m.generatedStart && d.pos <= m.generatedEnd);
 			const diagnostic: Diagnostic = {

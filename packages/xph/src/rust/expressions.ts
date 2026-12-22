@@ -72,20 +72,19 @@ export class RustExpressions extends Expressions {
 		return (this.serverType ??= this.local('Server', 'server'));
 	}
 	private local(name: 'Props' | 'Server', binding: string): Extract<RT, { k: 'local' }> {
+		const hint = name === 'Props' ? this.hint : this.hint + name;
+		// Most components declare no Server, and many no Props.
+		if (this.declaresNothing(name))
+			return { k: 'local', name, of: { k: 'struct', fields: [], hint, name } };
 		let declaration: ts.VariableDeclaration | undefined;
 		for (const statement of this.file.statements)
 			if (ts.isVariableStatement(statement))
 				for (const d of statement.declarationList.declarations)
 					if (ts.isIdentifier(d.name) && d.name.text === binding && !d.initializer) declaration = d;
 		const rt = declaration
-			? typeOf(
-					this.checker,
-					this.checker.getTypeAtLocation(declaration.name),
-					name === 'Props' ? this.hint : this.hint + name,
-					{
-						location: declaration,
-					},
-				)
+			? typeOf(this.checker, this.checker.getTypeAtLocation(declaration.name), hint, {
+					location: declaration,
+				})
 			: undefined;
 		if (rt && rt.k !== 'struct') throw new UnsupportedType(`${name} must be an object type.`);
 		return { k: 'local', name, of: rt ?? { k: 'struct', fields: [], hint: name } };

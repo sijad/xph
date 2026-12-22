@@ -21,6 +21,7 @@ import {
 } from 'typescript/ast';
 import { createFileSystemLayer } from 'typescript/fs';
 import {
+	all,
 	API,
 	flattenDiagnosticMessage,
 	type Checker as RemoteChecker,
@@ -86,8 +87,12 @@ export function lease(name: string, text: string): Lease {
 /** Files to let TypeScript forget, which is done for many at once: each request has a cost. */
 let parsed: RetainedSourceFile[] = [];
 
+/** The syntax of no text, such as that of a component without frontmatter. */
+let empty: SourceFile | undefined;
+
 /** The syntax of `text`; the extension of `name` is its language. */
 export function parse(name: string, text: string): SourceFile {
+	if (!text) return (empty ??= api().createSourceFile('/empty.ts', '').sourceFile);
 	const retained = api().createSourceFile(name, text);
 	parsed.push(retained);
 	if (parsed.length >= 64) {
@@ -114,6 +119,15 @@ export const typescriptName = (path: string) => path.replace(/\\/g, '/');
 /** Whether a file is one of TypeScript's own libraries, such as `lib.dom.d.ts`. */
 export const isLibrary = (path: string) =>
 	/[/\\]@typescript[/\\]typescript-[^/\\]+[/\\]lib[/\\]lib\.[^/\\]*\.?d\.ts$/.test(path);
+
+/** Whether a file names other files, which its program then has too. */
+export const reachesFiles = (file: SourceFile) =>
+	!!(
+		file.imports.length ||
+		file.referencedFiles.length ||
+		file.typeReferenceDirectives.length ||
+		file.moduleAugmentations.length
+	);
 
 /** Declarations that a file adds to every file of its program, not only to its importers. */
 export function hasGlobalEffects(file: SourceFile) {
@@ -194,8 +208,7 @@ export interface FileDiagnostics {
 
 export class Program {
 	readonly checker: Checker;
-	/** The names of its files. */
-	readonly fileNames: readonly string[];
+	private names?: readonly string[];
 	private readonly program: RemoteProgram;
 	private readonly errors = new Map<string, FileDiagnostics>();
 
@@ -205,9 +218,13 @@ export class Program {
 		readonly files: ReadonlyMap<string, string>,
 	) {
 		this.program = snapshot.operation.createdPrograms!.at(-1)!;
-		this.fileNames = this.program.getSourceFileNames();
 		this.checker = new Checker(this, this.program.getProject().checker);
 		dropped.register(this, snapshot, this);
+	}
+
+	/** The names of its files. */
+	get fileNames(): readonly string[] {
+		return (this.names ??= this.program.getSourceFileNames());
 	}
 
 	/** The files that are neither its own nor TypeScript's libraries. */
@@ -228,10 +245,12 @@ export class Program {
 		if (known) return known;
 		const names = [...new Set([name, ...among])];
 		for (const each of names) this.errors.set(each, { syntax: [], types: [] });
-		for (const d of this.program.getSyntacticDiagnostics(names))
-			this.errors.get(d.fileName!)?.syntax.push(d);
-		for (const d of this.program.getSemanticDiagnostics(names))
-			this.errors.get(d.fileName!)?.types.push(d);
+		const [syntax, types] = api().batch(
+			this.program.getSyntacticDiagnostics.gen(names),
+			this.program.getSemanticDiagnostics.gen(names),
+		);
+		for (const d of syntax) this.errors.get(d.fileName!)?.syntax.push(d);
+		for (const d of types) this.errors.get(d.fileName!)?.types.push(d);
 		return this.errors.get(name)!;
 	}
 
@@ -287,6 +306,8 @@ export class Checker {
 	private readonly symbols = new Map<Node, Symbol | undefined>();
 	private readonly arrays = new Map<Type, boolean>();
 	private readonly nonNullable = new Map<Type, Type>();
+	private readonly arguments = new Map<Type, readonly Type[]>();
+	private readonly loaded = new Set<Type>();
 	private readonly asked = new Set<SourceFile>();
 
 	constructor(
@@ -334,6 +355,39 @@ export class Checker {
 			api()
 				.batch(...objects.map((type) => this.remote.isArrayType.gen(type)))
 				.forEach((is, i) => this.arrays.set(objects[i], is));
+	}
+
+	/**
+	 * Ask at once for what describes these types and the members of unions: their names, and
+	 * their elements, or their signatures, indexes and properties.
+	 */
+	load(types: readonly Type[]) {
+		const fresh = types.filter((type) => !this.loaded.has(type));
+		const unions = fresh.filter((type) => type.isUnionType());
+		if (unions.length) api().batch(...unions.map((type) => type.getTypes.gen()));
+		const objects = [...new Set(fresh.flatMap(members))].filter(
+			(type) => type.isObjectType() && !this.loaded.has(type),
+		);
+		for (const type of [...fresh, ...objects]) this.loaded.add(type);
+		if (!objects.length) return;
+		const unknown = objects.filter((type) => !this.arrays.has(type));
+		const [, are] = api().batch(
+			all(...objects.map((type) => type.getSymbol.gen())),
+			all(...unknown.map((type) => this.remote.isArrayType.gen(type))),
+		);
+		unknown.forEach((type, i) => this.arrays.set(type, are[i]));
+		// An array's own members, such as `map`, are many and never read.
+		const isArray = (type: Type) =>
+			this.arrays.get(type) || type.getSymbol()?.name === 'ReadonlyArray';
+		const lists = objects.filter(isArray) as TypeReference[];
+		const others = objects.filter((type) => !isArray(type) && !type.isTupleType());
+		const [elements] = api().batch(
+			all(...lists.map((type) => this.remote.getTypeArguments.gen(type))),
+			all(...others.map((type) => type.getCallSignatures.gen())),
+			all(...others.map((type) => type.getIndexInfos.gen())),
+			all(...others.map((type) => type.getProperties.gen())),
+		);
+		lists.forEach((type, i) => this.arguments.set(type, elements[i]));
 	}
 
 	getTypeAtLocation(node: Node): Type {
@@ -391,7 +445,7 @@ export class Checker {
 		return symbols.length ? this.remote.getTypeOfSymbol(symbols) : [];
 	}
 	getTypeArguments(type: TypeReference): readonly Type[] {
-		return this.remote.getTypeArguments(type);
+		return this.arguments.get(type) ?? this.remote.getTypeArguments(type);
 	}
 	getIndexInfosOfType(type: Type): readonly IndexInfo[] {
 		return type.getIndexInfos();
