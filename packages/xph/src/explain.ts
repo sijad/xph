@@ -272,13 +272,48 @@ const rules: Rule[] = [
 		hint: (_text, _source, m) => {
 			const directive = m[1];
 			if (directive.startsWith('client:'))
-				return `xph renders on the server only and has no hydration or framework components. Add browser behavior with a plain \`<script>\` in the component. ${DIRECTIVES}`;
+				return `Only islands take \`client:*\`: components of a framework in \`renderers\`, such as \`react()\`. \`.xph\` components render on the server; add browser behavior to them with a plain \`<script>\`. ${DIRECTIVES}`;
 			if (directive === 'define:vars')
 				return `Pass data to browser scripts through \`data-*\` attributes and read them from the DOM. ${DIRECTIVES}`;
 			if (directive.startsWith('server:'))
 				return `Every component renders on the server; there are no server islands. ${DIRECTIVES}`;
 			return DIRECTIVES;
 		},
+	},
+	{
+		code: 'island-renderer',
+		match: /^(?:No renderer handles \S*?(\.[a-z]+)\.$|Several renderers handle)/,
+		hint: (_text, _source, m) => {
+			if (!m[1])
+				return "Say which files each handles in xph.config.ts, such as `react({ include: '**/react/*' })` and `preact({ include: '**/preact/*' })`.";
+			const name = m[1] === '.vue' ? 'vue' : m[1] === '.svelte' ? 'svelte' : 'react';
+			return `In xph.config.ts, add \`import ${name} from 'xph/${name}'\` and \`renderers: [${name}()]\`${name === 'react' ? ', or the same with `preact`' : ''}. If it is there, check its \`include\`.`;
+		},
+	},
+	{
+		code: 'island-props',
+		match: /^(?:Islands take their props from|publicClientData requires)/,
+		hint: () =>
+			'Pass props as one object: `publicClientData={{ count: props.count }}`. Everyone who can open the page can read it.',
+	},
+	{
+		code: 'island-data',
+		match: /^(?:Islands cannot receive|Data for an island needs)/,
+		hint: () =>
+			'Pass JSON data whose type is declared: strings, numbers, booleans, `null`, arrays and objects. Event handlers belong inside the island.',
+	},
+	{
+		code: 'island-directive',
+		match:
+			/^(?:Unknown island directive|An island has one client directive|client:\S+ (?:requires|takes)|\S+ is handled by the)/,
+		hint: () =>
+			'Use one of `client:load` (the default), `client:idle`, `client:visible`, `client:media="(min-width: 50em)"` or `client:only`. Options must be constants.',
+	},
+	{
+		code: 'island-children',
+		match: /^An island can only contain a fallback/,
+		hint: () =>
+			'What it shows until it loads goes in `<p slot="fallback">Loading…</p>`. Pass text and data through `publicClientData`.',
 	},
 	{
 		code: 'react-attribute',

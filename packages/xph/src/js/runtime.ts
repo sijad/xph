@@ -4,6 +4,7 @@
  * same helpers to preview components of every target.
  */
 import type { Asset, Component, RenderError as Failure, Slots } from '../../runtime/xph.js';
+import type { Shape } from '../public-data.js';
 import { escapeHTML, staticAttribute } from '../static-html.js';
 
 type Data = Record<string, unknown>;
@@ -50,6 +51,92 @@ function classList(value: unknown): string {
 		.join(' ');
 }
 
+const isObject = (value: unknown): value is Data =>
+	typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Whether a value has a shape, to choose between a union's alternatives. */
+function fits(shape: Shape, value: unknown): boolean {
+	if (shape === 's') return typeof value === 'string';
+	if (shape === 'n') return typeof value === 'number';
+	if (shape === 'b') return typeof value === 'boolean';
+	if (shape === 'v') return ['string', 'number', 'boolean'].includes(typeof value);
+	if (shape === 'z') return value == null;
+	switch (shape[0]) {
+		case 'e':
+			return shape[1].includes(value as string);
+		case 'o':
+			return value == null || fits(shape[1], value);
+		case 'a':
+			return Array.isArray(value) && value.every((item) => fits(shape[1], item));
+		case 'm':
+			return isObject(value) && Object.values(value).every((item) => fits(shape[1], item));
+		case 'r': {
+			const [, fields, extra] = shape;
+			return (
+				isObject(value) &&
+				fields.every(([key, of, omit]) => {
+					const item = Object.hasOwn(value, key) ? value[key] : undefined;
+					return (omit && item == null) || fits(of, item);
+				}) &&
+				(!extra ||
+					Object.entries(value).every(
+						([key, item]) => fields.some((field) => field[0] === key) || fits(extra, item),
+					))
+			);
+		}
+		case 'u':
+			return shape[2].some(([tag, of]) =>
+				tag === null
+					? fits(of, value)
+					: isObject(value) && value[shape[1]!] === tag && fits(of, value),
+			);
+	}
+}
+
+/** The part of a value that its shape declares: nothing else may reach the browser. */
+function pick(shape: Shape, value: unknown): unknown {
+	const mismatch = () => new Error('Data for an island does not match its type');
+	if (value == null) return null;
+	if (typeof shape === 'string' || shape[0] === 'e') {
+		if (!['string', 'number', 'boolean'].includes(typeof value)) throw mismatch();
+		return value;
+	}
+	switch (shape[0]) {
+		case 'o':
+			return pick(shape[1], value);
+		case 'a':
+			if (!Array.isArray(value)) throw mismatch();
+			return value.map((item) => pick(shape[1], item));
+		case 'm':
+			if (!isObject(value)) throw mismatch();
+			return Object.fromEntries(
+				Object.entries(value).map(([key, item]) => [key, pick(shape[1], item)]),
+			);
+		case 'r': {
+			if (!isObject(value)) throw mismatch();
+			const [, fields, extra] = shape;
+			const entries: [string, unknown][] = [];
+			for (const [key, of, omit] of fields) {
+				const item = Object.hasOwn(value, key) ? value[key] : undefined;
+				if (item != null || !omit) entries.push([key, pick(of, item)]);
+			}
+			if (extra)
+				for (const [key, item] of Object.entries(value))
+					if (!fields.some((field) => field[0] === key)) entries.push([key, pick(extra, item)]);
+			return Object.fromEntries(entries);
+		}
+		case 'u': {
+			const [, tag, variants] = shape;
+			const found = variants.find(([name, of]) =>
+				tag === null ? fits(of, value) : isObject(value) && value[tag] === name,
+			);
+			if (!found) throw mismatch();
+			const picked = pick(found[1], value);
+			return tag === null ? picked : { [tag]: found[0], ...(picked as Data) };
+		}
+	}
+}
+
 /** What compiled templates call as `$`, mirroring `runtime.php`. */
 export const helpers = {
 	classList,
@@ -64,6 +151,8 @@ export const helpers = {
 	},
 	/** `===`, with `null` and `undefined` both meaning "no value". */
 	equal: (a: unknown, b: unknown) => a === b || (a == null && b == null),
+	/** The JSON text of an island's data. */
+	publicJSON: (shape: Shape, value: unknown) => JSON.stringify(pick(shape, value)),
 	raw: (value: unknown) =>
 		value == null || value === false ? '' : value === true ? '1' : String(value),
 	slot: async (slots: SlotFunctions, name: string, args?: unknown[]) =>

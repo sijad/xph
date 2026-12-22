@@ -1,6 +1,7 @@
 ---
 import Card from "./Card.xph";
 import Countdown from "./Countdown.xph";
+import Likes from "./Likes.tsx";
 import List from "./List.xph";
 
 export interface Props {
@@ -39,6 +40,11 @@ export interface Server {
       <p>Seconds remaining: <output data-countdown-value>5</output></p>
       <button type="button" data-countdown-start>Start countdown</button>
     </div>
+
+    <h2>React island</h2>
+    <Likes client:visible publicClientData={{ count: props.items.length }}>
+      <p slot="fallback">Loading…</p>
+    </Likes>
 
     <footer>&copy; {server.currentYear} xph</footer>
   </Card>

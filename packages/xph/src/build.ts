@@ -6,6 +6,7 @@ import { compile, finish, prepare, type Prepared } from './compiler.js';
 import { SharedExpressionPrograms } from './typescript-host.js';
 import { bundleInputs, cssPlugin, errorInputs } from './bundle.js';
 import { componentImports, type ComponentBinding } from './components.js';
+import { islandPlugins } from './islands.js';
 import { explainAll } from './explain.js';
 import type { Manifest, TargetBackend } from './target.js';
 import { targetOf } from './targets.js';
@@ -173,6 +174,8 @@ async function buildProject(
 					filename: file,
 					contractsOnly: true,
 					target: config.target,
+					renderers: config.renderers,
+					root,
 				});
 		for (const { file: child } of componentImports(file, first)) await visit(child);
 		firsts.set(file, first);
@@ -192,6 +195,8 @@ async function buildProject(
 		backend: options.backend,
 		rust: config.rust,
 		go: config.go,
+		renderers: config.renderers,
+		root,
 		deferScripts: true,
 		components: bindings,
 		scopeId: id(file),
@@ -303,6 +308,7 @@ async function buildProject(
 							if (entry) return { code: entry.content, moduleType: 'ts' };
 						},
 					},
+					...(await islandPlugins(config, root)),
 					cssPlugin(browserInputs),
 				],
 				write: false,

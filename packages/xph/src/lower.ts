@@ -19,6 +19,10 @@ import { expressionLength, knownExpressionLength, type ServerBlock } from './sou
 import type { Assets } from './styles.js';
 import type { CompileContext } from './context.js';
 import type { IR } from './types.js';
+import type { Island } from './islands.js';
+import { literalValue } from './literal.js';
+import type { RT } from './value-types.js';
+import { publicData, type PublicData } from './public-data.js';
 
 type Range = { start: number; end: number };
 type Attribute = Extract<IR, { kind: 'element' }>['attributes'][number];
@@ -153,7 +157,10 @@ function componentId(ctx: CompileContext, name: string) {
 /** A capitalized or dotted tag that names a string value, such as `<Tag>` or `<item.tag>`. */
 export function isDynamicTag(ctx: CompileContext, fm: Frontmatter, name: string) {
 	return (
-		componentId(ctx, name) === undefined && !isFragment(ctx, fm, name) && !fm.svgImports.has(name)
+		componentId(ctx, name) === undefined &&
+		!isFragment(ctx, fm, name) &&
+		!fm.svgImports.has(name) &&
+		!fm.islands.has(name)
 	);
 }
 
@@ -374,6 +381,8 @@ export abstract class Lowering {
 
 	/** Shared element rules for template markup and JSX values. */
 	protected lowerElement<T>(n: ElementInput<T>, report: (message: string, at: T) => void): IR {
+		const island = this.fm.islands.get(n.name);
+		if (island) return this.islandElement(n, island, report);
 		const component = this.isComponent(n.name);
 		const attributes: Attribute[] = [];
 		let html: string | undefined;
@@ -476,6 +485,121 @@ export abstract class Lowering {
 			...n.location,
 		};
 	}
+
+	/**
+	 * An island: an `<xph-island>` element holding what its browser script needs, with the
+	 * fallback inside. `publicClientData` is all of the component's data that leaves the server.
+	 */
+	private islandElement<T>(
+		n: ElementInput<T>,
+		island: Island,
+		report: (message: string, at: T) => void,
+	): IR {
+		const { expressions } = this;
+		const attributes: Attribute[] = [
+			{ name: 'name', code: this.constantCode(island.name), ...n.location },
+			// Laid out as if the component were in the template itself.
+			{ name: 'style', code: this.constantCode('display:contents') },
+		];
+		let directive: string | undefined;
+		for (const a of n.attributes) {
+			const range = { start: a.start, end: a.end };
+			if (a.kind === 'spread') {
+				report('Islands take their props from publicClientData, not from a spread.', a.at);
+				continue;
+			}
+			if (a.name === 'publicClientData') {
+				if (a.kind !== 'expression') report('publicClientData requires an object.', a.at);
+				else attributes.push({ name: 'props', code: this.publicData(a.expression), ...range });
+				continue;
+			}
+			if (a.name === 'slot' && a.kind === 'static' && typeof a.value === 'string' && a.value) {
+				attributes.push({ name: 'slot', code: this.constantCode(a.value), ...range });
+				continue;
+			}
+			const name = /^client:(load|idle|visible|media|only)$/.exec(a.name)?.[1];
+			if (!name) {
+				report(
+					a.name.startsWith('client:')
+						? `Unknown island directive ${a.name}.`
+						: `Islands take their props from publicClientData, not from ${a.name}.`,
+					a.at,
+				);
+				continue;
+			}
+			if (directive) report(`An island has one client directive, not also ${a.name}.`, a.at);
+			directive = name;
+			let options: unknown;
+			try {
+				if (a.kind === 'expression') options = literalValue(a.expression, expressions.constants);
+				else if (a.kind === 'static') options = a.value;
+			} catch {
+				report(`${a.name} requires a constant value.`, a.at);
+				continue;
+			}
+			if (options === true || options === undefined) options = undefined;
+			if (name === 'only') {
+				if (options !== undefined && options !== island.renderer)
+					report(`${n.name} is handled by the ${island.renderer} renderer.`, a.at);
+				continue;
+			}
+			const valid =
+				name === 'media'
+					? typeof options === 'string' && options !== ''
+					: options === undefined ||
+						(name !== 'load' && typeof options === 'object' && !Array.isArray(options));
+			if (!valid) {
+				report(
+					name === 'media'
+						? 'client:media requires a media query.'
+						: name === 'load'
+							? 'client:load takes no value.'
+							: `${a.name} takes an object of options.`,
+					a.at,
+				);
+				continue;
+			}
+			if (name !== 'load')
+				attributes.push({ name: 'client', code: this.constantCode(name), ...range });
+			if (options !== undefined && options !== null)
+				attributes.push({
+					name: 'options',
+					code: this.constantCode(JSON.stringify(options)),
+					...range,
+				});
+		}
+		const children: IR[] = [];
+		for (const child of n.children()) {
+			if (child.kind === 'text' && (!child.value.trim() || child.value.startsWith('<!--')))
+				continue;
+			const slot =
+				child.kind === 'element' ? child.attributes.find((a) => a.name === 'slot') : undefined;
+			if (child.kind === 'element' && slot?.code === this.literal('fallback'))
+				children.push({ ...child, attributes: child.attributes.filter((a) => a !== slot) });
+			else {
+				report('An island can only contain a fallback, marked with slot="fallback".', n.at);
+				break;
+			}
+		}
+		const islands = (this.ctx.result.islands ??= []);
+		if (!islands.some((other) => other.name === island.name)) islands.push(island);
+		return { kind: 'element', name: 'xph-island', attributes, children, ...n.location };
+	}
+
+	/** Target code for the JSON text of an island's data, holding only what its type declares. */
+	private publicData(node: ts.Expression): string {
+		const data = publicData(this.expressions, node);
+		const top = data.kind === 'value' ? data.rt : undefined;
+		const isObject = (rt: RT): boolean =>
+			rt.k === 'struct' ||
+			rt.k === 'map' ||
+			(rt.k === 'union' && rt.variants.every((variant) => isObject(variant.rt)));
+		if (top && !isObject(top))
+			return this.expressions.fail(node, 'publicClientData requires an object.');
+		return this.publicJSON(data);
+	}
+	/** Target code for the JSON text of public data. */
+	protected abstract publicJSON(data: PublicData): string;
 
 	/** Target code for an attribute expression: class lists, style objects, component props, or scalars. */
 	protected attributeCode(

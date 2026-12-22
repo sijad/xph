@@ -132,6 +132,7 @@ export class LanguageServer {
 					target: targetOf(this.config.target).name,
 					rust: this.config.rust,
 					go: this.config.go,
+					renderers: this.config.renderers,
 				},
 				documents: [...this.documents].map(([uri, doc]) => [
 					uri,
@@ -280,8 +281,16 @@ export class LanguageServer {
 		const filename = fileURLToPath(uri);
 		const target = targetOf(this.config.target).name;
 		const root = projectRoot(this.config, this.rootUri);
+		const { renderers } = this.config;
 		const id = (file: string) => componentId(this.config, root, file);
-		const first = await compile(source, { filename, contractsOnly: true, recover, target });
+		const first = await compile(source, {
+			filename,
+			contractsOnly: true,
+			recover,
+			target,
+			renderers,
+			root,
+		});
 		// Usage is checked against each import's contract, which a contracts-only compile
 		// provides; the import's own template and imports are irrelevant here.
 		const components: Record<string, ComponentBinding> = {};
@@ -292,7 +301,13 @@ export class LanguageServer {
 				if (file === filename) throw new Error('Circular component import.');
 				const text =
 					this.documents.get(pathToFileURL(file).href)?.text ?? (await readFile(file, 'utf8'));
-				const result = await compile(text, { filename: file, contractsOnly: true, target });
+				const result = await compile(text, {
+					filename: file,
+					contractsOnly: true,
+					target,
+					renderers,
+					root,
+				});
 				components[name] = { id: id(file), props: result.props };
 			} catch (e) {
 				importErrors.push({
@@ -308,6 +323,8 @@ export class LanguageServer {
 			components,
 			recover,
 			target,
+			renderers,
+			root,
 			scopeId: id(filename),
 			rust: this.config.rust,
 			go: this.config.go,

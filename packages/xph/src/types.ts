@@ -1,7 +1,9 @@
 import type { JsComponent } from './js/emit.js';
+import type { Island } from './islands.js';
 import type { GoTypeDef } from './go/types.js';
 import type { TypeDef } from './rust/types.js';
 import type { TargetBackend } from './target.js';
+import type { Plugin } from 'rolldown';
 export interface Diagnostic {
 	message: string;
 	severity: 'error' | 'warning';
@@ -82,6 +84,49 @@ export interface GoOptions {
 	 */
 	languageServer?: LanguageServerOptions;
 }
+/**
+ * A UI framework whose components can be islands, such as `react()` from `xph/react`. It is plain
+ * data: xph loads the modules it names when it builds.
+ */
+export interface Renderer {
+	/** Its name, as in `client:only="react"`. */
+	name: string;
+	/** File extensions of its components, such as `.vue`. */
+	extensions: string[];
+	/**
+	 * Only handle files matching these globs, relative to the project root, or regular expressions.
+	 * Needed when two renderers share an extension, such as React and Preact.
+	 */
+	include?: string | RegExp | (string | RegExp)[];
+	/** The module that compiles its components: its default export is an `IslandCompiler`. */
+	compiler?: string;
+	/** The browser module that mounts its components: its default export is an `IslandMount`. */
+	client: string;
+	/** Passed to the compiler. */
+	options?: Record<string, unknown>;
+	/** TypeScript can read a component's props from its file, to check `publicClientData`. */
+	typed?: boolean;
+}
+export interface IslandCompilerContext {
+	/** The project root. */
+	root: string;
+	options: Record<string, unknown>;
+	/** Whether the renderer handles a file. */
+	handles(file: string): boolean;
+	/** Import a package that the project installed, such as the framework's compiler. */
+	importFromProject(specifier: string): Promise<any>;
+}
+/** Returns the Rolldown plugins that compile a framework's components. */
+export type IslandCompiler = (context: IslandCompilerContext) => Plugin[] | Promise<Plugin[]>;
+/**
+ * Renders a component in the browser, replacing the element's content, which is the island's
+ * fallback. Returns a function that unmounts it.
+ */
+export type IslandMount = (
+	element: HTMLElement,
+	Component: any,
+	props: Record<string, unknown>,
+) => (() => void) | Promise<() => void>;
 export interface CompileOptions {
 	/** The output language. */
 	target: Target;
@@ -104,6 +149,10 @@ export interface CompileOptions {
 	recover?: boolean;
 	scopeId?: string;
 	filename?: string;
+	/** Frameworks whose components can be islands. */
+	renderers?: Renderer[];
+	/** The project root, which renderers' `include` globs are relative to. Defaults to the working directory. */
+	root?: string;
 	components?: Record<string, { id: string; props: Contract; renderless?: boolean }>;
 	assetBase?: string;
 }
@@ -126,6 +175,8 @@ export interface CompileResult {
 	virtual: { code: string; mappings: Mapping[] };
 	assets: Asset[];
 	imports: Record<string, string>;
+	/** Components of other frameworks that the template renders. */
+	islands?: Island[];
 	/** Source span of each component import statement, keyed like `imports`. */
 	importSpans?: Record<string, { start: number; end: number }>;
 	props: Contract;
@@ -186,6 +237,8 @@ export interface Config {
 	scopedStyleStrategy?: ScopedStyleStrategy;
 	/** Discover every .xph file under this directory. Defaults to src. */
 	srcDir?: string;
+	/** Frameworks whose components can be islands, such as `react()` from `xph/react`. */
+	renderers?: Renderer[];
 	outDir?: string;
 	root?: string;
 	assetBase?: string;

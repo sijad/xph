@@ -8,7 +8,7 @@ import { delimiter, join, resolve } from 'node:path';
 import { linkRust } from '../packages/xph/src/index.js';
 import { endsInValue } from '../packages/xph/src/rust/emit.js';
 import { componentStruct, moduleName } from '../packages/xph/src/rust/types.js';
-import { cases, servers, shared, svg } from './fixtures/parity.js';
+import { cases, islandFiles, renderers, servers, shared, svg } from './fixtures/parity.js';
 
 const runtime = resolve('packages/xph-rust');
 const cargoPath = [
@@ -122,7 +122,8 @@ async function project(target: 'php' | 'rust', root: string, serde = false) {
 	await mkdir(join(root, 'src'), { recursive: true });
 	for (const [name, source] of Object.entries(shared))
 		await writeFile(join(root, 'src', name), source.replace('{{SERVER}}', servers[target]));
-	await writeFile(join(root, 'src', 'logo.svg'), svg);
+	for (const [name, source] of Object.entries({ ...islandFiles, 'logo.svg': svg }))
+		await writeFile(join(root, 'src', name), source);
 	return build(
 		target === 'rust'
 			? {
@@ -131,9 +132,10 @@ async function project(target: 'php' | 'rust', root: string, serde = false) {
 					srcDir: 'src',
 					outDir: 'app/src/views',
 					assetBase: '/assets/',
+					renderers,
 					rust: { serde },
 				}
-			: { root, srcDir: 'src', outDir: 'dist', assetBase: '/assets/' },
+			: { root, srcDir: 'src', outDir: 'dist', assetBase: '/assets/', renderers },
 	);
 }
 

@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { dev } from '../packages/xph-dev/src/index.js';
 import { type Config } from '../packages/xph/src/index.js';
-import { cases, servers, shared, svg } from './fixtures/parity.js';
+import { cases, islandFiles, renderers, servers, shared, svg } from './fixtures/parity.js';
 
 const roots: string[] = [];
 afterAll(() => Promise.all(roots.map((root) => rm(root, { recursive: true, force: true }))));
@@ -52,10 +52,11 @@ describe('JavaScript target parity with PHP', () => {
 					source.replace('{{SERVER}}', servers[target]),
 				]),
 			),
+			...Object.fromEntries(Object.entries(islandFiles).map(([k, v]) => [`src/${k}`, v])),
 			'src/logo.svg': svg,
 		});
 		const phpRoot = await project(files('php'));
-		expect(errors(await build({ root: phpRoot, srcDir: 'src' }))).toEqual([]);
+		expect(errors(await build({ root: phpRoot, srcDir: 'src', renderers }))).toEqual([]);
 		const script = `require 'dist/xph.php'; $out = []; foreach (json_decode(stream_get_contents(STDIN), true) as [$id, $props]) { try { $out[] = ['ok' => \\Xph\\render($id, $props)]; } catch (\\Throwable $e) { $out[] = ['error' => $e->getMessage()]; } } echo json_encode($out);`;
 		const input = JSON.stringify(cases);
 		php = JSON.parse(
@@ -72,7 +73,7 @@ for (const [id, props] of JSON.parse(input)) {
 }
 console.log(JSON.stringify(out));`,
 		});
-		expect(errors(await build(configOf(root)))).toEqual([]);
+		expect(errors(await build({ ...configOf(root), renderers }))).toEqual([]);
 		js = JSON.parse(
 			execFileSync(process.execPath, ['main.js'], { cwd: root, input, encoding: 'utf8' }),
 		);

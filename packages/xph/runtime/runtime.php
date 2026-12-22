@@ -157,6 +157,93 @@ function numberText(int|float $value): string {
   return ($negative ? '-' : '') . $mantissa . 'e' . ($exponent >= 0 ? '+' : '') . $exponent;
 }
 
+/** @internal Whether a value has a shape, to choose between a union's alternatives. */
+function fitsShape(string|array $shape, mixed $value): bool {
+  if ($value === Undefined::value()) $value = null;
+  $object = is_array($value) && ($value === [] || !array_is_list($value));
+  switch (is_string($shape) ? $shape : $shape[0]) {
+    case 's': return is_string($value);
+    case 'n': return is_int($value) || is_float($value);
+    case 'b': return is_bool($value);
+    case 'v': return is_scalar($value);
+    case 'z': return $value === null;
+    case 'e': return in_array($value, $shape[1], true);
+    case 'o': return $value === null || fitsShape($shape[1], $value);
+    case 'a':
+    case 'm':
+      if ($shape[0] === 'a' ? !is_array($value) || !array_is_list($value) : !$object) return false;
+      foreach ($value as $item) if (!fitsShape($shape[1], $item)) return false;
+      return true;
+    case 'r':
+      if (!$object) return false;
+      foreach ($shape[1] as [$key, $of, $omit]) {
+        $item = $value[$key] ?? null;
+        if (!($omit && ($item === null || $item === Undefined::value())) && !fitsShape($of, $item)) return false;
+        unset($value[$key]);
+      }
+      if ($shape[2] !== null) foreach ($value as $item) if (!fitsShape($shape[2], $item)) return false;
+      return true;
+    case 'u':
+      foreach ($shape[2] as [$tag, $of]) {
+        if (($tag === null || ($object && ($value[$shape[1]] ?? null) === $tag)) && fitsShape($of, $value)) return true;
+      }
+      return false;
+  }
+  return false;
+}
+
+/**
+ * The JSON text of an island's data, holding only what its shape declares: nothing else may
+ * reach the browser.
+ */
+function publicJson(string|array $shape, mixed $value): string {
+  if ($value === null || $value === Undefined::value()) return 'null';
+  $kind = is_string($shape) ? $shape : $shape[0];
+  $mismatch = 'Data for an island does not match its type';
+  $text = static fn (string $text): string => json_encode(
+    $text,
+    JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS | JSON_INVALID_UTF8_SUBSTITUTE,
+  );
+  if (is_string($shape) || $kind === 'e') {
+    if (is_string($value)) return $text($value);
+    if (is_bool($value)) return $value ? 'true' : 'false';
+    if (is_int($value) || is_float($value)) return is_finite($value) ? numberText($value) : 'null';
+    throw new \InvalidArgumentException($mismatch);
+  }
+  if ($kind === 'o') return publicJson($shape[1], $value);
+  if ($kind === 'u') {
+    foreach ($shape[2] as [$tag, $of]) {
+      if ($tag === null) {
+        if (fitsShape($of, $value)) return publicJson($of, $value);
+      } elseif (is_array($value) && ($value[$shape[1]] ?? null) === $tag) {
+        $fields = substr(publicJson($of, $value), 1);
+        return '{' . $text($shape[1]) . ':' . $text($tag) . ($fields === '}' ? '' : ',') . $fields;
+      }
+    }
+    throw new \InvalidArgumentException($mismatch);
+  }
+  if (!is_array($value)) throw new \InvalidArgumentException($mismatch);
+  $items = [];
+  if ($kind === 'a') {
+    foreach ($value as $item) $items[] = publicJson($shape[1], $item);
+    return '[' . implode(',', $items) . ']';
+  }
+  $extra = $shape[1];
+  if ($kind === 'r') {
+    foreach ($shape[1] as [$key, $of, $omit]) {
+      $item = $value[$key] ?? null;
+      unset($value[$key]);
+      if ($omit && ($item === null || $item === Undefined::value())) continue;
+      $items[] = $text((string) $key) . ':' . publicJson($of, $item);
+    }
+    $extra = $shape[2];
+  }
+  if ($extra !== null) {
+    foreach ($value as $key => $item) $items[] = $text((string) $key) . ':' . publicJson($extra, $item);
+  }
+  return '{' . implode(',', $items) . '}';
+}
+
 function raw(mixed $value): string {
   if ($value === null || $value === Undefined::value()) return '';
   if (is_int($value) || is_float($value)) return numberText($value);

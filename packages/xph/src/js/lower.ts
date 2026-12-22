@@ -1,5 +1,6 @@
 import * as ts from '../ts.js';
 import { Lowering } from '../lower.js';
+import { shapeOf, type PublicData } from '../public-data.js';
 import type { IR } from '../types.js';
 import { jsLiteral } from './expressions.js';
 
@@ -39,6 +40,9 @@ export class JsLowering extends Lowering {
 		const call = `(await ${name}(${parameters.join(', ')}))`;
 		this.markupCache.set(node, call);
 		return call;
+	}
+	protected override publicJSON(data: PublicData): string {
+		return `$.publicJSON(${jsLiteral(shapeOf(data))}, ${this.expressions.emit(data.node)})`;
 	}
 	/** Declared properties first, in declaration order, as every target serializes them. */
 	protected override orderedSpread(

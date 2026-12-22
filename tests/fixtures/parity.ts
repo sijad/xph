@@ -1,3 +1,5 @@
+import type { Renderer } from '../../packages/xph/src/index.js';
+
 /** Components and cases rendered by every target, compared with PHP. */
 /** Components shared by the PHP and Rust builds; `{{SERVER}}` takes each target's server block. */
 export const shared: Record<string, string> = {
@@ -175,6 +177,30 @@ export interface Props { block: Text | Image }
 ---
 <section data-kind={props.block.kind}>{props.block.kind === 'image' ? props.block.src : props.block.body}</section>
 `,
+	'Islands.xph': `---
+import Chart from './Chart.island.js';
+interface User { name: string; age?: number; email: string | null }
+export interface Props {
+  user: User;
+  rows: { label: string; value: number }[];
+  scores: Record<string, number>;
+  meta: { title: string; [key: string]: string };
+  item: { kind: 'text'; body: string } | { kind: 'image'; src: string; alt?: string };
+  id: string | number;
+  size: 'small' | 'large';
+  nick?: string;
+  note: string | null;
+  zero: number;
+}
+const label = 'A "label" & <b>';
+---
+<Chart client:visible={{ rootMargin: '10px' }} publicClientData={{ user: props.user, rows: props.rows, scores: props.scores, meta: props.meta, item: props.item }}>
+  <p slot="fallback">Loading {props.user.name}</p>
+</Chart>
+<Chart client:media="(min-width: 1px)" publicClientData={{ id: props.id, size: props.size, nick: props.nick, note: props.note, label, nan: props.zero / props.zero, inf: 1 / props.zero, negative: -props.zero, on: props.zero === 0, nested: { nick: props.nick, first: props.rows[0]?.label } }} />
+<Chart client:idle publicClientData={props.user} />
+<Chart client:only />
+`,
 	'Countdown.xph': `---
 export interface Props { count: number }
 ---
@@ -216,6 +242,15 @@ return {
 	label: (name, n) => \`\${name}#\${n}\`,
 };
 </script>`,
+};
+/** A renderer of its own, so that these builds need no framework. */
+export const renderers: Renderer[] = [
+	{ name: 'plain', extensions: ['.island.js'], client: './src/mount.js' },
+];
+export const islandFiles: Record<string, string> = {
+	'Chart.island.js': 'export default (props) => JSON.stringify(props);',
+	'mount.js':
+		"export default (el, C, props) => { el.textContent = C(props); return () => { el.textContent = ''; }; };",
 };
 export const svg = `<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="100" viewBox="0 0 24 24"><path d="M0 0h24v24z" /></svg>`;
 
@@ -323,6 +358,44 @@ export const cases: [string, Record<string, unknown>][] = [
 	],
 	['Unions', { blocks: [], meta: { title: 'T' }, value: 'single', pick: 'missing', shapes: [] }],
 
+	[
+		'Islands',
+		{
+			// Undeclared fields never reach the browser.
+			user: {
+				name: 'Ann </script> "é" \\ / \n\u0001\u007f\u2028 😀',
+				age: 1e21,
+				email: null,
+				hash: 'SECRET',
+			},
+			rows: [
+				{ label: 'a', value: 0.1, hash: 'SECRET' },
+				{ label: 'b', value: -1e-7 },
+			],
+			scores: {},
+			meta: { title: 'T', extra: 'declared by the index signature' },
+			item: { kind: 'text', body: 'B', hash: 'SECRET' },
+			id: 1.5,
+			size: 'small',
+			note: null,
+			zero: 0,
+		},
+	],
+	[
+		'Islands',
+		{
+			user: { name: '', email: 'e' },
+			rows: [],
+			scores: { b: 2, a: 1 },
+			meta: { title: '' },
+			item: { kind: 'image', src: '/a.png' },
+			id: 'x',
+			size: 'large',
+			nick: 'N',
+			note: 'n',
+			zero: 0,
+		},
+	],
 	['Empty', {}],
 	['Parity', { extra: { a: 'A', b: 'B' }, zero: 0, big: 1e21 }],
 	['Parity', { value: null, extra: { a: 'A', b: 'B' }, zero: 0, big: 1.5 }],

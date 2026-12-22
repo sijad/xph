@@ -636,6 +636,84 @@ from the DOM. Runtime interpolation inside scripts and styles is unsupported.
 </script>
 ```
 
+## Islands
+
+A React, Preact, Vue or Svelte component in a template is an island: the server
+sends its data, and the browser loads and renders it. Install the framework and
+add its renderer:
+
+```ts
+// xph.config.ts
+import react from 'xph/react';
+import vue from 'xph/vue';
+
+export default {
+	target: 'js',
+	renderers: [react(), vue()],
+};
+```
+
+The others are `xph/preact` and `xph/svelte`. Then import a component and use it:
+
+```astro
+---
+import Counter from './Counter.tsx';
+export interface Props { count: number }
+---
+<Counter client:visible publicClientData={{ count: props.count }}>
+	<p slot="fallback">Loading…</p>
+</Counter>
+```
+
+The `fallback` slot shows until the island renders. Islands have no HTML from the
+server, so keep content that search engines need in the template.
+
+### Island data
+
+Each key of `publicClientData` is a prop of the component, with the name the
+component gives it. **Everyone who can open the page can read this data.** Only
+fields that the TypeScript type declares are sent: if `props.user` has the type
+`{ name: string }`, a password hash in the same object stays on the server.
+
+Values must be JSON data with a declared type, so functions and markup cannot be
+passed. React and Preact props are checked against the component's own types.
+
+### When an island loads
+
+| Directive                          | Loads                                                                 |
+| ---------------------------------- | --------------------------------------------------------------------- |
+| none, or `client:load`             | right away                                                            |
+| `client:idle`                      | when the browser is idle; `{{ timeout: 500 }}` limits the wait        |
+| `client:visible`                   | when it scrolls into view; `{{ rootMargin: '200px' }}` starts earlier |
+| `client:media="(min-width: 50em)"` | when the media query matches                                          |
+
+`client:only="react"` from Astro works too, and loads right away.
+
+An island whose code fails to load sends an `xph:island-error` event, which
+bubbles, with the error in `event.detail.error`.
+
+### Renderer options
+
+React and Preact share file extensions. To use both, say which files each handles:
+
+```ts
+renderers: [react({ include: '**/react/*' }), preact({ include: '**/preact/*' })],
+```
+
+`vue({ appEntrypoint: 'src/app.ts' })` names a module that sets up each island's
+Vue app, such as to install plugins:
+
+```ts
+import type { App } from 'vue';
+import { createPinia } from 'pinia';
+
+export default (app: App) => {
+	app.use(createPinia());
+};
+```
+
+`.vue` and `.svelte` files support plain CSS, without Sass or CSS Modules.
+
 ## Differences from Astro
 
 ### Props and build-time frontmatter
@@ -704,9 +782,10 @@ export interface Server {
 
 ### Browser behavior
 
-Components render on the server only. There are no `client:*` directives,
-islands, `define:vars`, or React, Vue, and Svelte components. Write browser
-code in a plain `<script>` and pass it data through `data-*` attributes.
+`.xph` components render on the server only. Write their browser code in a plain
+`<script>` and pass it data through `data-*` attributes; there is no
+`define:vars`. React, Vue and Svelte components are [islands](#islands), which
+render only in the browser and take their props through `publicClientData`.
 
 ```astro
 <button data-count={3}>Count</button>

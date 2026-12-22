@@ -7,6 +7,7 @@ import { contract, hasFunction, interfaceContract, SyntaxOnlyContractError } fro
 import { contractResolver } from './resolved-contracts.js';
 import { literalValue, serializable } from './literal.js';
 import type { CompileContext } from './context.js';
+import { ISLAND_FILE, islandName, rendererFor, type Island } from './islands.js';
 import type { Contract, Mapping } from './types.js';
 
 interface SvgImport {
@@ -31,6 +32,8 @@ export interface Frontmatter {
 	runtime?: string;
 	cssImports: string[];
 	svgImports: Map<string, SvgImport>;
+	/** Components of other frameworks, by the name they are used as. */
+	islands: Map<string, Island>;
 }
 
 // The JSX namespace is module-local, found through the `@jsx` pragma, rather than global:
@@ -58,6 +61,7 @@ export async function analyzeFrontmatter(
 		executable: '',
 		cssImports: [],
 		svgImports: new Map(),
+		islands: new Map(),
 	};
 	const report = (e: unknown, node: ts.Node) =>
 		ctx.error((e as Error).message, start + node.getStart(sf), start + node.end);
@@ -226,6 +230,8 @@ async function analyzeImport(
 	} else if (path.endsWith('.css')) {
 		if (clause) throw new Error('CSS imports must use side-effect syntax: import "./styles.css";');
 		fm.cssImports.push(path);
+	} else if (!typeOnly && (await analyzeIsland(ctx, fm, n, path))) {
+		return;
 	} else {
 		const bindings = clause?.namedBindings;
 		const names: string[] = [];
@@ -241,6 +247,62 @@ async function analyzeImport(
 		if (names.length || !clause) needsRuntime(`import '${path}'`);
 		execute(n.getText(sf), n);
 	}
+}
+
+/** The type of an island's element, whose component has these props. */
+const ISLAND_PROPS = `type __XphIslandProps<P> = { slot?: string; 'client:load'?: boolean; 'client:idle'?: boolean | { timeout?: number }; 'client:visible'?: boolean | { rootMargin?: string }; 'client:media'?: boolean | string; 'client:only'?: boolean | string } & ({} extends P ? { publicClientData?: P } : { publicClientData: P });
+type __XphComponentProps<C> = 0 extends 1 & C ? Record<string, any> : C extends (props: infer P, ...rest: any) => any ? P : C extends new (props: infer P, ...rest: any) => any ? P : Record<string, any>;
+`;
+
+/**
+ * An import of another framework's component: a file of a configured renderer that the template
+ * uses as a tag. It is never run, unlike other value imports.
+ */
+async function analyzeIsland(
+	ctx: CompileContext,
+	fm: Frontmatter,
+	n: ts.ImportDeclaration,
+	path: string,
+): Promise<boolean> {
+	const { renderers = [], root = process.cwd() } = ctx.options;
+	const known = renderers.flatMap((renderer) => renderer.extensions);
+	if (!ISLAND_FILE.test(path) && !known.some((extension) => path.endsWith(extension))) return false;
+	const clause = n.importClause;
+	const named =
+		clause?.namedBindings && ts.isNamedImports(clause.namedBindings)
+			? clause.namedBindings.elements.filter((binding) => !binding.isTypeOnly)
+			: [];
+	const bindings = [
+		...(clause?.name ? [{ name: clause.name.text, exported: 'default' }] : []),
+		...named.map((binding) => ({
+			name: binding.name.text,
+			exported: (binding.propertyName ?? binding.name).text,
+		})),
+	];
+	const template = ctx.source.slice(fm.start + fm.code.length);
+	const tags = bindings.filter(({ name }) =>
+		new RegExp(`<${name.replaceAll('$', '\\$')}(?=[\\s/>])`).test(template),
+	);
+	// A module of helpers, or a component used only in a type.
+	if (!tags.length) return false;
+	if (tags.length < bindings.length)
+		throw new Error('Import islands separately from values that the frontmatter uses.');
+	const renderer = rendererFor(path, ctx.filename, renderers, resolve(root));
+	if (!fm.islands.size) fm.prefix += ISLAND_PROPS;
+	for (const { name, exported } of tags) {
+		fm.islands.set(name, {
+			name: islandName(path, exported, ctx.options.scopeId ?? 'component'),
+			path,
+			export: exported,
+			renderer: renderer.name,
+		});
+		const props = renderer.typed
+			? `__XphComponentProps<typeof import(${JSON.stringify(path)}).${exported}>`
+			: 'Record<string, any>';
+		// Lowering reports other attributes, with a hint.
+		fm.prefix += `declare function ${name}(props: __XphIslandProps<${props}> & { [name: string]: unknown }): JSX.Element;\n`;
+	}
+	return true;
 }
 
 async function readSvg(file: string): Promise<SvgImport> {

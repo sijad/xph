@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { Features, transform } from 'lightningcss';
 import postcss, { type Root } from 'postcss';
 import postcssImport from 'postcss-import';
@@ -12,7 +12,9 @@ const virtual = (id: string) => id.startsWith('\0') || id.includes('<xph-');
 /** Files a Rolldown build read. */
 export function bundleInputs(output: RolldownOutput): string[] {
 	return output.output.flatMap((o) =>
-		o.type === 'chunk' ? o.moduleIds.filter((id) => !virtual(id) && isAbsolute(id)) : [],
+		o.type === 'chunk'
+			? o.moduleIds.filter((id) => !virtual(id) && isAbsolute(id) && !id.includes('?'))
+			: [],
 	);
 }
 
@@ -104,11 +106,19 @@ export function minifyCSS(css: Root, filename: string): string {
  */
 export function cssPlugin(inputs: Set<string>): Plugin {
 	const styles = new Set<string>();
+	/** Stylesheets inside other files, such as a Vue component's, by id: `Card.vue?….css`. */
+	const embedded = new Map<string, string>();
 	return {
 		name: 'xph-css',
 		load(id) {
-			if (!id.endsWith('.css') || virtual(id)) return;
+			if (!id.endsWith('.css') || virtual(id) || id.includes('?')) return;
 			inputs.add(id);
+			styles.add(id);
+			return { code: '', moduleType: 'js', moduleSideEffects: true };
+		},
+		transform(code, id) {
+			if (!id.endsWith('.css') || virtual(id) || !id.includes('?')) return;
+			embedded.set(id, code);
 			styles.add(id);
 			return { code: '', moduleType: 'js', moduleSideEffects: true };
 		},
@@ -141,11 +151,31 @@ export function cssPlugin(inputs: Set<string>): Plugin {
 				};
 				visit(chunk);
 				if (!css.size) continue;
-				const imports = [...css].map((id) => `@import ${JSON.stringify(id)};`).join('\n');
-				const source = minifyCSS(
-					await bundleCSS(imports, process.cwd(), inputs),
-					chunk.name + '.css',
+				// Files next to each other are bundled together, to drop the ones they repeat.
+				const parts: { code: string; directory: string; file: boolean }[] = [];
+				for (const id of css) {
+					const code = embedded.get(id);
+					const last = parts.at(-1);
+					if (code !== undefined)
+						parts.push({ code, directory: dirname(id.slice(0, id.indexOf('?'))), file: false });
+					else if (last?.file) last.code += `\n@import ${JSON.stringify(id)};`;
+					else
+						parts.push({
+							code: `@import ${JSON.stringify(id)};`,
+							directory: process.cwd(),
+							file: true,
+						});
+				}
+				const [root, ...rest] = await Promise.all(
+					parts.map((part) => bundleCSS(part.code, part.directory, inputs)),
 				);
+				for (const other of rest) root.append(other.nodes);
+				if (rest.length) {
+					// Remote imports are only valid before every rule.
+					const remote = root.nodes.filter((n) => n.type === 'atrule' && n.name === 'import');
+					root.prepend(remote);
+				}
+				const source = minifyCSS(root, chunk.name + '.css');
 				this.emitFile({ type: 'asset', name: chunk.name + '.css', source });
 			}
 		},

@@ -1,0 +1,18 @@
+{
+	"name": "xph-islands",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Island renderers for React, Preact, Vue and Svelte, compiled into xph's dist/islands",
+	"type": "module",
+	"devDependencies": {
+		"@types/react": "^19.0.0",
+		"@types/react-dom": "^19.0.0",
+		"preact": "^10.26.0",
+		"react": "^19.3.1",
+		"react-dom": "^19.3.1",
+		"rolldown": "^1.5.1",
+		"svelte": "^5.43.6",
+		"vue": "^3.5.24",
+		"xph": "workspace:*"
+	}
+}

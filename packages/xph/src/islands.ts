@@ -1,0 +1,180 @@
+import { createRequire } from 'node:module';
+import { dirname, join, posix, relative, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import type { Plugin } from 'rolldown';
+import type { Config, IslandCompiler, Renderer } from './types.js';
+
+/*
+ * Islands: components of other frameworks that run only in the browser. The template renders an
+ * `<xph-island>` element with the island's public data, and each component with islands gets a
+ * browser script that knows how to load theirs. `packages/xph-islands` holds the renderers and
+ * the element's code.
+ */
+
+/** An island a component renders. */
+export interface Island {
+	/** The `name` of its element, unique in the project and the same on every machine. */
+	name: string;
+	/** What the component file imports it from. */
+	path: string;
+	/** The export, such as `default`. */
+	export: string;
+	renderer: string;
+}
+
+/** The files that only a renderer can handle, for a hint when none is configured. */
+export const ISLAND_FILE = /\.(?:jsx|tsx|vue|svelte)$/;
+
+/** A path glob as a regular expression: `**`, `*`, `?` and `{a,b}`. */
+function globPattern(glob: string): RegExp {
+	let pattern = '';
+	let braces = 0;
+	for (let i = 0; i < glob.length; i++) {
+		const char = glob[i];
+		if (glob.startsWith('**/', i)) {
+			pattern += '(?:.*/)?';
+			i += 2;
+		} else if (glob.startsWith('**', i)) {
+			pattern += '.*';
+			i++;
+		} else if (char === '*') pattern += '[^/]*';
+		else if (char === '?') pattern += '[^/]';
+		else if (char === '{') {
+			pattern += '(?:';
+			braces++;
+		} else if (char === '}' && braces) {
+			pattern += ')';
+			braces--;
+		} else if (char === ',' && braces) pattern += '|';
+		else pattern += char.replace(/[\\^$.*+?()[\]{}|]/, '\\$&');
+	}
+	return new RegExp(`^${pattern}$`);
+}
+
+/** Whether a renderer handles a file of the project; dependencies' files match by extension only. */
+export function handles(renderer: Renderer, file: string, root: string): boolean {
+	if (!renderer.extensions.some((extension) => file.endsWith(extension))) return false;
+	if (renderer.include === undefined) return true;
+	const path = relative(root, file).split(sep).join('/');
+	return [renderer.include]
+		.flat()
+		.some((include) =>
+			typeof include === 'string'
+				? globPattern(include.replace(/^\.?\//, '')).test(path)
+				: new RegExp(include.source, include.flags.replace(/[gy]/g, '')).test(
+						file.split(sep).join('/'),
+					),
+		);
+}
+
+/** The renderer for an imported component. Throws when there is not exactly one. */
+export function rendererFor(
+	path: string,
+	filename: string,
+	renderers: Renderer[],
+	root: string,
+): Renderer {
+	const file = path.startsWith('.') ? resolve(dirname(filename), path) : path;
+	const found = renderers.filter((renderer) => handles(renderer, file, root));
+	if (found.length === 1) return found[0];
+	if (found.length)
+		throw new Error(
+			`Several renderers handle ${path}: ${found.map((r) => r.name).join(', ')}. Give each an \`include\`.`,
+		);
+	throw new Error(`No renderer handles ${path}.`);
+}
+
+/** The island's name: its path from srcDir, and its export unless that is the default one. */
+export function islandName(path: string, exported: string, scopeId: string): string {
+	const file = path.startsWith('.') ? posix.join(posix.dirname(scopeId), path) : path;
+	return exported === 'default' ? file : `${file}#${exported}`;
+}
+
+const RUNTIME = 'xph:islands';
+const RENDERER = 'xph:renderer/';
+
+/** The browser script of a component with islands, which loads each when its directive says so. */
+export function islandScript(islands: Island[]): string {
+	const modules = islands.map(
+		(island) =>
+			`${JSON.stringify(island.name)}: {
+	component: () => import(${JSON.stringify(island.path)}).then((m) => m[${JSON.stringify(island.export)}]),
+	renderer: () => import(${JSON.stringify(RENDERER + island.renderer)}),
+},`,
+	);
+	return `import { islands } from '${RUNTIME}';\nislands({\n${modules.join('\n')}\n});\n`;
+}
+
+// xph's tests run from source.
+const fromSource = import.meta.url.endsWith('.ts');
+const extension = fromSource ? '.ts' : '.js';
+const ownDirectory = fileURLToPath(
+	new URL(fromSource ? '../../xph-islands/src/' : './islands/', import.meta.url),
+);
+
+/** Rolldown plugins that compile and load the islands of a project. */
+export async function islandPlugins(config: Config, root: string): Promise<Plugin[]> {
+	const renderers = config.renderers ?? [];
+	if (!renderers.length) return [];
+	const project = join(root, 'package.json');
+	const require = createRequire(project);
+	/** A module a renderer names: one of xph's own, or one the project can import. */
+	const moduleFile = (specifier: string) =>
+		specifier.startsWith('xph/')
+			? join(ownDirectory, specifier.slice('xph/'.length) + extension)
+			: require.resolve(specifier);
+	const importFromProject = async (specifier: string) => {
+		let file;
+		try {
+			file = require.resolve(specifier);
+		} catch (cause) {
+			throw new Error(`Cannot find "${specifier}". Install it in your project.`, { cause });
+		}
+		return import(pathToFileURL(file).href);
+	};
+	const compilers: Plugin[] = [];
+	for (const renderer of renderers) {
+		if (!renderer.compiler) continue;
+		const compiler: { default: IslandCompiler } = await import(
+			pathToFileURL(moduleFile(renderer.compiler)).href
+		);
+		compilers.push(
+			...(await compiler.default({
+				root,
+				options: renderer.options ?? {},
+				handles: (file) => handles(renderer, file, root),
+				importFromProject,
+			})),
+		);
+	}
+	return [
+		{
+			name: 'xph-islands',
+			options: (input) => ({
+				...input,
+				transform: {
+					...input.transform,
+					define: { 'process.env.NODE_ENV': '"production"', ...input.transform?.define },
+				},
+			}),
+			resolveId(source, importer) {
+				if (source === RUNTIME) return join(ownDirectory, 'runtime' + extension);
+				if (source.startsWith(RENDERER)) {
+					const name = source.slice(RENDERER.length);
+					const { client } = renderers.find((renderer) => renderer.name === name)!;
+					return client.startsWith('xph/')
+						? moduleFile(client)
+						: this.resolve(client, project, { skipSelf: true });
+				}
+				// xph's own renderers use the project's copy of a framework, as its components do.
+				if (
+					importer?.startsWith(ownDirectory) &&
+					/^[^./\0]/.test(source) &&
+					!source.startsWith('xph:')
+				)
+					return this.resolve(source, project, { skipSelf: true });
+			},
+		},
+		...compilers,
+	];
+}

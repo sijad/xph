@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { linkGo } from '../packages/xph/src/index.js';
 import { componentName } from '../packages/xph/src/go/types.js';
-import { cases, servers, shared, svg } from './fixtures/parity.js';
+import { cases, islandFiles, renderers, servers, shared, svg } from './fixtures/parity.js';
 
 const runtime = resolve('packages/xph-go');
 const hasGo = spawnSync('go', ['version']).status === 0;
@@ -77,11 +77,12 @@ async function project(target: 'php' | 'go', root: string) {
 	await mkdir(join(root, 'src'), { recursive: true });
 	for (const [name, source] of Object.entries(shared))
 		await writeFile(join(root, 'src', name), source.replace('{{SERVER}}', servers[target]));
-	await writeFile(join(root, 'src', 'logo.svg'), svg);
+	for (const [name, source] of Object.entries({ ...islandFiles, 'logo.svg': svg }))
+		await writeFile(join(root, 'src', name), source);
 	return build(
 		target === 'go'
-			? { target, root, srcDir: 'src', outDir: 'app/views', assetBase: '/assets/' }
-			: { root, srcDir: 'src', outDir: 'dist', assetBase: '/assets/' },
+			? { target, root, srcDir: 'src', outDir: 'app/views', assetBase: '/assets/', renderers }
+			: { root, srcDir: 'src', outDir: 'dist', assetBase: '/assets/', renderers },
 	);
 }
 

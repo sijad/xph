@@ -70,6 +70,11 @@ function validateConfig(config: Record<string, unknown>, path: string) {
 		throw new Error(
 			`${path} has no \`target\`. Set it to the language components compile to: 'js', 'php', 'rust' or 'go'. Projects that relied on the old default need \`target: 'php'\`.`,
 		);
+	const { renderers = [] } = config as { renderers?: unknown };
+	if (!Array.isArray(renderers) || !renderers.every((r) => r?.name && r.extensions && r.client))
+		throw new Error(
+			`${path}: \`renderers\` takes a list of renderers, such as \`[react()]\` with \`import react from 'xph/react'\`.`,
+		);
 	try {
 		targetOf(config.target as Config['target']);
 	} catch (e) {
