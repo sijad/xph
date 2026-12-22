@@ -71,6 +71,8 @@ export function attributeKind(name: string): AttributeKind {
 	return booleanAttributes.has(lower) ? AttributeKind.Boolean : AttributeKind.Text;
 }
 function safeUrl(value: string, name: string, tag: string): void {
+	// Most URLs in a page are relative: without a colon there is no scheme to check.
+	if (!value.includes(':')) return;
 	// Match the URL parser's C0 trimming, including NUL.
 	// eslint-disable-next-line no-control-regex
 	const url = value.replace(/[\t\r\n]/g, '').replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, '');

@@ -431,6 +431,22 @@ export interface Props { names: string[] }
 		).toBe('<div><header>h</header><p>d</p>f<em>r1</em></div>');
 	});
 
+	it('reads present, missing, inherited and nullish properties', async () => {
+		const { load: module } = await load({
+			'src/A.xph': `---
+export interface Props { item: { name?: string | null; count?: number; constructor?: string; big?: string } }
+---
+{props.item.name}|{props.item.count}|{props.item.constructor}|{props.item.big}`,
+		});
+		const { default: A } = await module('components/A.js');
+		expect(await A.render({ item: {} })).toBe('|||');
+		expect(await A.render({ item: { name: '', count: 0, big: 'b' } })).toBe('|0||b');
+		expect(await A.render({ item: { name: null, constructor: 'c' } })).toBe('||c|');
+		await expect(A.render({ item: null })).rejects.toMatchObject({
+			cause: { message: 'Property access on a nullish value' },
+		});
+	});
+
 	it('reports places in templates in debug builds only', async () => {
 		const files = {
 			'src/A.xph':

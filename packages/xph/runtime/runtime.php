@@ -162,6 +162,8 @@ function raw(mixed $value): string {
 
 /** Validate a URL before HTML encoding; encoding is not URL validation. */
 function safeUrl(string $value, string $name, string $tag): void {
+  // Most URLs in a page are relative: without a colon there is no scheme to check.
+  if (!str_contains($value, ':')) return;
   // The URL parser removes ASCII tabs/newlines and trims leading/trailing C0 controls.
   $url = trim(str_replace(["\t", "\r", "\n"], '', $value), "\x00..\x20");
   if (!preg_match('/^([a-z][a-z0-9+.-]*):/i', $url, $match)) return;

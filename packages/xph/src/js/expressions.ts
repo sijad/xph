@@ -31,6 +31,13 @@ const NUMERIC = new Set<ts.SyntaxKind>([
 	K.LessThanEqualsToken,
 	K.GreaterThanEqualsToken,
 ]);
+/** Property names that plain data has without declaring them. `length` is always an own property. */
+const INHERITED = new Set(
+	[Object, Array, String, Number, Boolean].flatMap(({ prototype }) =>
+		Object.getOwnPropertyNames(prototype),
+	),
+);
+INHERITED.delete('length');
 
 /**
  * Template expressions as JavaScript. They already have JavaScript semantics; the `$` helpers
@@ -68,11 +75,17 @@ export class JsExpressions extends Expressions {
 		if (ts.isIdentifier(n)) return this.identifier(n);
 		if (ts.isPropertyAccessExpression(n)) {
 			this.checkPropertyAccess(n);
-			return this.get(n.expression, jsLiteral(n.name.text), n);
+			const base = this.emit(n.expression);
+			const key = n.name.text;
+			// Read the common case, a present value of a variable, directly; get() handles the rest
+			// (missing keys, nullish bases) and names that values inherit, such as `constructor`.
+			if (!ts.isOptionalChain(n) && /^\w+$/.test(base) && !INHERITED.has(key))
+				return `(${base}?.${key} ?? $.get(${base}, ${jsLiteral(key)}, false))`;
+			return `$.get(${base}, ${jsLiteral(key)}, ${ts.isOptionalChain(n)})`;
 		}
 		if (ts.isElementAccessExpression(n)) {
 			this.checkElementAccess(n);
-			return this.get(n.expression, this.emit(n.argumentExpression), n);
+			return `$.get(${this.emit(n.expression)}, ${this.emit(n.argumentExpression)}, ${ts.isOptionalChain(n)})`;
 		}
 		if (ts.isArrayLiteralExpression(n)) {
 			this.checkArrayLiteral(n);
@@ -101,14 +114,6 @@ export class JsExpressions extends Expressions {
 			return `(${this.emit(n.condition)} ? ${this.emit(n.whenTrue)} : ${this.emit(n.whenFalse)})`;
 		if (ts.isBinaryExpression(n)) return this.binary(n);
 		return this.unsupported(n);
-	}
-
-	private get(
-		base: ts.Expression,
-		key: string,
-		access: ts.PropertyAccessExpression | ts.ElementAccessExpression,
-	) {
-		return `$.get(${this.emit(base)}, ${key}, ${ts.isOptionalChain(access)})`;
 	}
 
 	private call(n: ts.CallExpression): string {

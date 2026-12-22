@@ -155,6 +155,10 @@ func attributeKind(lower string) int {
 
 // SafeURL rejects javascript:, vbscript: and data: URLs, except base64 images in <img src>.
 func SafeURL(value, name, tag string) error {
+	// Without a colon there is no scheme to check.
+	if strings.IndexByte(value, ':') < 0 {
+		return nil
+	}
 	url := strings.Map(func(r rune) rune {
 		if r == '\t' || r == '\r' || r == '\n' {
 			return -1

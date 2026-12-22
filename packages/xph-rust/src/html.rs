@@ -181,6 +181,10 @@ fn is_c0_or_space(c: char) -> bool {
 
 /// Reject `javascript:`, `vbscript:` and `data:` URLs, except base64 images in `<img src>`.
 pub fn safe_url(value: &str, name: &str, tag: &str) -> Result<()> {
+    // Without a colon there is no scheme to check.
+    if !value.contains(':') {
+        return Ok(());
+    }
     let url: String = value
         .chars()
         .filter(|c| !matches!(c, '\t' | '\r' | '\n'))
