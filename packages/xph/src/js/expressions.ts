@@ -31,13 +31,6 @@ const NUMERIC = new Set<ts.SyntaxKind>([
 	K.LessThanEqualsToken,
 	K.GreaterThanEqualsToken,
 ]);
-/** Property names that plain data has without declaring them. `length` is always an own property. */
-const INHERITED = new Set(
-	[Object, Array, String, Number, Boolean].flatMap(({ prototype }) =>
-		Object.getOwnPropertyNames(prototype),
-	),
-);
-INHERITED.delete('length');
 
 /**
  * Template expressions as JavaScript. They already have JavaScript semantics; the `$` helpers
@@ -77,10 +70,12 @@ export class JsExpressions extends Expressions {
 			this.checkPropertyAccess(n);
 			const base = this.emit(n.expression);
 			const key = n.name.text;
-			// Read the common case, a present value of a variable, directly; get() handles the rest
-			// (missing keys, nullish bases) and names that values inherit, such as `constructor`.
-			if (!ts.isOptionalChain(n) && /^\w+$/.test(base) && !INHERITED.has(key))
-				return `(${base}?.${key} ?? $.get(${base}, ${jsLiteral(key)}, false))`;
+			// Read the common case, an own property of a plain object in a variable, directly: engines
+			// cache such reads, but not `Object.hasOwn`. A value that differs from the one on
+			// `Object.prototype` is the object's own. get() handles the rest: missing keys, nullish
+			// bases, class instances, and runtimes without `__proto__`.
+			if (!ts.isOptionalChain(n) && /^[a-z_]\w*$/i.test(base) && key !== '__proto__')
+				return `(${base}?.__proto__ === Object.prototype && ${base}.${key} !== Object.prototype.${key} ? ${base}.${key} : $.get(${base}, ${jsLiteral(key)}, false))`;
 			return `$.get(${base}, ${jsLiteral(key)}, ${ts.isOptionalChain(n)})`;
 		}
 		if (ts.isElementAccessExpression(n)) {

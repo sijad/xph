@@ -447,6 +447,38 @@ export interface Props { item: { name?: string | null; count?: number; construct
 		});
 	});
 
+	it('reads own properties only, however a template reaches them', async () => {
+		const { load: module } = await load({
+			'src/A.xph': `---
+export interface Item { name?: string; size?: number; own?: string }
+export interface Props { items: Item[]; item: Item }
+---
+{props.items.map((item) => <p>{item.name}{item.size}{item.own}|{item?.name}{item?.size}{item?.own}</p>)}<p>{props.item.name}{props.item.size}{props.item.own}</p>`,
+		});
+		const { default: A } = await module('components/A.js');
+		class User {
+			own = 'own';
+			get name() {
+				return 'getter';
+			}
+		}
+		const user = new User();
+		expect(await A.render({ items: [user], item: user })).toBe('<p>own|own</p><p>own</p>');
+		const map = new Map([['a', 1]]);
+		expect(await A.render({ items: [map], item: map })).toBe('<p>|</p><p></p>');
+		const bare = Object.assign(Object.create(null), { name: 'n', own: 'o' });
+		expect(await A.render({ items: [bare], item: bare })).toBe('<p>no|no</p><p>no</p>');
+		const prototype = Object.prototype as { name?: string };
+		prototype.name = 'polluted';
+		try {
+			expect(await A.render({ items: [{ own: 'o' }], item: { name: 'n' } })).toBe(
+				'<p>o|o</p><p>n</p>',
+			);
+		} finally {
+			delete prototype.name;
+		}
+	});
+
 	it('reports places in templates in debug builds only', async () => {
 		const files = {
 			'src/A.xph':
