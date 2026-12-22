@@ -1,4 +1,5 @@
-// The compilers that run in Node.js: xph for each target, the JSX transform and Astro's.
+// The compilers that run in Node.js: xph for each target, the JSX transform (for React and Kita)
+// and Astro's.
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -16,6 +17,13 @@ export async function compiler(engine) {
 		const { transform } = await import('oxc-transform');
 		return (fixture) =>
 			transform(fixture.name + '.jsx', fixture.react, { jsx: { runtime: 'automatic' } });
+	}
+	if (engine === 'kita') {
+		const { transform } = await import('oxc-transform');
+		return (fixture) =>
+			transform(fixture.name + '.jsx', fixture.kita, {
+				jsx: { runtime: 'automatic', importSource: '@kitajs/html' },
+			});
 	}
 	if (engine === 'astro') {
 		const { resolve } = createRequire(join(astroRoot, 'package.json'));

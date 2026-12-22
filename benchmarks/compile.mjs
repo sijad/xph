@@ -1,5 +1,5 @@
 // Times one compiler in its own process.
-// Usage: node compile.mjs <php|rust|go|js|jsx|astro> <fixtures.json> <warmup ms> <iterations> <samples> <sample ms>
+// Usage: node compile.mjs <php|rust|go|js|jsx|astro|kita> <fixtures.json> <warmup ms> <iterations> <samples> <sample ms>
 import { readFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { compiler } from './compilers.mjs';
