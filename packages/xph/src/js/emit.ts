@@ -186,14 +186,17 @@ export function emitRender(
 		function attribute(n: Element, a: Element['attributes'][number]) {
 			const at = a.start === undefined ? n : a;
 			const constant = staticValues.get(a.code);
-			if (constant)
-				try {
-					attributeKind(a.name!);
-					markup += staticAttribute(a.name!, constant.value, n.name);
-				} catch (e) {
-					ctx.error((e as Error).message, at.start, at.end);
-				}
-			else addAt(at, `out += $.attribute(${jsLiteral(a.name)}, ${a.code}, ${jsLiteral(n.name)});`);
+			try {
+				const kind = attributeKind(a.name!);
+				if (constant) markup += staticAttribute(a.name!, constant.value, n.name, kind);
+				else
+					addAt(
+						at,
+						`out += $.attribute(${jsLiteral(a.name)}, ${a.code}, ${jsLiteral(n.name)}, ${kind});`,
+					);
+			} catch (e) {
+				ctx.error((e as Error).message, at.start, at.end);
+			}
 		}
 
 		function element(n: Element) {

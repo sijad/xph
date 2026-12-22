@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Xph;
 
-/** Identity-based sentinel for JavaScript undefined, distinct from every user value. */
 /** JavaScript's undefined. It has no keys, so generated `$value['key'] ?? \Xph\get(...)` falls back to get(). */
 final class Undefined implements \ArrayAccess {
   private static ?self $instance = null;
@@ -109,13 +108,18 @@ function recordRuntimeError(\Throwable $error, string $component, array $locatio
 function escape(mixed $value): string {
   if (is_string($value)) return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
   if ($value === null || $value === Undefined::value() || is_bool($value)) return '';
-  if (is_int($value) || is_float($value)) return numberText((float) $value);
+  if (is_int($value) || is_float($value)) return numberText($value);
   if (!is_scalar($value)) throw new \InvalidArgumentException('Only scalar values can be escaped');
   return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
 /** JavaScript scalar number formatting using PHP's shortest round-trip JSON representation. */
-function numberText(float $value): string {
+function numberText(int|float $value): string {
+  if (is_int($value)) {
+    // Up to 2^53, where JavaScript numbers are exact, digits need no formatting.
+    if ($value <= 9007199254740992 && $value >= -9007199254740992) return (string) $value;
+    $value = (float) $value;
+  }
   if (is_nan($value)) return 'NaN';
   if (is_infinite($value)) return $value < 0 ? '-Infinity' : 'Infinity';
   if ($value == 0) return '0';
@@ -152,7 +156,7 @@ function numberText(float $value): string {
 
 function raw(mixed $value): string {
   if ($value === null || $value === Undefined::value()) return '';
-  if (is_int($value) || is_float($value)) return numberText((float) $value);
+  if (is_int($value) || is_float($value)) return numberText($value);
   return (string) $value;
 }
 
@@ -248,7 +252,7 @@ function styleString(array $styles): string {
       throw new \InvalidArgumentException('Style properties require strings or numbers');
     }
     $name = str_starts_with($key, '--') ? $key : preg_replace_callback('/[A-Z]/', static fn($match) => '-' . strtolower($match[0]), $key);
-    $out[] = $name . ':' . (is_string($value) ? $value : numberText((float) $value));
+    $out[] = $name . ':' . (is_string($value) ? $value : numberText($value));
   }
   return implode(';', $out);
 }
@@ -310,9 +314,7 @@ function divide(int|float $a, int|float $b): float {
 /** `===` on scalars. `null` and `undefined` are both "no value", as on the Rust target. */
 function strictEqual(mixed $a, mixed $b): bool {
   if ((is_int($a) || is_float($a)) && (is_int($b) || is_float($b))) return (float) $a === (float) $b;
-  $none = static fn($v) => $v === null || $v === Undefined::value();
-  if ($none($a) || $none($b)) return $none($a) && $none($b);
-  return $a === $b;
+  return ($a === Undefined::value() ? null : $a) === ($b === Undefined::value() ? null : $b);
 }
 
 /** @param array<string,mixed> $props */
@@ -472,10 +474,16 @@ function logicalOr(mixed $value, callable $right): mixed {
 function classList(mixed $value, bool $object = false): string {
   if (!truthy($value) || is_bool($value)) return '';
   if (is_string($value)) return $value;
-  if (is_int($value) || is_float($value)) return numberText((float) $value);
+  if (is_int($value) || is_float($value)) return numberText($value);
   if (!is_array($value)) return '';
   $classes = [];
-  $list = !$object && ($value === [] || array_keys($value) === range(0, count($value) - 1));
+  $list = !$object;
+  $next = 0;
+  if ($list) foreach ($value as $key => $_) {
+    if ($key === $next++) continue;
+    $list = false;
+    break;
+  }
   foreach ($value as $key => $item) {
     $text = $list ? classList($item) : (truthy($item) ? (string) $key : '');
     if ($text !== '') $classes[] = $text;
