@@ -35,7 +35,7 @@
   "output": "the theme directory set as `outDir`",
   "next": [
     "npm install",
-    "npx xph-wordpress dev",
+    "npm run dev",
     "# point outDir in xph.config.ts at wp-content/themes/<name>, then activate the theme;",
     "# install ACF for the Landing Page template fields"
   ]

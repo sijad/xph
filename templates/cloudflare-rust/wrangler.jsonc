@@ -4,9 +4,9 @@
   "main": "build/index.js",
   "compatibility_date": "2026-06-01",
   // Runs before `wrangler dev` and `wrangler deploy`: xph-cloudflare writes the components and the
-  // router into src/, then worker-build compiles the crate to WebAssembly.
+  // router into dist/server/, then worker-build compiles the crate to WebAssembly.
   "build": {
-    "command": "npx xph-cloudflare build && cargo install -q \"worker-build@^0.9\" && worker-build --release",
+    "command": "npx xph-cloudflare build && cargo install -q --root target \"worker-build@^0.9\" && \"target/bin/worker-build\" --release",
     "watch_dir": "src"
   },
   // public/ and the built CSS and JavaScript, served before the Worker runs.

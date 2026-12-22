@@ -1,7 +1,9 @@
 //! The Worker: every request goes to the page its path routes to (src/pages).
 
-// Written by `npx xph-cloudflare build`: the compiled components and the router.
+// Written by `npx xph-cloudflare build`: the router and the compiled components.
+#[path = "../dist/server/router.rs"]
 mod router;
+#[path = "../dist/server/views/mod.rs"]
 mod views;
 
 mod posts;

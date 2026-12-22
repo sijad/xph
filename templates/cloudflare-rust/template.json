@@ -16,7 +16,7 @@
   "target": "rust",
   "cli": "xph-cloudflare",
   "srcDir": "src",
-  "output": "`src/views/` and `src/router.rs`, then `build/` (worker-build) and `dist/client/` (static files)",
+  "output": "`dist/server/` (components and `router.rs`), `build/` (worker-build) and `dist/client/` (static files)",
   "skip": {
     "Cargo.toml": [
       "Cargo.toml"
@@ -31,7 +31,7 @@
     ]
   },
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --live-reload",
     "build": "xph-cloudflare build",
     "check": "xph-cloudflare check",
     "deploy": "wrangler deploy",
@@ -50,15 +50,12 @@
     "target/",
     "build/",
     "dist/",
-    ".wrangler/",
-    "src/views/",
-    "src/router.rs"
+    ".wrangler/"
   ],
-  "agents": "### Cloudflare Workers (Rust)\n\n- Every `.xph` file in `src/pages` is a page, routed as Astro routes its pages: `index.xph` is `/`, `blog/[slug].xph` is `/blog/:slug`, `docs/[...path].xph` catches the rest. Names starting with `_` get no URL. Components live outside `src/pages`.\n- Route parameters arrive as string props of the same name; a rest parameter is `None` when it matches no segments, so declare it optional. Load other data in the server block, which is async: read bindings (KV, D1, secrets) with `crate::router::env()`, `.await` them, use `?` on any error, and `return Err(crate::router::not_found())` to answer with `404.xph`. `500.xph` gets `error`.\n- `npx wrangler dev` runs `xph-cloudflare build` (which writes `src/views` and `src/router.rs`) and `worker-build`, and rebuilds on changes. Don't edit the generated files. Check with `npx xph-cloudflare check`. `public/` is served as is.",
+  "agents": "### Cloudflare Workers (Rust)\n\n- Every `.xph` file in `src/pages` is a page, routed as Astro routes its pages: `index.xph` is `/`, `blog/[slug].xph` is `/blog/:slug`, `docs/[...path].xph` catches the rest. Names starting with `_` get no URL. Components live outside `src/pages`.\n- Route parameters arrive as string props of the same name; a rest parameter is `None` when it matches no segments, so declare it optional. Load other data in the server block, which is async: read bindings (KV, D1, secrets) with `crate::router::env()`, `.await` them, use `?` on any error, and `return Err(crate::router::not_found())` to answer with `404.xph`. `500.xph` gets `error`.\n- `npm run dev` runs `xph-cloudflare build` (which writes `dist/server`) and `worker-build`, and rebuilds on changes. Don't edit the generated files. Check with `npx xph-cloudflare check`. `public/` is served as is.",
   "next": [
-    "rustup target add wasm32-unknown-unknown",
     "npm install",
-    "npx wrangler dev   # http://localhost:8787",
-    "npx wrangler deploy   # when you're ready, to your Cloudflare account"
+    "npm run dev   # http://localhost:8787",
+    "npm run deploy   # when you're ready, to your Cloudflare account"
   ]
 }

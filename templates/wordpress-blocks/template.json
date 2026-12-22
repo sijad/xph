@@ -29,7 +29,7 @@
   "output": "`dist/`",
   "next": [
     "npm install",
-    "npx xph-wordpress dev",
+    "npm run dev",
     "# put this directory in wp-content/plugins, then activate the plugin"
   ]
 }

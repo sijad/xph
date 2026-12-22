@@ -1,7 +1,7 @@
 /**
  * Runs the cloudflare-js and cloudflare-rust templates in local `wrangler dev` and requests every
  * kind of route. Slow, and it downloads wrangler, so it runs only with XPH_CLOUDFLARE_E2E=1. The
- * Rust template needs the wasm32-unknown-unknown target; worker-build is installed by its build.
+ * Rust template needs Rust from rustup; its build installs worker-build.
  */
 import { afterAll, describe, expect, it } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -16,7 +16,7 @@ import {
 	symlink,
 	writeFile,
 } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const enabled = !!process.env.XPH_CLOUDFLARE_E2E;
@@ -74,7 +74,6 @@ async function dev(root: string, port: number): Promise<string> {
 		{
 			cwd: root,
 			detached: true,
-			env: { ...process.env, PATH: `${join(homedir(), '.cargo/bin')}:${process.env.PATH}` },
 		},
 	);
 	servers.push(server);

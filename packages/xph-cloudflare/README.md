@@ -8,7 +8,7 @@ npx xph init my-site --template=cloudflare-js     # server blocks in TypeScript
 npx xph init my-site --template=cloudflare-rust   # compiled to WebAssembly
 ```
 
-Then `npm install` and `npx wrangler dev`.
+Then `npm install` and `npm run dev`.
 
 ## Routes
 
@@ -78,7 +78,7 @@ JavaScript:
 </script>
 ```
 
-Run `npx wrangler types` after changing `wrangler.jsonc`, so server blocks know the types of
+Run `npm run types` after changing `wrangler.jsonc`, so server blocks know the types of
 your bindings. The template's `tsconfig.json` includes the file it writes.
 
 Rust:
@@ -94,8 +94,8 @@ Rust:
 </script>
 ```
 
-`?` works on any error, and an error fails the page with the 500 page. Install the WebAssembly target once: `rustup target add wasm32-unknown-unknown`. The build
-command in `wrangler.jsonc` installs `worker-build`.
+`?` works on any error, and an error fails the page with the 500 page. The build
+command in `wrangler.jsonc` installs `worker-build`, which adds the WebAssembly target through rustup.
 
 ## Setting up by hand
 
@@ -107,8 +107,10 @@ npm install --save-dev xph xph-cloudflare wrangler
 `npx xph-cloudflare build` builds the components and writes the router:
 
 - JavaScript: `worker.js` in `outDir`. Point `main` in `wrangler.jsonc` at it.
-- Rust: `router.rs` beside `outDir`, for example `src/router.rs` beside `src/views`. Declare
-  both modules in `src/lib.rs` and call `router::handle(request, env).await` from the
+- Rust: `router.rs` beside `outDir`. Set `outDir: 'dist/server/views'`, outside the `src` that
+  Wrangler watches, so that writing them doesn't start another build. Declare both modules in
+  `src/lib.rs` with `#[path = "../dist/server/router.rs"] mod router;` and
+  `#[path = "../dist/server/views/mod.rs"] mod views;`, and call `router::handle(request, env).await` from the
   `#[event(fetch)]` function.
 
 It copies `public/` and the built CSS and JavaScript to `dist/client`. Serve it with
@@ -121,8 +123,10 @@ Workers Static Assets, and run the build from Wrangler:
 }
 ```
 
-For Rust, the command continues with `&& cargo install -q "worker-build@^0.9" && worker-build --release`,
+For Rust, the command continues with `&& cargo install -q --root target "worker-build@^0.9" && "target/bin/worker-build" --release`,
 and `main` is `build/index.js`.
+
+Start it with `npx wrangler dev --live-reload`, which also reloads the browser after each rebuild.
 
 `npx xph-cloudflare check` reports errors without writing anything; `--format=json` prints
 them as JSON.
