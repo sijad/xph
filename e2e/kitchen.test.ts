@@ -125,6 +125,9 @@ it('styles templates and every framework with Tailwind', async () => {
 		expect(await style(`#${id} button`, 'padding-left'), id).toBe('12px');
 		expect(await style(`#${id} button`, 'border-top-left-radius'), id).toBe('6px');
 	}
+	// `@apply` in their own stylesheets.
+	for (const id of ['react', 'vue', 'svelte'])
+		expect(await style(`#${id} button`, 'font-weight'), id).toBe('600');
 });
 
 it('keeps undeclared data on the server', async () => {

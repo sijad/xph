@@ -11,7 +11,10 @@ const n = ref(props.count);
 </template>
 
 <style scoped>
+@reference '../tailwind.css';
+
 .counter {
+	@apply font-semibold;
 	color: rgb(24, 121, 78);
 }
 </style>

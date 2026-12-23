@@ -4,7 +4,8 @@ import { resolve, relative, sep, join } from 'node:path';
 import { build as bundle } from 'rolldown';
 import { compile, finish, prepare, type Prepared } from './compiler.js';
 import { SharedExpressionPrograms } from './typescript-host.js';
-import { cssPlugin, errorInputs, isFile } from './bundle.js';
+import { cssPlugin, errorInputs, isFile, loadPostCSS } from './bundle.js';
+import { isDependency } from './context.js';
 import { componentImports, type ComponentBinding } from './components.js';
 import { devOutput, islandPlugins, type Revisions } from './islands.js';
 import { explainAll } from './explain.js';
@@ -354,7 +355,13 @@ async function buildProject(
 						},
 					},
 					...(await islandPlugins(config, realRoot, browserInputs, dev)),
-					cssPlugin(browserInputs),
+					cssPlugin(browserInputs, async () => ({
+						config: await loadPostCSS(realRoot),
+						// Not `browserInputs`: Tailwind also reads files of the server, for their classes.
+						read: (file) => void (isDependency(file) || inputs.push(file)),
+						warn: (message) =>
+							diagnostics.push({ source: 'xph', severity: 'warning', start: 0, end: 0, message }),
+					})),
 					...(development ? [development.plugin] : []),
 				],
 				write: false,

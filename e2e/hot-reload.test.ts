@@ -269,6 +269,26 @@ it.each([
 	expect(await isKept()).toBe(true);
 });
 
+it.each([
+	['react', 'react/counter.css', 'styles'],
+	['vue', 'vue/Counter.vue', 'styles'],
+	['svelte', 'svelte/Counter.svelte', 'styles'],
+])('updates `@apply` in the styles of a %s island', async (id, file, update) => {
+	await page.locator(`#${id} button`).click();
+	const text = await page.locator(`#${id} button`).innerText();
+	const weight = () =>
+		page.locator(`#${id} button`).evaluate((e) => getComputedStyle(e).fontWeight);
+	expect(await weight()).toBe('600');
+	updates.length = 0;
+	const undo = await edit(file, (source) => source.replace('font-semibold', 'font-black'));
+	await expect.poll(weight, { timeout: 5000 }).toBe('900');
+	await undo();
+	await expect.poll(weight, { timeout: 5000 }).toBe('600');
+	expect(await page.locator(`#${id} button`).innerText()).toBe(text);
+	expect(updates).toEqual([update, update]);
+	expect(await isKept()).toBe(true);
+});
+
 it('reloads for other scripts and for templates', async () => {
 	updates.length = 0;
 	await edit('status.ts', (source) => source + '\nconsole.log("changed");\n');

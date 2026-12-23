@@ -1,8 +1,9 @@
 import { readFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { Features, transform } from 'lightningcss';
-import postcss, { type Root } from 'postcss';
+import postcss, { type AcceptedPlugin, type Root } from 'postcss';
 import postcssImport from 'postcss-import';
+import loadPostcssConfig from 'postcss-load-config';
 import type { OutputChunk, Plugin, RolldownOutput } from 'rolldown';
 import { ResolverFactory } from 'rolldown/experimental';
 
@@ -69,6 +70,48 @@ function dropRepeated(css: Root) {
 	}
 }
 
+/** The project's PostCSS config that applies to `directory`, or undefined when there is none. */
+export async function loadPostCSS(directory: string) {
+	try {
+		return await loadPostcssConfig(
+			{ cwd: directory, env: process.env.NODE_ENV ?? 'production' },
+			directory,
+		);
+	} catch (error) {
+		if (error instanceof Error && error.message.startsWith('No PostCSS Config found in:')) return;
+		throw error;
+	}
+}
+
+/** Runs a project's PostCSS plugins, and learns what they read and warn about. */
+export interface PostCSS {
+	config: Awaited<ReturnType<typeof loadPostCSS>>;
+	read(file: string): void;
+	warn(message: string): void;
+}
+
+/** Run `first`, then the project's plugins, on a stylesheet. `from` is its file, or its id if it is part of one. */
+export async function runPostCSS(
+	code: string,
+	from: string,
+	first: AcceptedPlugin[],
+	{ config, read, warn }: PostCSS,
+): Promise<Root> {
+	if (config) read(config.file);
+	const result = await postcss([...first, ...(config?.plugins ?? [])]).process(code, {
+		...config?.options,
+		from,
+		map: false,
+	});
+	// Plugins report the files they read; directory dependencies such as Tailwind's
+	// content scan would cover the whole project, so they are not tracked.
+	for (const m of result.messages)
+		if (m.type === 'dependency' && typeof m.file === 'string') read(m.file);
+	for (const warning of result.warnings()) warn(`PostCSS: ${warning.toString()}`);
+	// Stylesheets are single ones; postcss only produces a Document for custom syntaxes.
+	return result.root as Root;
+}
+
 /**
  * Inline a stylesheet's `@import`s, except remote ones, and leave the rest as written: PostCSS
  * plugins may run on the result. `code` stands for a file in `directory`; `url()`s are not
@@ -79,23 +122,31 @@ export async function bundleCSS(
 	directory: string,
 	inputs: Set<string>,
 ): Promise<Root> {
-	const { root } = await postcss([
-		postcssImport({
-			skipDuplicates: false,
-			warnOnEmpty: false,
-			resolve: resolveCSS,
-			async load(file) {
-				inputs.add(file);
-				try {
-					return await readFile(file, 'utf8');
-				} catch {
-					throw new Error(`Could not resolve "${file}"`);
-				}
-			},
-		}),
-	]).process(code, { from: join(directory, '<xph-entry>.css'), map: false });
-	dropRepeated(root as Root);
-	return root as Root;
+	const root = await runPostCSS(code, join(directory, '<xph-entry>.css'), [inlineImports(inputs)], {
+		config: undefined,
+		read() {},
+		warn() {},
+	});
+	dropRepeated(root);
+	return root;
+}
+
+/** The plugin that inlines `@import`s, and adds the files it reads to `inputs`. */
+const inlineImports = (inputs: Set<string>) =>
+	postcssImport({
+		skipDuplicates: false,
+		warnOnEmpty: false,
+		resolve: resolveCSS,
+		load: (file) => readCSS(file, inputs),
+	});
+
+async function readCSS(file: string, inputs: Set<string>): Promise<string> {
+	inputs.add(file);
+	try {
+		return await readFile(file, 'utf8');
+	} catch {
+		throw new Error(`Could not resolve "${file}"`);
+	}
 }
 
 /** Minify a stylesheet, after its imports are inlined and PostCSS plugins ran, as Vite does. */
@@ -107,11 +158,25 @@ export function minifyCSS(css: Root, filename: string): string {
 /**
  * Rolldown no longer bundles CSS: this plugin emits one `[entry].css` asset per entry
  * chunk holding the stylesheets that chunk reaches through its static and dynamic imports.
+ * As in Vite, the project's PostCSS plugins run on each stylesheet by itself, after its imports
+ * are inlined and its framework scoped it.
  */
-export function cssPlugin(inputs: Set<string>): Plugin {
+export function cssPlugin(inputs: Set<string>, loadPlugins?: () => Promise<PostCSS>): Plugin {
 	const styles = new Set<string>();
 	/** Stylesheets inside other files, such as a Vue component's, by id: `Card.vue?….css`. */
 	const embedded = new Map<string, string>();
+	const processed = new Map<string, Promise<Root>>();
+	let plugins: Promise<PostCSS> | undefined;
+	const process = (id: string) => {
+		const run = async () => {
+			plugins ??= loadPlugins?.() ?? Promise.resolve({ config: undefined, read() {}, warn() {} });
+			// Plugins may cache by file name, so a part of a file keeps its own: `Card.vue?….css`.
+			const code = embedded.get(id) ?? (await readCSS(id, inputs));
+			return runPostCSS(code, id, [inlineImports(inputs)], await plugins);
+		};
+		if (!processed.has(id)) processed.set(id, run());
+		return processed.get(id)!;
+	};
 	return {
 		name: 'xph-css',
 		load(id) {
@@ -155,30 +220,13 @@ export function cssPlugin(inputs: Set<string>): Plugin {
 				};
 				visit(chunk);
 				if (!css.size) continue;
-				// Files next to each other are bundled together, to drop the ones they repeat.
-				const parts: { code: string; directory: string; file: boolean }[] = [];
-				for (const id of css) {
-					const code = embedded.get(id);
-					const last = parts.at(-1);
-					if (code !== undefined)
-						parts.push({ code, directory: dirname(id.slice(0, id.indexOf('?'))), file: false });
-					else if (last?.file) last.code += `\n@import ${JSON.stringify(id)};`;
-					else
-						parts.push({
-							code: `@import ${JSON.stringify(id)};`,
-							directory: process.cwd(),
-							file: true,
-						});
-				}
-				const [root, ...rest] = await Promise.all(
-					parts.map((part) => bundleCSS(part.code, part.directory, inputs)),
-				);
-				for (const other of rest) root.append(other.nodes);
-				if (rest.length) {
-					// Remote imports are only valid before every rule.
-					const remote = root.nodes.filter((n) => n.type === 'atrule' && n.name === 'import');
-					root.prepend(remote);
-				}
+				const sheets = await Promise.all([...css].map(process));
+				const root = postcss.root();
+				// Another entry's stylesheet may hold the same ones.
+				for (const sheet of sheets) root.append(sheet.clone().nodes);
+				dropRepeated(root);
+				// Remote imports are only valid before every rule.
+				root.prepend(root.nodes.filter((n) => n.type === 'atrule' && n.name === 'import'));
 				const source = minifyCSS(root, chunk.name + '.css');
 				this.emitFile({ type: 'asset', name: chunk.name + '.css', source });
 			}

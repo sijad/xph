@@ -1,11 +1,18 @@
 import { dirname } from 'node:path';
 import { build } from 'rolldown';
-import postcss, { type Root } from 'postcss';
-import loadPostcssConfig from 'postcss-load-config';
+import type { Root } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { checkBrowser } from './typescript.js';
 import { addInputs, hash, type CompileContext } from './context.js';
-import { bundleCSS, bundleInputs, cssPlugin, errorInputs, minifyCSS } from './bundle.js';
+import {
+	bundleCSS,
+	bundleInputs,
+	cssPlugin,
+	errorInputs,
+	loadPostCSS,
+	minifyCSS,
+	runPostCSS,
+} from './bundle.js';
 import { isTemplateElement, templateChildren, type TemplateNode } from './astro.js';
 import type { Frontmatter } from './frontmatter.js';
 
@@ -43,7 +50,7 @@ async function bundleScript(code: string, filename: string, inputs: Set<string>)
 export class Assets {
 	/** `is:inline` elements and their source text, emitted verbatim by lowering. */
 	readonly inline = new Map<TemplateNode, string>();
-	private postcssConfig?: ReturnType<typeof loadPostcssConfig>;
+	private postcssConfig?: ReturnType<typeof loadPostCSS>;
 	constructor(private ctx: CompileContext) {}
 
 	get hasCSS() {
@@ -62,50 +69,24 @@ export class Assets {
 		offset: number,
 		prepare?: (css: Root) => void,
 	): Promise<Root> {
-		const { filename, diagnostics } = this.ctx;
-		this.postcssConfig ??= loadPostcssConfig(
-			{ cwd: dirname(filename), env: process.env.NODE_ENV ?? 'production' },
-			dirname(filename),
-		);
-		let config;
-		try {
-			config = await this.postcssConfig;
-		} catch (error) {
-			if (error instanceof Error && error.message.startsWith('No PostCSS Config found in:')) {
-				const css = postcss.parse(text, { from: filename });
-				prepare?.(css);
-				return css;
-			}
-			throw error;
-		}
+		const { ctx } = this;
+		const { filename } = ctx;
+		this.postcssConfig ??= loadPostCSS(dirname(filename));
 		// Plugins see the scoped stylesheet, as in Astro, so a nesting plugin resolves `&` against
 		// a parent that is already scoped or global. Once listeners run in plugin order, first.
-		const plugins = prepare
-			? [{ postcssPlugin: 'xph-scope', Once: prepare }, ...config.plugins]
-			: config.plugins;
-		const processed = await postcss(plugins).process(text, {
-			...config.options,
-			from: filename,
-			map: false,
+		const scope = prepare ? [{ postcssPlugin: 'xph-scope', Once: prepare }] : [];
+		return runPostCSS(text, filename, scope, {
+			config: await this.postcssConfig,
+			read: (file) => addInputs(ctx, [file]),
+			warn: (message) =>
+				ctx.diagnostics.push({
+					source: 'xph',
+					severity: 'warning',
+					start: offset,
+					end: offset,
+					message,
+				}),
 		});
-		// Plugins report the files they read; directory dependencies such as Tailwind's
-		// content scan would cover the whole project, so they are not tracked.
-		addInputs(this.ctx, [
-			config.file,
-			...processed.messages.flatMap((m) =>
-				m.type === 'dependency' && typeof m.file === 'string' ? [m.file] : [],
-			),
-		]);
-		for (const warning of processed.warnings())
-			diagnostics.push({
-				source: 'xph',
-				severity: 'warning',
-				start: offset,
-				end: offset,
-				message: `PostCSS: ${warning.toString()}`,
-			});
-		// Component styles are single stylesheets; postcss only produces a Document for custom syntaxes.
-		return processed.root as Root;
 	}
 
 	private async cssImports(fm: Frontmatter) {
