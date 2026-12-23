@@ -14,6 +14,9 @@ const inline = (text) =>
 		)
 		.join('');
 
+// Shorter sidebar labels for long group titles.
+const navTitles = { 'differences-from-astro': 'vs. Astro' };
+
 export function renderReference(markdown) {
 	const groups = [];
 	let group;
@@ -62,13 +65,14 @@ export function renderReference(markdown) {
 		} else {
 			const paragraph = [line];
 			while (lines.length && lines[0]) paragraph.push(lines.shift());
-			article.paragraphs.push(paragraph.map((text) => '\t'.repeat(10) + inline(text)).join('\n'));
+			// Bold text, links and code may continue on the next line.
+			article.paragraphs.push(inline(paragraph.join('\n')).replace(/^/gm, '\t'.repeat(10)));
 		}
 	}
 	if (!groups.length || groups.some((item) => !item.articles.length))
 		throw new Error('Empty reference group.');
 	const t = '\t';
-	return `${t.repeat(5)}<nav class="syntax-topics" aria-label="Syntax sections">\n${groups.map((item) => `${t.repeat(6)}<a href="#${item.id}">${item.title}</a>`).join('\n')}\n${t.repeat(5)}</nav>\n${groups
+	return `${t.repeat(5)}<nav class="syntax-topics" aria-label="Syntax sections">\n${groups.map((item) => `${t.repeat(6)}<a href="#${item.id}">${navTitles[item.id] ?? item.title}</a>`).join('\n')}\n${t.repeat(5)}</nav>\n${groups
 		.map(
 			(item) =>
 				`${t.repeat(5)}<section class="syntax-group" aria-labelledby="${item.id}">\n${t.repeat(6)}<h3 id="${item.id}">${item.title}</h3>\n${t.repeat(6)}<div class="steps">\n${item.articles

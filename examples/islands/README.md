@@ -1,8 +1,6 @@
 # Islands kitchen sink
 
-Every island feature on one page: the four frameworks, each `client:*` directive,
-fallbacks, data and errors. Each card says what to expect and shows whether its
-island is waiting, mounted or failed.
+Every island feature on one page. Each card says what to expect.
 
 From the repository root, run `pnpm build` once. Then, in this directory:
 
