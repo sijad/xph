@@ -114,6 +114,19 @@ it('updates and styles every framework', async () => {
 	await page.locator('#shared button:text-is("Shared 1")').nth(1).waitFor();
 });
 
+it('styles templates and every framework with Tailwind', async () => {
+	const style = (selector: string, property: string) =>
+		page
+			.locator(selector)
+			.first()
+			.evaluate((e, name) => getComputedStyle(e).getPropertyValue(name), property);
+	expect(await style('h1', 'font-size')).toBe('30px');
+	for (const id of ['react', 'preact', 'vue', 'svelte']) {
+		expect(await style(`#${id} button`, 'padding-left'), id).toBe('12px');
+		expect(await style(`#${id} button`, 'border-top-left-radius'), id).toBe('6px');
+	}
+});
+
 it('keeps undeclared data on the server', async () => {
 	expect(await (await fetch(url)).text()).not.toContain('SECRET');
 });

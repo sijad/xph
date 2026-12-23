@@ -3,7 +3,7 @@
 	let n = $state(count);
 </script>
 
-<button onclick={() => n++}>Svelte {n}</button>
+<button class="rounded-md border px-3 py-1" onclick={() => n++}>Svelte {n}</button>
 
 <style>
 	button {

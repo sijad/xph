@@ -1,6 +1,7 @@
 # Islands kitchen sink
 
-Every island feature on one page. Each card says what to expect.
+Every island feature on one page, with Tailwind CSS in the template and in the islands.
+Each card says what to expect.
 
 From the repository root, run `pnpm build` once. Then, in this directory:
 

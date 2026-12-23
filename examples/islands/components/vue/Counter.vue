@@ -7,7 +7,7 @@ const n = ref(props.count);
 </script>
 
 <template>
-	<button class="counter" @click="n++">Vue {{ n }}</button>
+	<button class="counter rounded-md border px-3 py-1" @click="n++">Vue {{ n }}</button>
 </template>
 
 <style scoped>

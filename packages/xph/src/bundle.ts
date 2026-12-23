@@ -1,10 +1,10 @@
 import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { Features, transform } from 'lightningcss';
 import postcss, { type Root } from 'postcss';
 import postcssImport from 'postcss-import';
 import type { OutputChunk, Plugin, RolldownOutput } from 'rolldown';
+import { ResolverFactory } from 'rolldown/experimental';
 
 /** A module id that names no file: Rolldown's virtual `\0` ids and `<xph-...>` placeholders. */
 const virtual = (id: string) => id.startsWith('\0') || id.includes('<xph-');
@@ -40,14 +40,19 @@ const printing = {
 	errorRecovery: true,
 };
 
+/** Packages name their stylesheet in the `style` condition of `exports`, or in a `style` field. */
+const packages = new ResolverFactory({
+	conditionNames: ['style', 'node', 'require', 'default'],
+	extensions: ['.css', '.js', '.json'],
+	mainFields: ['style', 'main'],
+});
+
 /** Resolve a stylesheet `@import` relative to its importer, else from node_modules. */
 function resolveCSS(specifier: string, directory: string): string {
 	if (/^[./]/.test(specifier) || isAbsolute(specifier)) return resolve(directory, specifier);
-	try {
-		return createRequire(join(directory, '_')).resolve(specifier);
-	} catch {
-		throw new Error(`Could not resolve "${specifier}"`);
-	}
+	const { path } = packages.sync(directory, specifier);
+	if (!path) throw new Error(`Could not resolve "${specifier}"`);
+	return path;
 }
 
 /**

@@ -4,7 +4,7 @@ import './counter.css';
 export default function Counter({ count }: { count: number }) {
 	const [n, set] = useState(count);
 	return (
-		<button className="react-counter" onClick={() => set(n + 1)}>
+		<button className="react-counter rounded-md border px-3 py-1" onClick={() => set(n + 1)}>
 			React {n}
 		</button>
 	);

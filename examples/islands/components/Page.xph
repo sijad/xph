@@ -1,4 +1,5 @@
 ---
+import "./tailwind.css";
 import Case from "./Case.xph";
 import ReactCounter from "./react/Counter.tsx";
 import { Doubled } from "./react/Counter.tsx";
@@ -19,9 +20,9 @@ export interface Props {
 ---
 
 <main>
-  <h1>Islands kitchen sink</h1>
+  <h1 class="text-3xl font-bold">Islands kitchen sink</h1>
 
-  <h2>Frameworks</h2>
+  <h2 class="text-xl font-bold">Frameworks</h2>
   <Case id="react" title="React" expect="A blue button that counts up from 7.">
     <ReactCounter publicClientData={{ count: props.count }} />
   </Case>
@@ -61,7 +62,7 @@ export interface Props {
     <Shared />
   </Case>
 
-  <h2>Data</h2>
+  <h2 class="text-xl font-bold">Data</h2>
   <Case
     id="data"
     title="Public data"
@@ -86,7 +87,7 @@ export interface Props {
     ))}
   </Case>
 
-  <h2>When they load</h2>
+  <h2 class="text-xl font-bold">When they load</h2>
   <Case id="load" title="client:load" expect="Mounted right away.">
     <Label client:load publicClientData={{ text: "load" }} />
   </Case>
@@ -123,7 +124,7 @@ export interface Props {
     </Label>
   </Case>
 
-  <h2>Errors</h2>
+  <h2 class="text-xl font-bold">Errors</h2>
   <Case
     id="broken"
     title="A component that throws"
@@ -144,7 +145,7 @@ export interface Props {
     </Label>
   </Case>
 
-  <h2>When they scroll into view</h2>
+  <h2 class="text-xl font-bold">When they scroll into view</h2>
   <p>Scroll down: each of these mounts only as you reach it.</p>
   <div class="far">
     <Case

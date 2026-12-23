@@ -246,12 +246,35 @@ it('swaps the styles of an island and keeps its state', async () => {
 	expect(await isKept()).toBe(true);
 });
 
+it.each([
+	['react', 'react/Counter.tsx'],
+	['preact', 'preact/Counter.tsx'],
+	['vue', 'vue/Counter.vue'],
+	['svelte', 'svelte/Counter.svelte'],
+])('generates a Tailwind class added to a %s island', async (id, file) => {
+	await page.locator(`#${id} button`).click();
+	const text = await page.locator(`#${id} button`).innerText();
+	const padding = () =>
+		page.locator(`#${id} button`).evaluate((e) => getComputedStyle(e).paddingLeft);
+	expect(await padding()).toBe('12px');
+	updates.length = 0;
+	// Each its own class, which no earlier build has generated.
+	const width = 40 + id.length;
+	const undo = await edit(file, (source) => source.replace('px-3', `px-[${width}px]`));
+	await expect.poll(padding, { timeout: 5000 }).toBe(`${width}px`);
+	if (id !== 'svelte') expect(await page.locator(`#${id} button`).innerText()).toBe(text);
+	await undo();
+	await expect.poll(padding, { timeout: 5000 }).toBe('12px');
+	expect(updates).toEqual(['islands', 'islands']);
+	expect(await isKept()).toBe(true);
+});
+
 it('reloads for other scripts and for templates', async () => {
 	updates.length = 0;
 	await edit('status.ts', (source) => source + '\nconsole.log("changed");\n');
 	await page.waitForFunction(() => !('kept' in window));
 	await page.evaluate(() => Object.assign(window, { kept: true }));
-	await edit('Page.xph', (source) => source.replace('<h1>', '<h1 id="changed">'));
+	await edit('Page.xph', (source) => source.replace('<h1 ', '<h1 id="changed" '));
 	await page.locator('#changed').waitFor();
 	expect(await isKept()).toBe(false);
 	expect(updates).toEqual(['reload', 'reload']);
