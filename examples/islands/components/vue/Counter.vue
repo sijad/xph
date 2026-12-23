@@ -1,0 +1,17 @@
+<script setup lang="ts">
+import { ref } from 'vue';
+import type { CounterProps } from './types';
+
+const props = defineProps<CounterProps>();
+const n = ref(props.count);
+</script>
+
+<template>
+	<button class="counter" @click="n++">Vue {{ n }}</button>
+</template>
+
+<style scoped>
+.counter {
+	color: rgb(24, 121, 78);
+}
+</style>
