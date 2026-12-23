@@ -6,12 +6,16 @@ import { checkBrowser } from './typescript.js';
 import { addInputs, hash, type CompileContext } from './context.js';
 import {
 	bundleCSS,
+	bundleCSSFile,
 	bundleInputs,
 	cssPlugin,
 	errorInputs,
+	joinCSS,
 	loadPostCSS,
 	minifyCSS,
+	resolveCSS,
 	runPostCSS,
+	type PostCSS,
 } from './bundle.js';
 import { isTemplateElement, templateChildren, type TemplateNode } from './astro.js';
 import type { Frontmatter } from './frontmatter.js';
@@ -69,13 +73,17 @@ export class Assets {
 		offset: number,
 		prepare?: (css: Root) => void,
 	): Promise<Root> {
-		const { ctx } = this;
-		const { filename } = ctx;
-		this.postcssConfig ??= loadPostCSS(dirname(filename));
 		// Plugins see the scoped stylesheet, as in Astro, so a nesting plugin resolves `&` against
 		// a parent that is already scoped or global. Once listeners run in plugin order, first.
 		const scope = prepare ? [{ postcssPlugin: 'xph-scope', Once: prepare }] : [];
-		return runPostCSS(text, filename, scope, {
+		return runPostCSS(text, this.ctx.filename, scope, await this.plugins(offset));
+	}
+
+	/** The project's PostCSS plugins, whose warnings are about the code at `offset`. */
+	private async plugins(offset: number): Promise<PostCSS> {
+		const { ctx } = this;
+		this.postcssConfig ??= loadPostCSS(dirname(ctx.filename));
+		return {
 			config: await this.postcssConfig,
 			read: (file) => addInputs(ctx, [file]),
 			warn: (message) =>
@@ -86,21 +94,21 @@ export class Assets {
 					end: offset,
 					message,
 				}),
-		});
+		};
 	}
 
 	private async cssImports(fm: Frontmatter) {
 		const { ctx } = this;
 		const inputs = new Set<string>();
 		try {
-			const built = await bundleCSS(
-				fm.cssImports.map((path) => `@import ${JSON.stringify(path)};`).join('\n'),
-				dirname(ctx.filename),
-				inputs,
-			);
+			const directory = dirname(ctx.filename);
+			const plugins = await this.plugins(fm.start);
+			const sheets: Root[] = [];
+			// Each by itself, as in Astro.
+			for (const path of fm.cssImports)
+				sheets.push(await bundleCSSFile(resolveCSS(path, directory), inputs, plugins));
 			// Minify after PostCSS so plugin output is minified too.
-			const processed = await this.process(built.toString(), fm.start);
-			const content = minifyCSS(processed, ctx.filename + '.css');
+			const content = minifyCSS(joinCSS(sheets), ctx.filename + '.css');
 			ctx.result.assets.push({
 				type: 'css',
 				content,

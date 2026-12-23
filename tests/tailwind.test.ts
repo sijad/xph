@@ -1,8 +1,41 @@
 import { expect, it } from 'vitest';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { createBuilder } from './fixtures/php.js';
+
+it('resolves the paths of an imported stylesheet from its own folder', async () => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), 'xph-tailwind-paths-')));
+	try {
+		await symlink(resolve('examples/islands/node_modules'), join(root, 'node_modules'), 'junction');
+		const files = {
+			'postcss.config.mjs': "export default { plugins: { '@tailwindcss/postcss': {} } };",
+			'src/styles/site.css':
+				'@import "tailwindcss" source("./only");\n@import "./nested/more.css";',
+			'src/styles/nested/more.css': '@source "./deep";',
+			'src/styles/card.css': '@reference "./site.css";\n.card { @apply pt-5; }',
+			'src/styles/only/a.html': '<p class="p-3">',
+			'src/styles/nested/deep/b.html': '<p class="m-7">',
+			// Where the paths would lead from the component.
+			'src/pages/only/c.html': '<p class="p-9">',
+			'src/pages/Page.xph':
+				'---\nimport "../styles/site.css";\nimport "../styles/card.css";\n---\n<p>Page</p>',
+		};
+		for (const [name, text] of Object.entries(files)) {
+			await mkdir(dirname(join(root, name)), { recursive: true });
+			await writeFile(join(root, name), text);
+		}
+		const result = await createBuilder({ root })({ write: false });
+		expect(result.diagnostics).toEqual([]);
+		const css = result.components.get(join(root, 'src/pages/Page.xph'))!.assets[0].content;
+		expect(css).toContain('.p-3{');
+		expect(css).toContain('.m-7{');
+		expect(css).toMatch(/\.card\{padding-top:/);
+		expect(css).not.toContain('.p-9{');
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
 
 it('generates Tailwind classes, also for one added to a component without styles', async () => {
 	const root = await realpath(await mkdtemp(join(tmpdir(), 'xph-tailwind-')));

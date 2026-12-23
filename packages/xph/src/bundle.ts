@@ -49,7 +49,7 @@ const packages = new ResolverFactory({
 });
 
 /** Resolve a stylesheet `@import` relative to its importer, else from node_modules. */
-function resolveCSS(specifier: string, directory: string): string {
+export function resolveCSS(specifier: string, directory: string): string {
 	if (/^[./]/.test(specifier) || isAbsolute(specifier)) return resolve(directory, specifier);
 	const { path } = packages.sync(directory, specifier);
 	if (!path) throw new Error(`Could not resolve "${specifier}"`);
@@ -131,6 +131,25 @@ export async function bundleCSS(
 	return root;
 }
 
+/** Inline a stylesheet file's `@import`s and run the project's plugins, which resolve paths from the file. */
+export async function bundleCSSFile(
+	file: string,
+	inputs: Set<string>,
+	plugins: PostCSS,
+): Promise<Root> {
+	return runPostCSS(await readCSS(file, inputs), file, [inlineImports(inputs)], plugins);
+}
+
+/** One stylesheet of several, which are left as they are. */
+export function joinCSS(sheets: Root[]): Root {
+	const root = postcss.root();
+	for (const sheet of sheets) root.append(sheet.clone().nodes);
+	dropRepeated(root);
+	// Remote imports are only valid before every rule.
+	root.prepend(root.nodes.filter((n) => n.type === 'atrule' && n.name === 'import'));
+	return root;
+}
+
 /** The plugin that inlines `@import`s, and adds the files it reads to `inputs`. */
 const inlineImports = (inputs: Set<string>) =>
 	postcssImport({
@@ -170,8 +189,9 @@ export function cssPlugin(inputs: Set<string>, loadPlugins?: () => Promise<PostC
 	const process = (id: string) => {
 		const run = async () => {
 			plugins ??= loadPlugins?.() ?? Promise.resolve({ config: undefined, read() {}, warn() {} });
-			// Plugins may cache by file name, so a part of a file keeps its own: `Card.vue?….css`.
-			const code = embedded.get(id) ?? (await readCSS(id, inputs));
+			const code = embedded.get(id);
+			if (code === undefined) return bundleCSSFile(id, inputs, await plugins);
+			// Plugins may cache by file name, so a part of a file has its own: `Card.vue?….css`.
 			return runPostCSS(code, id, [inlineImports(inputs)], await plugins);
 		};
 		if (!processed.has(id)) processed.set(id, run());
@@ -220,13 +240,7 @@ export function cssPlugin(inputs: Set<string>, loadPlugins?: () => Promise<PostC
 				};
 				visit(chunk);
 				if (!css.size) continue;
-				const sheets = await Promise.all([...css].map(process));
-				const root = postcss.root();
-				// Another entry's stylesheet may hold the same ones.
-				for (const sheet of sheets) root.append(sheet.clone().nodes);
-				dropRepeated(root);
-				// Remote imports are only valid before every rule.
-				root.prepend(root.nodes.filter((n) => n.type === 'atrule' && n.name === 'import'));
+				const root = joinCSS(await Promise.all([...css].map(process)));
 				const source = minifyCSS(root, chunk.name + '.css');
 				this.emitFile({ type: 'asset', name: chunk.name + '.css', source });
 			}

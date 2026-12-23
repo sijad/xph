@@ -558,15 +558,14 @@ module.exports = {
 };
 ```
 
-The plugins also run on the CSS of islands and on CSS that scripts import, each file by
-itself.
+The plugins also run on the CSS of islands and on imported CSS, each file by itself.
 
 ### Tailwind CSS
 
 Install `tailwindcss` and `@tailwindcss/postcss`, add `'@tailwindcss/postcss': {}` to the
 PostCSS plugins, and import a stylesheet with `@import "tailwindcss";` in your layout.
-Classes work in templates and in islands. To use `@apply` in an island's own CSS, add
-`@reference`:
+Classes work in templates and in islands. To use `@apply` in another stylesheet, a
+`<style>` or an island's CSS, add `@reference`:
 
 ```css
 /* Card.vue's <style>, or a file that Card.tsx imports */
