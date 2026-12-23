@@ -334,7 +334,8 @@ export abstract class Lowering {
 	): IR {
 		const { expressions } = this;
 		const name = n.tagName.getText();
-		if (name === 'script' || name === 'style')
+		// HTML ignores case, so `<sCRIPT>` is a script. A capitalized name is a component.
+		if (/^[a-z]/.test(name) && ['script', 'style'].includes(name.toLowerCase()))
 			return expressions.fail(n, 'Assets inside template expressions are unsupported.');
 		const attributes = n.attributes.properties.map((a): AttributeInput<ts.Node> => {
 			if (ts.isJsxSpreadAttribute(a))

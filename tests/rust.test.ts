@@ -174,8 +174,8 @@ describe.skipIf(!hasCargo)('Rust target parity with PHP', () => {
 	it('renders the cases on both targets', () => {
 		if (process.env.XPH_DUMP) console.log(JSON.stringify({ php, rust }, null, 1));
 		expect(rust).toHaveLength(cases.length);
-		// The three unsafe Attrs cases fail on both targets.
-		expect(php.filter((result) => result.ok !== undefined)).toHaveLength(cases.length - 3);
+		// The three unsafe Attrs cases and two unsafe Animated cases fail on both targets.
+		expect(php.filter((result) => result.ok !== undefined)).toHaveLength(cases.length - 5);
 	});
 
 	it.each(cases.map((c, i) => [i, c[0]] as const))('renders case %i (%s) like PHP', (i) => {

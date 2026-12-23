@@ -92,7 +92,11 @@ export async function parseTemplate(
 				};
 			case 'JSXElement': {
 				const opening = node.openingElement;
-				const name = source.slice(opening.name.start, opening.name.end);
+				const written = source.slice(opening.name.start, opening.name.end);
+				// HTML ignores case, so `<sCRIPT>` is a script. A capitalized name is a component.
+				const name = /^(?:s[Cc][Rr][Ii][Pp][Tt]|s[Tt][Yy][Ll][Ee])$/.test(written)
+					? written.toLowerCase()
+					: written;
 				return {
 					type:
 						/^[A-Z]/.test(name) || name.includes('.')

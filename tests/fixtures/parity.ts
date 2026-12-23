@@ -43,6 +43,13 @@ export interface Props {
 <img src="data:image/png;base64,AAAA" alt="" />
 <style>div { color: blue; }</style>
 `,
+	'Animated.xph': `---
+export interface Props { to: string; tag: string; extra: { values: string } }
+---
+<svg><a href="#"><set attributeName="href" to={props.to} /></a></svg>
+<svg><props.tag to={props.to} /><animate {...props.extra} /></svg>
+<x-range from={props.to} />
+`,
 	'Exprs.xph': `---
 export interface Props {
   a: number;
@@ -255,6 +262,9 @@ export const islandFiles: Record<string, string> = {
 export const svg = `<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="100" viewBox="0 0 24 24"><path d="M0 0h24v24z" /></svg>`;
 
 export const cases: [string, Record<string, unknown>][] = [
+	['Animated', { to: '"red"', tag: 'set', extra: { values: '#a;/b?c&d;0 1' } }],
+	['Animated', { to: ' java\tscript:alert(1)', tag: 'g', extra: { values: '' } }],
+	['Animated', { to: '#a', tag: 'animate', extra: { values: '#a; javascript:alert(1)' } }],
 	[
 		'Attrs',
 		{

@@ -15,11 +15,15 @@ const (
 	AttrURL
 	AttrURLList
 	AttrStyle
+	// AttrAnimation attributes hold, on <set> and <animate>, values for another attribute,
+	// which may be a URL.
+	AttrAnimation
 )
 
 var voidElements = set("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr")
 var urlAttributes = set("href", "src", "action", "formaction", "poster", "data", "background", "cite", "longdesc", "manifest", "codebase", "profile", "xlink:href")
 var urlLists = set("srcset", "imagesrcset", "ping", "archive")
+var animationValues = set("to", "from", "by", "values")
 var booleanAttributes = set("allowfullscreen", "async", "autofocus", "autoplay", "checked", "controls", "default", "defer", "disabled", "formnovalidate", "hidden", "inert", "ismap", "itemscope", "loop", "multiple", "muted", "nomodule", "novalidate", "open", "playsinline", "readonly", "required", "reversed", "selected")
 var unsafeElements = set("script", "style", "base", "meta", "object", "embed", "iframe", "xmp", "plaintext", "noscript", "noembed", "noframes")
 
@@ -127,6 +131,8 @@ func attributeKind(lower string) int {
 		return AttrURL
 	case urlLists[lower]:
 		return AttrURLList
+	case animationValues[lower]:
+		return AttrAnimation
 	case strings.HasPrefix(lower, "aria-") || strings.HasPrefix(lower, "data-"):
 		return AttrAriaData
 	case booleanAttributes[lower]:
@@ -235,6 +241,12 @@ func attributeValue(out *strings.Builder, name string, s scalar, kind int, tag s
 			return r == ' ' || r == '\t' || r == '\n' || r == '\f' || r == '\r' || r == ',' || r == '\x0b'
 		}) {
 			if err := SafeURL(url, lower, lowerTag); err != nil {
+				panic(err)
+			}
+		}
+	} else if kind == AttrAnimation && (strings.EqualFold(tag, "set") || strings.EqualFold(tag, "animate")) {
+		for _, url := range strings.Split(scalarText(s), ";") {
+			if err := SafeURL(url, strings.ToLower(name), strings.ToLower(tag)); err != nil {
 				panic(err)
 			}
 		}

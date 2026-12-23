@@ -282,6 +282,7 @@ const ATTRIBUTE_ARIA_DATA = 2;
 const ATTRIBUTE_URL = 3;
 const ATTRIBUTE_URL_LIST = 4;
 const ATTRIBUTE_STYLE = 5;
+const ATTRIBUTE_ANIMATION = 6;
 
 /** @internal Classify a validated, lowercase attribute name. */
 function attributeKind(string $lower): int {
@@ -303,6 +304,7 @@ function attributeKind(string $lower): int {
       'xlink:href'
     ], true) => ATTRIBUTE_URL,
     in_array($lower, ['srcset', 'imagesrcset', 'ping', 'archive'], true) => ATTRIBUTE_URL_LIST,
+    in_array($lower, ['to', 'from', 'by', 'values'], true) => ATTRIBUTE_ANIMATION,
     str_starts_with($lower, 'aria-') || str_starts_with($lower, 'data-') => ATTRIBUTE_ARIA_DATA,
     in_array($lower, [
       'allowfullscreen',
@@ -369,6 +371,9 @@ function attributeValue(string $name, mixed $value, int $kind, string $tag = '',
     $lower = strtolower($name);
     $tag = strtolower($tag);
     foreach (preg_split('/[\s,]+/', (string) $value, -1, PREG_SPLIT_NO_EMPTY) as $url) safeUrl($url, $lower, $tag);
+  } elseif ($kind === ATTRIBUTE_ANIMATION && in_array(strtolower($tag), ['set', 'animate'], true)) {
+    // These set another attribute, which may be a URL.
+    foreach (explode(';', (string) $value) as $url) safeUrl($url, strtolower($name), strtolower($tag));
   }
   if ($kind === ATTRIBUTE_ARIA_DATA) {
     if (is_bool($value)) $value = $value ? 'true' : 'false';
