@@ -678,7 +678,8 @@ export interface Props { count: number }
 Each key of `publicClientData` is a prop of the component, with the name the
 component gives it. **Everyone who can open the page can read this data.** Only
 fields that the TypeScript type declares are sent: here, a password hash in the
-same `user` object stays on the server.
+same `user` object stays on the server. A type such as `Record<string, string>`
+declares every key, so all of them are sent.
 
 Values must be JSON data with a declared type, so functions and markup cannot be
 passed. React and Preact props are checked against the component's own types.
