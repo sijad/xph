@@ -1,12 +1,16 @@
-// The reference uses Markdown headings, paragraphs with inline code,
-// and fenced examples. Keep the website's layout here rather than in the content.
+// The reference uses Markdown headings, paragraphs with inline code, links and
+// bold text, and one fenced example per topic. Keep the website's layout here rather than in the content.
 const escape = (text) =>
 	text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 const inline = (text) =>
 	text
 		.split(/(`[^`]+`)/g)
 		.map((part) =>
-			part.startsWith('`') ? `<code>${escape(part.slice(1, -1))}</code>` : escape(part),
+			part.startsWith('`')
+				? `<code>${escape(part.slice(1, -1))}</code>`
+				: escape(part)
+						.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+						.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1</a>'),
 		)
 		.join('');
 

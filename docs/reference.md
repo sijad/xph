@@ -638,9 +638,13 @@ from the DOM. Runtime interpolation inside scripts and styles is unsupported.
 
 ## Islands
 
+### Adding a framework
+
 A React, Preact, Vue or Svelte component in a template is an island: the server
 sends its data, and the browser loads and renders it. Install the framework and
-add its renderer:
+add its renderer: `xph/react`, `xph/preact`, `xph/vue` or `xph/svelte`.
+
+`.vue` and `.svelte` files support plain CSS, without Sass or CSS Modules.
 
 ```ts
 // xph.config.ts
@@ -653,7 +657,11 @@ export default {
 };
 ```
 
-The others are `xph/preact` and `xph/svelte`. Then import a component and use it:
+### Using an island
+
+Import a component and use it as a tag. The `fallback` slot shows until the
+island renders. Islands have no HTML from the server, so keep content that search
+engines need in the template.
 
 ```astro
 ---
@@ -665,45 +673,71 @@ export interface Props { count: number }
 </Counter>
 ```
 
-The `fallback` slot shows until the island renders. Islands have no HTML from the
-server, so keep content that search engines need in the template.
-
 ### Island data
 
 Each key of `publicClientData` is a prop of the component, with the name the
 component gives it. **Everyone who can open the page can read this data.** Only
-fields that the TypeScript type declares are sent: if `props.user` has the type
-`{ name: string }`, a password hash in the same object stays on the server.
+fields that the TypeScript type declares are sent: here, a password hash in the
+same `user` object stays on the server.
 
 Values must be JSON data with a declared type, so functions and markup cannot be
 passed. React and Preact props are checked against the component's own types.
 
-### When an island loads
-
-| Directive                          | Loads                                                                 |
-| ---------------------------------- | --------------------------------------------------------------------- |
-| none, or `client:load`             | right away                                                            |
-| `client:idle`                      | when the browser is idle; `{{ timeout: 500 }}` limits the wait        |
-| `client:visible`                   | when it scrolls into view; `{{ rootMargin: '200px' }}` starts earlier |
-| `client:media="(min-width: 50em)"` | when the media query matches                                          |
-
-`client:only="react"` from Astro works too, and loads right away.
-
-An island whose code fails to load sends an `xph:island-error` event, which
-bubbles, with the error in `event.detail.error`.
-
-### Renderer options
-
-React and Preact share file extensions. To use both, say which files each handles:
-
-```ts
-renderers: [react({ include: '**/react/*' }), preact({ include: '**/preact/*' })],
+```astro
+---
+import Profile from './Profile.vue';
+export interface Props { user: { name: string } }
+---
+<Profile publicClientData={{ user: props.user, tags: [] }} />
 ```
 
-`vue({ appEntrypoint: 'src/app.ts' })` names a module that sets up each island's
-Vue app, such as to install plugins:
+### When an island loads
+
+An island loads right away, unless a directive says to wait: until the browser is
+idle, until the island scrolls into view, or until a media query matches.
+`timeout` limits the wait in milliseconds, and `rootMargin` starts loading before
+the island is visible. `client:load` and Astro's `client:only="react"` also load
+right away.
+
+An island that fails to load sends an `xph:island-error` event, which bubbles,
+with the error in `event.detail.error`.
+
+```astro
+---
+import Chart from './Chart.tsx';
+---
+<Chart />
+<Chart client:idle />
+<Chart client:idle={{ timeout: 500 }} />
+<Chart client:visible />
+<Chart client:visible={{ rootMargin: '200px' }} />
+<Chart client:media="(min-width: 50em)" />
+```
+
+### React and Preact together
+
+React and Preact share file extensions. To use both, say which files each handles.
+A component from a package that both could handle needs an `include` too, such as
+`**/node_modules/some-package/**`.
 
 ```ts
+// xph.config.ts
+import preact from 'xph/preact';
+import react from 'xph/react';
+
+export default {
+	target: 'js',
+	renderers: [react({ include: '**/react/*' }), preact({ include: '**/preact/*' })],
+};
+```
+
+### Setting up Vue apps
+
+`vue({ appEntrypoint: 'src/app.ts' })` names a module that sets up each island's
+Vue app, such as to install plugins.
+
+```ts
+// src/app.ts
 import type { App } from 'vue';
 import { createPinia } from 'pinia';
 
@@ -711,8 +745,6 @@ export default (app: App) => {
 	app.use(createPinia());
 };
 ```
-
-`.vue` and `.svelte` files support plain CSS, without Sass or CSS Modules.
 
 ## Differences from Astro
 
