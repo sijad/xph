@@ -1,14 +1,40 @@
-import { createApp, h, Suspense } from 'vue';
+import { type App, camelize, type ComponentOptions, createApp, h, Suspense } from 'vue';
 import setup from 'xph:vue-app';
 import type { IslandMount } from 'xph';
 
-const mount: IslandMount = async (element, Component, props) => {
+/** Attributes that are safe to set on any element, whoever chose them. */
+const SAFE = /^(?:class|id|(?:data|aria)-[\w-]+)$/;
+
+/** Add the names of the props that a component declares, itself or through what it extends. */
+function declared(component: ComponentOptions, names = new Set<string>()): Set<string> {
+	const { props, mixins = [], extends: base } = component;
+	for (const name of Array.isArray(props) ? props : Object.keys(props ?? {}))
+		names.add(camelize(name));
+	for (const part of base ? [base, ...mixins] : mixins) declared(part, names);
+	return names;
+}
+
+/**
+ * Vue sets props that a component doesn't declare on its root element, where one such as
+ * `innerHTML` or `onclick` runs scripts. Users may have chosen the keys, so drop those.
+ */
+function safeProps(app: App, component: ComponentOptions, props: Record<string, unknown>) {
+	const names = declared({ extends: component, mixins: app._context.mixins });
+	return Object.fromEntries(
+		Object.entries(props).filter(([key]) => names.has(camelize(key)) || SAFE.test(key)),
+	);
+}
+
+const mount: IslandMount = async (element, Component, data) => {
 	// A component with a top-level `await` renders only inside Suspense.
 	const isAsync = Component.setup?.constructor.name === 'AsyncFunction';
+	let props: Record<string, unknown>;
 	const app = createApp({
 		render: () => (isAsync ? h(Suspense, null, [h(Component, props)]) : h(Component, props)),
 	});
 	await setup?.(app);
+	// After setup, which can add mixins that declare props.
+	props = safeProps(app, Component, data);
 	app.mount(element);
 	return () => app.unmount();
 };

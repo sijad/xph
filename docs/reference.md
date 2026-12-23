@@ -663,6 +663,8 @@ are sent. A type such as `Record<string, string>` declares every key, so all of
 them are sent.
 
 Props are checked against the component's own types for React and Preact only.
+A Vue component gets only the props it declares, plus `class`, `id`, `data-*` and
+`aria-*`.
 
 ```astro
 ---
