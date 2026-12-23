@@ -41,11 +41,11 @@ function when(
 			observer.disconnect();
 			load();
 		}, options);
-		// The island itself is `display: contents`, which has no box to observe. One without
-		// elements inside gets a box until it mounts.
-		if (!element.children.length) element.style.display = '';
-		for (const target of element.children.length ? element.children : [element])
-			observer.observe(target);
+		// The island itself is `display: contents`, which has no box to observe. One whose
+		// fallback has none either, such as a hidden one, gets a box until it mounts.
+		const boxes = [...element.children].filter((child) => child.getClientRects().length);
+		if (!boxes.length) element.style.display = '';
+		for (const target of boxes.length ? boxes : [element]) observer.observe(target);
 		return () => observer.disconnect();
 	}
 	load();
@@ -78,30 +78,33 @@ class XphIsland extends HTMLElement {
 		waiting.delete(this);
 		let stopped = false;
 		let unmount: (() => void) | undefined;
-		const cancel = when(
-			this,
-			this.getAttribute('client'),
-			JSON.parse(this.getAttribute('options') ?? 'null') ?? undefined,
-			async () => {
-				try {
-					const [component, { default: mount }] = await Promise.all([
-						modules.component(),
-						modules.renderer(),
-					]);
-					if (stopped) return;
-					this.style.display = 'contents';
-					unmount = await mount(this, component, JSON.parse(this.getAttribute('props') ?? '{}'));
-					if (stopped) unmount();
-				} catch (error) {
-					this.fail(error);
-				}
-			},
-		);
+		let cancel: (() => void) | undefined;
 		this.stop = () => {
 			stopped = true;
 			cancel?.();
 			unmount?.();
 		};
+		const load = async () => {
+			try {
+				const [component, { default: mount }] = await Promise.all([
+					modules.component(),
+					modules.renderer(),
+				]);
+				if (stopped) return;
+				this.style.display = 'contents';
+				unmount = await mount(this, component, JSON.parse(this.getAttribute('props') ?? '{}'));
+				if (stopped) unmount();
+			} catch (error) {
+				this.fail(error);
+			}
+		};
+		try {
+			const options = JSON.parse(this.getAttribute('options') ?? 'null') ?? undefined;
+			cancel = when(this, this.getAttribute('client'), options, load);
+		} catch (error) {
+			// Such as a `rootMargin` that the browser rejects.
+			this.fail(error);
+		}
 	}
 
 	private fail(error: unknown) {

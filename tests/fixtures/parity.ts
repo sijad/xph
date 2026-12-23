@@ -197,7 +197,7 @@ const label = 'A "label" & <b>';
 <Chart client:visible={{ rootMargin: '10px' }} publicClientData={{ user: props.user, rows: props.rows, scores: props.scores, meta: props.meta, item: props.item }}>
   <p slot="fallback">Loading {props.user.name}</p>
 </Chart>
-<Chart client:media="(min-width: 1px)" publicClientData={{ id: props.id, size: props.size, nick: props.nick, note: props.note, label, nan: props.zero / props.zero, inf: 1 / props.zero, negative: -props.zero, on: props.zero === 0, nested: { nick: props.nick, first: props.rows[0]?.label } }} />
+<Chart client:media="(min-width: 1px)" publicClientData={{ id: props.id, size: props.size, nick: props.nick, note: props.note, label, nan: props.zero / props.zero, inf: 1 / props.zero, negative: -props.zero, on: props.zero === 0, nested: { nick: props.nick, first: props.rows[0]?.label }, none: [], lists: [[]], groups: [{ items: [] }], rest: props.zero > 0 ? [] : props.rows }} />
 <Chart client:idle publicClientData={props.user} />
 <Chart client:only />
 `,

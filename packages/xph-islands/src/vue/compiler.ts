@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
 import type * as VueCompiler from 'vue/compiler-sfc';
 import type { IslandCompiler } from 'xph';
@@ -7,15 +8,34 @@ const APP = 'xph:vue-app';
 /** A component's stylesheet, as an id that ends in `.css`. */
 const STYLE = /^(.+\.vue)\?xph-style=(\d+)\.css$/;
 
+/** Files that Vue read for prop types. It caches them for as long as the process runs. */
+const typeFiles = new Set<string>();
+
 /** Compiles `.vue` files with the project's own Vue. */
-const compiler: IslandCompiler = async ({ root, options, handles, importFromProject }) => {
+const compiler: IslandCompiler = async ({ root, options, handles, importFromProject, watch }) => {
 	const vue: typeof VueCompiler = await importFromProject('vue/compiler-sfc');
 	// Vue reads imported prop types with the TypeScript compiler API, which TypeScript 7 lacks.
 	const ts = await importFromProject('typescript').then(
 		(module) => module.default ?? module,
 		() => undefined,
 	);
-	if (ts?.createSourceFile) vue.registerTS(() => ts);
+	// Vue registers any version itself, and would call functions that are not there.
+	vue.registerTS(() => (ts?.createSourceFile ? ts : undefined));
+	for (const file of typeFiles) vue.invalidateTypeCache(file);
+	typeFiles.clear();
+	const fs = {
+		fileExists: (file: string) => !!statSync(file, { throwIfNoEntry: false })?.isFile(),
+		readFile(file: string) {
+			typeFiles.add(file);
+			watch(file);
+			try {
+				return readFileSync(file, 'utf8');
+			} catch {
+				return undefined;
+			}
+		},
+		realpath: (file: string) => realpathSync(file),
+	};
 	const styles = new Map<string, string[]>();
 
 	function compile(source: string, filename: string): { code: string; lang: string } {
@@ -47,13 +67,22 @@ const compiler: IslandCompiler = async ({ root, options, handles, importFromProj
 		const slotted = descriptor.slotted;
 		let code = '';
 		if (script || scriptSetup)
-			code = vue.compileScript(descriptor, {
-				id,
-				isProd: true,
-				inlineTemplate: true,
-				genDefaultAs: '__xph_component',
-				templateOptions: { transformAssetUrls: false, scoped, slotted, isProd: true },
-			}).content;
+			try {
+				code = vue.compileScript(descriptor, {
+					id,
+					isProd: true,
+					inlineTemplate: true,
+					genDefaultAs: '__xph_component',
+					templateOptions: { transformAssetUrls: false, scoped, slotted, isProd: true },
+					fs,
+				}).content;
+			} catch (error) {
+				if (!/TypeScript is required as a peer dep/.test((error as Error).message)) throw error;
+				throw new Error(
+					'Vue can read prop types from a package or a path alias only with TypeScript 6 or older installed. Import them from a relative path, or declare them in the component.',
+					{ cause: error },
+				);
+			}
 		else code = 'const __xph_component = {};';
 		// Only `<script setup>` has its template inlined.
 		if (template && !scriptSetup) {

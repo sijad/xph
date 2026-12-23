@@ -2,7 +2,13 @@ import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import * as ts from './ts.js';
 import { decodeHTMLAttribute } from 'entities';
-import { parseTemplate, isTemplateElement, type TemplateRoot } from './astro.js';
+import {
+	parseTemplate,
+	isTemplateElement,
+	templateChildren,
+	type TemplateNode,
+	type TemplateRoot,
+} from './astro.js';
 import { contract, hasFunction, interfaceContract, SyntaxOnlyContractError } from './contracts.js';
 import { contractResolver } from './resolved-contracts.js';
 import { literalValue, serializable } from './literal.js';
@@ -84,10 +90,12 @@ export async function analyzeFrontmatter(
 		declare(text, node);
 	};
 	const needsRuntime = (reason: string) => (fm.runtime ??= reason);
+	const uses = bindingUses(source, ast, sf);
 
 	for (const n of sf.statements) {
 		try {
-			if (ts.isImportDeclaration(n)) await analyzeImport(ctx, fm, n, sf, execute, needsRuntime);
+			if (ts.isImportDeclaration(n))
+				await analyzeImport(ctx, fm, n, sf, uses, declare, execute, needsRuntime);
 			else if (ts.isInterfaceDeclaration(n) || ts.isTypeAliasDeclaration(n))
 				declare(unexported(n), n);
 			else if (ts.isVariableStatement(n) && n.declarationList.flags & ts.NodeFlags.Const) {
@@ -199,6 +207,8 @@ async function analyzeImport(
 	fm: Frontmatter,
 	n: ts.ImportDeclaration,
 	sf: ts.SourceFile,
+	uses: BindingUses,
+	declare: (text: string, node: ts.Node) => void,
 	execute: (text: string, node: ts.Node) => void,
 	needsRuntime: (reason: string) => void,
 ) {
@@ -230,7 +240,10 @@ async function analyzeImport(
 	} else if (path.endsWith('.css')) {
 		if (clause) throw new Error('CSS imports must use side-effect syntax: import "./styles.css";');
 		fm.cssImports.push(path);
-	} else if (!typeOnly && (await analyzeIsland(ctx, fm, n, path))) {
+	} else if (!typeOnly && (await analyzeIsland(ctx, fm, n, path, uses))) {
+		// A component used only in a type is checked, but not run.
+		const names = importedNames(n);
+		if (names.some((name) => uses.type(name) && !fm.islands.has(name))) declare(n.getText(sf), n);
 		return;
 	} else {
 		const bindings = clause?.namedBindings;
@@ -254,15 +267,68 @@ const ISLAND_PROPS = `type __XphIslandProps<P> = { slot?: string; 'client:load'?
 type __XphComponentProps<C> = 0 extends 1 & C ? Record<string, any> : C extends (props: infer P, ...rest: any) => any ? P : C extends new (props: infer P, ...rest: any) => any ? P : Record<string, any>;
 `;
 
+/** Whether the component uses a name, other than as a tag. */
+interface BindingUses {
+	/** As a value, in the frontmatter or a template expression. */
+	value(name: string): boolean;
+	/** In a type of the frontmatter. */
+	type(name: string): boolean;
+}
+
+function bindingUses(source: string, ast: TemplateRoot, sf: ts.SourceFile): BindingUses {
+	const values = new Set<string>();
+	const types = new Set<string>();
+	const visit = (node: ts.Node, names: Set<string>) => {
+		if (ts.isImportDeclaration(node)) return;
+		if (ts.isIdentifier(node)) names.add(node.text);
+		const isType =
+			ts.isTypeNode(node) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node);
+		ts.forEachChild(node, (child) => visit(child, isType ? types : names));
+	};
+	for (const statement of sf.statements) visit(statement, values);
+	const expressions: string[] = [];
+	const collect = (node: TemplateNode) => {
+		if (node.type === 'expression') expressions.push(source.slice(node.start, node.end));
+		if (isTemplateElement(node))
+			for (const { kind, name, value } of node.attributes)
+				if (kind === 'shorthand') expressions.push(name);
+				else if (kind !== 'quoted' && kind !== 'empty') expressions.push(value);
+		templateChildren(node).forEach(collect);
+	};
+	collect(ast);
+	const code = expressions.join('\n');
+	return {
+		value: (name) =>
+			values.has(name) ||
+			new RegExp(`(?<![\\w$]|(?<!\\.\\.)\\.)${name.replaceAll('$', '\\$')}(?![\\w$])`).test(
+				// Tags are not values.
+				code.replace(/<\/?[\w$.]+/g, '<'),
+			),
+		type: (name) => types.has(name),
+	};
+}
+
+/** The names an import binds, but for type-only ones and a namespace. */
+function importedNames(n: ts.ImportDeclaration): string[] {
+	const { name, namedBindings } = n.importClause ?? {};
+	return [
+		...(name ? [name.text] : []),
+		...(namedBindings && ts.isNamedImports(namedBindings)
+			? namedBindings.elements.filter((b) => !b.isTypeOnly).map((b) => b.name.text)
+			: []),
+	];
+}
+
 /**
  * An import of another framework's component: a file of a configured renderer that the template
- * uses as a tag. It is never run, unlike other value imports.
+ * uses as a tag, or not at all. It is never run, unlike other value imports.
  */
 async function analyzeIsland(
 	ctx: CompileContext,
 	fm: Frontmatter,
 	n: ts.ImportDeclaration,
 	path: string,
+	uses: BindingUses,
 ): Promise<boolean> {
 	const { renderers = [], root = process.cwd() } = ctx.options;
 	const known = renderers.flatMap((renderer) => renderer.extensions);
@@ -283,9 +349,13 @@ async function analyzeIsland(
 	const tags = bindings.filter(({ name }) =>
 		new RegExp(`<${name.replaceAll('$', '\\$')}(?=[\\s/>])`).test(template),
 	);
-	// A module of helpers, or a component used only in a type.
-	if (!tags.length) return false;
-	if (tags.length < bindings.length)
+	const values = bindings.filter((binding) => !tags.includes(binding) && uses.value(binding.name));
+	if (!tags.length) {
+		// A module of helpers, or a component whose tag is not written yet.
+		const namespace = clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings);
+		return bindings.length > 0 && !values.length && !namespace;
+	}
+	if (values.length)
 		throw new Error('Import islands separately from values that the frontmatter uses.');
 	const renderer = rendererFor(path, ctx.filename, renderers, resolve(root));
 	if (!fm.islands.size) fm.prefix += ISLAND_PROPS;

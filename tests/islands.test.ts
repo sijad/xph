@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { LanguageServer } from '../packages/language-server/src/index.js';
-import { build, renderComponent, type Config } from '../packages/xph/src/index.js';
+import { build, createBuilder, renderComponent, type Config } from '../packages/xph/src/index.js';
 import preact from '../packages/xph-islands/src/preact.js';
 import react from '../packages/xph-islands/src/react.js';
 import svelte from '../packages/xph-islands/src/svelte.js';
@@ -328,3 +328,172 @@ describe('island errors', () => {
 		expect((await published('B.xph', page('{ count: "1" }'))).join()).toContain("'string'");
 	}, 30_000);
 });
+
+describe('island files', () => {
+	const page = (imports: string, template: string) => `---\n${imports}\n---\n${template}`;
+	const scripts = (result: Awaited<ReturnType<typeof build>>) =>
+		[...result.components.values()]
+			.flatMap((component) => component.assets)
+			.map((asset) => asset.content)
+			.join('\n');
+
+	it('ignores a component whose tag is not written yet', async () => {
+		const root = await project({
+			'src/Clock.vue': '<template><i>clock</i></template>',
+			'src/Counter.tsx': `import './counter.css';\n${Counter}`,
+			'src/counter.css': '.react { color: red; }',
+			'src/Meter.svelte': '<u>meter</u>',
+			'src/Page.xph': page(
+				"import Clock from './Clock.vue';\nimport Counter from './Counter.tsx';\nimport Meter from './Meter.svelte';",
+				'<p title="Counter">Clock {"x"}</p><Meter />',
+			),
+		});
+		const renderers = [react(), vue(), svelte()];
+		expect(errors(await build({ target: 'js', root, renderers }))).toEqual([]);
+	});
+
+	it('still runs helpers from a file with a component extension', async () => {
+		const root = await project({
+			'src/util.tsx':
+				"export const shout = (text: string) => text.toUpperCase();\nexport const attributes = { title: 'spread' };",
+			'src/Page.xph': page("import { shout } from './util.tsx';", "<p>{shout('hi')}</p>"),
+			'src/Spread.xph': page("import { attributes } from './util.tsx';", '<p {...attributes} />'),
+		});
+		const config = { target: 'js' as const, root, renderers: [react()] };
+		expect((await renderComponent(config, 'Page', { props: {} })).html).toContain('HI');
+		expect((await renderComponent(config, 'Spread', { props: {} })).html).toContain('spread');
+	});
+
+	it('uses `include` for the files of the project only, also through a symlink', async () => {
+		const root = await project({
+			'app/package.json': '{"type":"module"}',
+			'app/node_modules/some-lib/package.json': '{"name":"some-lib","type":"module"}',
+			'app/node_modules/some-lib/Lib.vue': '<template><i>from a package</i></template>',
+			'app/src/Clock.vue':
+				'<script setup>import Lib from \'some-lib/Lib.vue\';</script><template><Lib class="clock" /></template><style scoped>.clock { color: red; }</style>',
+			'app/src/Page.xph': page(
+				"import Lib from 'some-lib/Lib.vue';\nimport Clock from './Clock.vue';",
+				'<Lib /><Clock />',
+			),
+		});
+		await symlink(resolve('node_modules/vue'), join(root, 'app/node_modules/vue'), 'junction');
+		await symlink(join(root, 'app'), join(root, 'link'), 'junction');
+		const of = (name: string) =>
+			build({
+				target: 'js',
+				root: join(root, name),
+				renderers: [vue({ include: 'src/**' })],
+			});
+		const direct = await of('app');
+		expect(errors(direct)).toEqual([]);
+		expect(scripts(direct)).toContain('from a package');
+		const linked = await of('link');
+		expect(errors(linked)).toEqual([]);
+		expect(linked.build).toBe(direct.build);
+	});
+
+	it('loads the compiler of an ES module package', async () => {
+		const root = await project({
+			'app/package.json': '{"type":"module"}',
+			'app/node_modules/third/package.json':
+				'{"name":"third","type":"module","exports":{"./compiler":{"import":"./c.js"},"./client":{"import":"./m.js"}}}',
+			'app/node_modules/third/c.js':
+				"export default ({ handles }) => [{ name: 'third', transform: (code, id) => handles(id) ? { code: 'export default ' + JSON.stringify('compiled ' + code), moduleType: 'js' } : undefined }];",
+			'app/node_modules/third/m.js': 'export default () => () => {};',
+			'app/src/A.third': 'text',
+			'app/src/Page.xph': page("import A from './A.third';", '<A />'),
+		});
+		const third = { name: 'third', extensions: ['.third'], client: 'third/client' };
+		const of = (compiler: string) =>
+			build({ target: 'js', root: join(root, 'app'), renderers: [{ ...third, compiler }] });
+		const result = await of('third/compiler');
+		expect(errors(result)).toEqual([]);
+		expect(scripts(result)).toContain('compiled text');
+		expect(errors(await of('missing')).join()).toContain(
+			'Cannot find "missing". Install it in your project.',
+		);
+		expect(errors(await of('third/other')).join()).toContain('Cannot resolve "third/other"');
+	});
+
+	it('rebuilds when an imported prop type changes', async () => {
+		const root = await project({
+			'src/types.ts': 'export interface P { first: string }',
+			'src/Clock.vue':
+				'<script setup lang="ts">import type { P } from "./types"; defineProps<P>();</script><template><i>x</i></template>',
+			'src/Page.xph': page("import Clock from './Clock.vue';", '<Clock />'),
+		});
+		const rebuild = createBuilder({ target: 'js', root, renderers: [vue()] });
+		const first = await rebuild();
+		expect(errors(first)).toEqual([]);
+		expect(first.inputs).toContain(join(root, 'src/types.ts'));
+		await writeFile(join(root, 'src/types.ts'), 'export interface P { first: string; second: 1 }');
+		const second = await rebuild({ changed: [join(root, 'src/types.ts')] });
+		expect(scripts(first)).not.toContain('second');
+		expect(scripts(second)).toContain('second');
+	});
+
+	it('explains prop types that Vue cannot read', async () => {
+		const root = await project({
+			'src/Clock.vue':
+				'<script setup lang="ts">import type { App } from "vue"; defineProps<App>();</script><template><i>x</i></template>',
+			'src/Page.xph': page("import Clock from './Clock.vue';", '<Clock />'),
+		});
+		const result = await build({ target: 'js', root, renderers: [vue()] });
+		expect(errors(result).join()).toContain('Import them from a relative path');
+	});
+});
+
+it.each(['js', 'php', 'rust', 'go'] as const)('sends empty lists from %s', async (target) => {
+	const root = await project({
+		'src/Clock.vue': '<template><i>clock</i></template>',
+		'src/Page.xph':
+			"---\nimport Clock from './Clock.vue';\n---\n<Clock publicClientData={{ items: [], nested: [{ list: [] }] }} />",
+	});
+	const result = await build({ target, root, renderers: [vue()] }, { check: false });
+	expect(errors(result)).toEqual([]);
+});
+
+it('waits for a hidden fallback, and reports options the browser rejects', async () => {
+	const root = await project({
+		'src/Clock.vue': '<template><i>clock</i></template>',
+		'src/Page.xph': `---
+import Clock from './Clock.vue';
+---
+<Clock client:visible={{ rootMargin: '200' }} />
+<Clock client:visible><p slot="fallback" hidden>Hidden</p></Clock>
+<Clock client:visible><p slot="fallback">Shown</p></Clock>`,
+	});
+	const config = { target: 'js' as const, root, renderers: [vue()] };
+	const result = await build(config);
+	expect(errors(result)).toEqual([]);
+	const { html } = await renderComponent(config, 'Page', { props: {} });
+	const script = result.manifest.Page.assets.find((a) => a.type === 'js')!.url;
+	await writeFile(
+		join(root, 'page.mjs'),
+		`import { Window } from ${JSON.stringify(pathToFileURL(resolve('node_modules/happy-dom/lib/index.js')).href)};
+const window = new Window({ url: 'http://localhost/' });
+for (const name of Object.getOwnPropertyNames(window))
+	if (!(name in globalThis)) Object.defineProperty(globalThis, name, { value: window[name], configurable: true, writable: true });
+const observed = [], failed = [];
+Object.assign(globalThis, {
+	window, document: window.document, Event: window.Event, CustomEvent: window.CustomEvent,
+	IntersectionObserver: class {
+		constructor(_, options) { if (options?.rootMargin === '200') throw new SyntaxError('rootMargin'); }
+		observe(target) { observed.push(target.localName); }
+		disconnect() {}
+	},
+});
+// happy-dom has no layout.
+window.HTMLElement.prototype.getClientRects = function () { return this.hidden ? [] : [{}]; };
+document.addEventListener('xph:island-error', (event) => { event.preventDefault(); failed.push(event.detail.error.message); });
+document.body.innerHTML = ${JSON.stringify(html)};
+await import(${JSON.stringify(pathToFileURL(join(result.outDir, script)).href)});
+console.log(JSON.stringify({ observed: observed.sort(), failed }));
+process.exit();`,
+	);
+	const output = execFileSync(process.execPath, ['page.mjs'], { cwd: root, encoding: 'utf8' });
+	expect(JSON.parse(output.trim().split('\n').at(-1)!)).toEqual({
+		observed: ['p', 'xph-island'],
+		failed: ['rootMargin'],
+	});
+}, 30_000);

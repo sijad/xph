@@ -1,7 +1,7 @@
-import { createRequire } from 'node:module';
-import { dirname, join, posix, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Plugin } from 'rolldown';
+import { ResolverFactory } from 'rolldown/experimental';
 import type { Config, IslandCompiler, Renderer } from './types.js';
 
 /*
@@ -51,9 +51,8 @@ function globPattern(glob: string): RegExp {
 	return new RegExp(`^${pattern}$`);
 }
 
-/** Whether a renderer handles a file of the project; dependencies' files match by extension only. */
-export function handles(renderer: Renderer, file: string, root: string): boolean {
-	if (!renderer.extensions.some((extension) => file.endsWith(extension))) return false;
+/** Whether a renderer's `include` matches a file. */
+function includes(renderer: Renderer, file: string, root: string): boolean {
 	if (renderer.include === undefined) return true;
 	const path = relative(root, file).split(sep).join('/');
 	return [renderer.include]
@@ -67,6 +66,22 @@ export function handles(renderer: Renderer, file: string, root: string): boolean
 		);
 }
 
+/**
+ * The renderers that handle a file. `include` is about the project's own files, so a dependency's
+ * file that none includes is handled by its extension.
+ */
+export function renderersOf(file: string, renderers: Renderer[], root: string): Renderer[] {
+	const able = renderers.filter((renderer) =>
+		renderer.extensions.some((extension) => file.endsWith(extension)),
+	);
+	const included = able.filter((renderer) => includes(renderer, file, root));
+	if (included.length) return included;
+	const path = relative(root, file);
+	const parts = path.split(sep);
+	const dependency = isAbsolute(path) || parts[0] === '..' || parts.includes('node_modules');
+	return dependency ? able : [];
+}
+
 /** The renderer for an imported component. Throws when there is not exactly one. */
 export function rendererFor(
 	path: string,
@@ -74,8 +89,11 @@ export function rendererFor(
 	renderers: Renderer[],
 	root: string,
 ): Renderer {
-	const file = path.startsWith('.') ? resolve(dirname(filename), path) : path;
-	const found = renderers.filter((renderer) => handles(renderer, file, root));
+	const file =
+		path.startsWith('.') || isAbsolute(path)
+			? resolve(dirname(filename), path)
+			: join(root, 'node_modules', path);
+	const found = renderersOf(file, renderers, root);
 	if (found.length === 1) return found[0];
 	if (found.length)
 		throw new Error(
@@ -112,26 +130,40 @@ const ownDirectory = fileURLToPath(
 	new URL(fromSource ? '../../xph-islands/src/' : './islands/', import.meta.url),
 );
 
-/** Rolldown plugins that compile and load the islands of a project. */
-export async function islandPlugins(config: Config, root: string): Promise<Plugin[]> {
+/**
+ * Rolldown plugins that compile and load the islands of a project. `root` is a real path, as the
+ * bundler's are. Files that compilers read besides the bundle's modules are added to `inputs`.
+ */
+export async function islandPlugins(
+	config: Config,
+	root: string,
+	inputs: Set<string>,
+): Promise<Plugin[]> {
 	const renderers = config.renderers ?? [];
 	if (!renderers.length) return [];
 	const project = join(root, 'package.json');
-	const require = createRequire(project);
+	// As `import` in the project resolves; `require.resolve` would miss ES module packages.
+	const resolver = new ResolverFactory({
+		conditionNames: ['node', 'import', 'module-sync', 'default'],
+		extensions: ['.js', '.json', '.node'],
+		mainFields: ['main'],
+	});
+	const resolveInProject = (specifier: string) => {
+		const { path, error } = resolver.sync(root, specifier);
+		if (path) return path;
+		throw new Error(
+			error?.startsWith('Cannot find module')
+				? `Cannot find "${specifier}". Install it in your project.`
+				: `Cannot resolve "${specifier}": ${error}`,
+		);
+	};
 	/** A module a renderer names: one of xph's own, or one the project can import. */
 	const moduleFile = (specifier: string) =>
 		specifier.startsWith('xph/')
 			? join(ownDirectory, specifier.slice('xph/'.length) + extension)
-			: require.resolve(specifier);
-	const importFromProject = async (specifier: string) => {
-		let file;
-		try {
-			file = require.resolve(specifier);
-		} catch (cause) {
-			throw new Error(`Cannot find "${specifier}". Install it in your project.`, { cause });
-		}
-		return import(pathToFileURL(file).href);
-	};
+			: resolveInProject(specifier);
+	const importFromProject = async (specifier: string) =>
+		import(pathToFileURL(resolveInProject(specifier)).href);
 	const compilers: Plugin[] = [];
 	for (const renderer of renderers) {
 		if (!renderer.compiler) continue;
@@ -142,8 +174,10 @@ export async function islandPlugins(config: Config, root: string): Promise<Plugi
 			...(await compiler.default({
 				root,
 				options: renderer.options ?? {},
-				handles: (file) => handles(renderer, file, root),
+				// Of several, the first: each file is compiled once.
+				handles: (file) => renderersOf(file, renderers, root)[0] === renderer,
 				importFromProject,
+				watch: (file) => void inputs.add(resolve(file)),
 			})),
 		);
 	}

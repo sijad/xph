@@ -308,7 +308,7 @@ async function buildProject(
 							if (entry) return { code: entry.content, moduleType: 'ts' };
 						},
 					},
-					...(await islandPlugins(config, root)),
+					...(await islandPlugins(config, realRoot, browserInputs)),
 					cssPlugin(browserInputs),
 				],
 				write: false,

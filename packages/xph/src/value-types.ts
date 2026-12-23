@@ -294,17 +294,12 @@ export function typeModel(language: string): TypeModel {
 		if (
 			checker.isArrayType(type) ||
 			(type.getSymbol()?.name === 'ReadonlyArray' && f & ts.TypeFlags.Object)
-		)
-			return {
-				k: 'vec',
-				of: typeOf(
-					checker,
-					checker.getTypeArguments(type as ts.TypeReference)[0],
-					hint + 'Item',
-					options,
-					next,
-				),
-			};
+		) {
+			const item = checker.getTypeArguments(type as ts.TypeReference)[0];
+			// The type of `[]`: any item type will do, as there are no items.
+			if (item.flags & ts.TypeFlags.Never) return { k: 'vec', of: { k: 'unit' } };
+			return { k: 'vec', of: typeOf(checker, item, hint + 'Item', options, next) };
+		}
 		if (checker.isTupleType(type))
 			throw new UnsupportedType(`Tuples are unsupported by the ${language} target.`);
 		if (f & ts.TypeFlags.Object || type.isIntersectionType()) {

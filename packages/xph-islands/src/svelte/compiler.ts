@@ -10,7 +10,9 @@ const MODULE = /\.svelte\.[jt]s$/;
 
 /** Compiles `.svelte` files with the project's own Svelte. */
 const compiler: IslandCompiler = async ({ root, handles, importFromProject }) => {
-	const svelte: typeof SvelteCompiler = await importFromProject('svelte/compiler');
+	const module = await importFromProject('svelte/compiler');
+	// Node may give the CommonJS build only a default export.
+	const svelte: typeof SvelteCompiler = module.default ?? module;
 	const styles = new Map<string, string>();
 	return [
 		{

@@ -434,6 +434,8 @@ export class RustExpressions extends Expressions {
 	}
 
 	private arrayLiteral(n: ts.ArrayLiteralExpression, rt: Extract<RT, { k: 'vec' }>): string {
+		// Rust cannot infer the item type of an empty `vec![]` everywhere.
+		if (!n.elements.length) return `Vec::<${this.types.code(rt.of)}>::new()`;
 		return `vec![${n.elements
 			.map((element) => {
 				if (ts.isSpreadElement(element) || ts.isOmittedExpression(element))
