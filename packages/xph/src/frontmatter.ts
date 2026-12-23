@@ -242,8 +242,7 @@ async function analyzeImport(
 		fm.cssImports.push(path);
 	} else if (!typeOnly && (await analyzeIsland(ctx, fm, n, path, uses))) {
 		// A component used only in a type is checked, but not run.
-		const names = importedNames(n);
-		if (names.some((name) => uses.type(name) && !fm.islands.has(name))) declare(n.getText(sf), n);
+		declareTypes(fm, n, sf, (name) => uses.type(name) && !fm.islands.has(name));
 		return;
 	} else {
 		const bindings = clause?.namedBindings;
@@ -280,10 +279,13 @@ function bindingUses(source: string, ast: TemplateRoot, sf: ts.SourceFile): Bind
 	const types = new Set<string>();
 	const visit = (node: ts.Node, names: Set<string>) => {
 		if (ts.isImportDeclaration(node)) return;
+		const property = propertyName(node);
 		if (ts.isIdentifier(node)) names.add(node.text);
 		const isType =
 			ts.isTypeNode(node) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node);
-		ts.forEachChild(node, (child) => visit(child, isType ? types : names));
+		ts.forEachChild(node, (child) => {
+			if (child !== property) visit(child, isType ? types : names);
+		});
 	};
 	for (const statement of sf.statements) visit(statement, values);
 	const expressions: string[] = [];
@@ -296,27 +298,77 @@ function bindingUses(source: string, ast: TemplateRoot, sf: ts.SourceFile): Bind
 		templateChildren(node).forEach(collect);
 	};
 	collect(ast);
-	const code = expressions.join('\n');
+	// Tags are not values.
+	const code = expressions.join('\n').replace(/<\/?[\w$.]+/g, '<');
 	return {
-		value: (name) =>
-			values.has(name) ||
-			new RegExp(`(?<![\\w$]|(?<!\\.\\.)\\.)${name.replaceAll('$', '\\$')}(?![\\w$])`).test(
-				// Tags are not values.
-				code.replace(/<\/?[\w$.]+/g, '<'),
-			),
+		value(name) {
+			if (values.has(name)) return true;
+			const text = name.replaceAll('$', '\\$');
+			// Nor are the names in `a.name` and `{ name: 1 }`.
+			const key = `(?<=[{,]\\s*)${text}\\s*:`;
+			return new RegExp(`(?<![\\w$]|(?<!\\.\\.)\\.)(?!${key})${text}(?![\\w$])`).test(code);
+		},
 		type: (name) => types.has(name),
 	};
 }
 
-/** The names an import binds, but for type-only ones and a namespace. */
-function importedNames(n: ts.ImportDeclaration): string[] {
+/** The identifier in a node that names a property, and so refers to no binding. */
+function propertyName(node: ts.Node): ts.Node | undefined {
+	if (ts.isQualifiedName(node)) return node.right;
+	if (ts.isBindingElement(node))
+		return node.propertyName && ts.isIdentifier(node.propertyName) ? node.propertyName : undefined;
+	if (
+		ts.isPropertyAssignment(node) ||
+		ts.isPropertyAccessExpression(node) ||
+		ts.isMethodDeclaration(node) ||
+		ts.isPropertySignatureDeclaration(node) ||
+		ts.isMethodSignatureDeclaration(node)
+	)
+		return ts.isIdentifier(node.name) ? node.name : undefined;
+}
+
+/** Declare the bindings of an import that `wanted` picks, for use in types only. */
+function declareTypes(
+	fm: Frontmatter,
+	n: ts.ImportDeclaration,
+	sf: ts.SourceFile,
+	wanted: (name: string) => boolean,
+) {
 	const { name, namedBindings } = n.importClause ?? {};
-	return [
-		...(name ? [name.text] : []),
-		...(namedBindings && ts.isNamedImports(namedBindings)
-			? namedBindings.elements.filter((b) => !b.isTypeOnly).map((b) => b.name.text)
-			: []),
-	];
+	const copy = (from: ts.Node, to: ts.Node = from) => {
+		const [start, end] = [from.getStart(sf), to.end];
+		const generatedStart = fm.prefix.length;
+		fm.prefix += sf.text.slice(start, end);
+		fm.prefixMappings.push({
+			generatedStart,
+			generatedEnd: fm.prefix.length,
+			sourceStart: fm.start + start,
+			sourceEnd: fm.start + end,
+		});
+	};
+	const statement = (bindings: () => void) => {
+		fm.prefix += 'import type ';
+		bindings();
+		fm.prefix += ' from ';
+		copy(n.moduleSpecifier);
+		fm.prefix += ';\n';
+	};
+	if (name && wanted(name.text)) statement(() => copy(name));
+	if (!namedBindings) return;
+	if (ts.isNamespaceImport(namedBindings)) {
+		if (wanted(namedBindings.name.text)) statement(() => copy(namedBindings));
+		return;
+	}
+	const named = namedBindings.elements.filter((binding) => wanted(binding.name.text));
+	if (named.length)
+		statement(() => {
+			fm.prefix += '{ ';
+			for (const binding of named) {
+				copy(binding.propertyName ?? binding.name, binding.name);
+				fm.prefix += ', ';
+			}
+			fm.prefix += '}';
+		});
 }
 
 /**

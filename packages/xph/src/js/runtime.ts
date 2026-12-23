@@ -54,43 +54,66 @@ function classList(value: unknown): string {
 const isObject = (value: unknown): value is Data =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** Whether a value has a shape, to choose between a union's alternatives. */
-function fits(shape: Shape, value: unknown): boolean {
-	if (shape === 's') return typeof value === 'string';
-	if (shape === 'n') return typeof value === 'number';
-	if (shape === 'b') return typeof value === 'boolean';
-	if (shape === 'v') return ['string', 'number', 'boolean'].includes(typeof value);
-	if (shape === 'z') return value == null;
+/**
+ * How many fields of a value its shape declares, at any depth, or -1 when the value does not have
+ * the shape. A union takes the alternative that declares the most, so that no field is lost to a
+ * smaller one.
+ */
+function fit(shape: Shape, value: unknown): number {
+	const when = (matches: boolean) => (matches ? 0 : -1);
+	const sum = (counts: number[]) =>
+		counts.includes(-1) ? -1 : counts.reduce((all, count) => all + count, 0);
+	if (shape === 's') return when(typeof value === 'string');
+	if (shape === 'n') return when(typeof value === 'number');
+	if (shape === 'b') return when(typeof value === 'boolean');
+	if (shape === 'v') return when(['string', 'number', 'boolean'].includes(typeof value));
+	if (shape === 'z') return when(value == null);
+	const field = (of: Shape, item: unknown) => {
+		const count = fit(of, item);
+		return count < 0 ? -1 : count + 1;
+	};
 	switch (shape[0]) {
 		case 'e':
-			return shape[1].includes(value as string);
+			return when(shape[1].includes(value as string));
 		case 'o':
-			return value == null || fits(shape[1], value);
+			return value == null ? 0 : fit(shape[1], value);
 		case 'a':
-			return Array.isArray(value) && value.every((item) => fits(shape[1], item));
+			return Array.isArray(value) ? sum(value.map((item) => fit(shape[1], item))) : -1;
 		case 'm':
-			return isObject(value) && Object.values(value).every((item) => fits(shape[1], item));
+			return isObject(value) ? sum(Object.values(value).map((item) => field(shape[1], item))) : -1;
 		case 'r': {
+			if (!isObject(value)) return -1;
 			const [, fields, extra] = shape;
-			return (
-				isObject(value) &&
-				fields.every(([key, of, omit]) => {
-					const item = Object.hasOwn(value, key) ? value[key] : undefined;
-					return (omit && item == null) || fits(of, item);
-				}) &&
-				(!extra ||
-					Object.entries(value).every(
-						([key, item]) => fields.some((field) => field[0] === key) || fits(extra, item),
-					))
-			);
+			const counts = fields.map(([key, of, omit]) => {
+				const has = Object.hasOwn(value, key);
+				const item = has ? value[key] : undefined;
+				if (omit && item == null) return 0;
+				return has ? field(of, item) : fit(of, item);
+			});
+			if (extra)
+				for (const [key, item] of Object.entries(value))
+					if (!fields.some((declared) => declared[0] === key)) counts.push(field(extra, item));
+			return sum(counts);
 		}
 		case 'u':
-			return shape[2].some(([tag, of]) =>
-				tag === null
-					? fits(of, value)
-					: isObject(value) && value[shape[1]!] === tag && fits(of, value),
+			return Math.max(
+				-1,
+				...shape[2].map(([tag, of]) =>
+					tag === null || (isObject(value) && value[shape[1]!] === tag) ? fit(of, value) : -1,
+				),
 			);
 	}
+}
+
+/** The alternative of an untagged union that declares the most of a value; the first of equals. */
+function bestFit<T extends [unknown, Shape]>(variants: T[], value: unknown): T | undefined {
+	let found: T | undefined;
+	let most = -1;
+	for (const variant of variants) {
+		const count = fit(variant[1], value);
+		if (count > most) [found, most] = [variant, count];
+	}
+	return found;
 }
 
 /** The part of a value that its shape declares: nothing else may reach the browser. */
@@ -127,9 +150,10 @@ function pick(shape: Shape, value: unknown): unknown {
 		}
 		case 'u': {
 			const [, tag, variants] = shape;
-			const found = variants.find(([name, of]) =>
-				tag === null ? fits(of, value) : isObject(value) && value[tag] === name,
-			);
+			const found =
+				tag === null
+					? bestFit(variants, value)
+					: variants.find(([name]) => isObject(value) && value[tag] === name);
 			if (!found) throw mismatch();
 			const picked = pick(found[1], value);
 			return tag === null ? picked : { [tag]: found[0], ...(picked as Data) };

@@ -17,6 +17,7 @@ export const js: TargetBackend<JsExpressions, JsLowering> = {
 		docs: 'js',
 	},
 	serverBlock: jsServerBlock,
+	sharesScripts: true,
 	defaultOutDir: 'views',
 	createExpressions: (...args) => new JsExpressions(...args),
 	createLowering: (...args) => new JsLowering(...args),

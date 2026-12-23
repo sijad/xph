@@ -98,6 +98,9 @@ export interface TargetBackend<E extends Expressions = Expressions, L extends Lo
 	/** The generated code of a compiled component, compared to reuse cached checks. */
 	output(result: CompileResult): string;
 
+	/** The app's own server can import the project's scripts, also those that islands use. */
+	readonly sharesScripts?: true;
+
 	/** Validate generated code with the language's own tools, if it has a check beyond compiling. */
 	readonly check?: {
 		/** One component, as the editor shows it. */

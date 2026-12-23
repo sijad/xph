@@ -157,39 +157,57 @@ function numberText(int|float $value): string {
   return ($negative ? '-' : '') . $mantissa . 'e' . ($exponent >= 0 ? '+' : '') . $exponent;
 }
 
-/** @internal Whether a value has a shape, to choose between a union's alternatives. */
-function fitsShape(string|array $shape, mixed $value): bool {
+/**
+ * @internal How many fields of a value its shape declares, at any depth, or -1 when the value does
+ * not have the shape. A union takes the alternative that declares the most, so that no field is
+ * lost to a smaller one.
+ */
+function fitShape(string|array $shape, mixed $value): int {
   if ($value === Undefined::value()) $value = null;
   $object = is_array($value) && ($value === [] || !array_is_list($value));
+  $total = 0;
   switch (is_string($shape) ? $shape : $shape[0]) {
-    case 's': return is_string($value);
-    case 'n': return is_int($value) || is_float($value);
-    case 'b': return is_bool($value);
-    case 'v': return is_scalar($value);
-    case 'z': return $value === null;
-    case 'e': return in_array($value, $shape[1], true);
-    case 'o': return $value === null || fitsShape($shape[1], $value);
+    case 's': return is_string($value) ? 0 : -1;
+    case 'n': return is_int($value) || is_float($value) ? 0 : -1;
+    case 'b': return is_bool($value) ? 0 : -1;
+    case 'v': return is_scalar($value) ? 0 : -1;
+    case 'z': return $value === null ? 0 : -1;
+    case 'e': return in_array($value, $shape[1], true) ? 0 : -1;
+    case 'o': return $value === null ? 0 : fitShape($shape[1], $value);
     case 'a':
     case 'm':
-      if ($shape[0] === 'a' ? !is_array($value) || !array_is_list($value) : !$object) return false;
-      foreach ($value as $item) if (!fitsShape($shape[1], $item)) return false;
-      return true;
+      if ($shape[0] === 'a' ? !is_array($value) || !array_is_list($value) : !$object) return -1;
+      foreach ($value as $item) {
+        $count = fitShape($shape[1], $item);
+        if ($count < 0) return -1;
+        $total += $count + ($shape[0] === 'm' ? 1 : 0);
+      }
+      return $total;
     case 'r':
-      if (!$object) return false;
+      if (!$object) return -1;
       foreach ($shape[1] as [$key, $of, $omit]) {
+        $has = array_key_exists($key, $value);
         $item = $value[$key] ?? null;
-        if (!($omit && ($item === null || $item === Undefined::value())) && !fitsShape($of, $item)) return false;
         unset($value[$key]);
+        if ($omit && ($item === null || $item === Undefined::value())) continue;
+        $count = fitShape($of, $item);
+        if ($count < 0) return -1;
+        $total += $count + ($has ? 1 : 0);
       }
-      if ($shape[2] !== null) foreach ($value as $item) if (!fitsShape($shape[2], $item)) return false;
-      return true;
+      if ($shape[2] !== null) foreach ($value as $item) {
+        $count = fitShape($shape[2], $item);
+        if ($count < 0) return -1;
+        $total += $count + 1;
+      }
+      return $total;
     case 'u':
+      $most = -1;
       foreach ($shape[2] as [$tag, $of]) {
-        if (($tag === null || ($object && ($value[$shape[1]] ?? null) === $tag)) && fitsShape($of, $value)) return true;
+        if ($tag === null || ($object && ($value[$shape[1]] ?? null) === $tag)) $most = max($most, fitShape($of, $value));
       }
-      return false;
+      return $most;
   }
-  return false;
+  return -1;
 }
 
 /**
@@ -212,14 +230,18 @@ function publicJson(string|array $shape, mixed $value): string {
   }
   if ($kind === 'o') return publicJson($shape[1], $value);
   if ($kind === 'u') {
+    $best = null;
+    $most = -1;
     foreach ($shape[2] as [$tag, $of]) {
       if ($tag === null) {
-        if (fitsShape($of, $value)) return publicJson($of, $value);
+        $count = fitShape($of, $value);
+        if ($count > $most) [$best, $most] = [$of, $count];
       } elseif (is_array($value) && ($value[$shape[1]] ?? null) === $tag) {
         $fields = substr(publicJson($of, $value), 1);
         return '{' . $text($shape[1]) . ':' . $text($tag) . ($fields === '}' ? '' : ',') . $fields;
       }
     }
+    if ($best !== null) return publicJson($best, $value);
     throw new \InvalidArgumentException($mismatch);
   }
   if (!is_array($value)) throw new \InvalidArgumentException($mismatch);

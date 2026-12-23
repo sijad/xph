@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { Features, transform } from 'lightningcss';
-import postcss, { type AcceptedPlugin, type Root } from 'postcss';
+import postcss, { type AcceptedPlugin, type AtRule, type ChildNode, type Root } from 'postcss';
 import postcssImport from 'postcss-import';
 import loadPostcssConfig from 'postcss-load-config';
 import type { OutputChunk, Plugin, RolldownOutput } from 'rolldown';
@@ -140,13 +140,47 @@ export async function bundleCSSFile(
 	return runPostCSS(await readCSS(file, inputs), file, [inlineImports(inputs)], plugins);
 }
 
+/** Whether a stylesheet is on another server, and so stays an `@import`. */
+export const isRemote = (specifier: string) => /^(?:[a-z][a-z\d+.-]*:)?\/\//i.test(specifier);
+
+/** A stylesheet that only imports a remote one. */
+export const remoteCSS = (url: string): Root =>
+	postcss.root().append({ name: 'import', params: JSON.stringify(url) });
+
+/** The layer that an `@import` puts its stylesheet in, or an empty string. */
+const importLayer = ({ params }: AtRule) =>
+	/^(?:url\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\s*\)|"[^"]*"|'[^']*')\s*layer\(([^)]*)\)/i.exec(
+		params,
+	)?.[1] ?? '';
+
 /** One stylesheet of several, which are left as they are. */
 export function joinCSS(sheets: Root[]): Root {
 	const root = postcss.root();
 	for (const sheet of sheets) root.append(sheet.clone().nodes);
 	dropRepeated(root);
-	// Remote imports are only valid before every rule.
-	root.prepend(root.nodes.filter((n) => n.type === 'atrule' && n.name === 'import'));
+	// Remote imports are only valid before every rule but `@layer` statements, and those only before
+	// the first import. The first mention of a layer decides its place, so the layers mentioned
+	// before the last import are declared up front, in order.
+	const imports: ChildNode[] = [];
+	const layers = new Set<string>();
+	let declared: string[] = [];
+	let statements: ChildNode[] = [];
+	const hoisted: ChildNode[] = [];
+	for (const node of root.nodes) {
+		if (node.type !== 'atrule') continue;
+		const name = node.name.toLowerCase();
+		const mentions = name === 'layer' ? node.params : name === 'import' ? importLayer(node) : '';
+		if (name === 'import') {
+			imports.push(node);
+			declared = [...layers];
+			hoisted.push(...statements);
+			statements = [];
+		} else if (name === 'layer' && !node.nodes) statements.push(node);
+		for (const layer of mentions.split(',')) if (layer.trim()) layers.add(layer.trim());
+	}
+	for (const node of hoisted) node.remove();
+	root.prepend(imports);
+	if (declared.length) root.prepend({ name: 'layer', params: declared.join(', ') });
 	return root;
 }
 

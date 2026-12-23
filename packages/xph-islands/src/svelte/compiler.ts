@@ -37,7 +37,13 @@ const compiler: IslandCompiler = async ({ root, dev, handles, importFromProject 
 			},
 			transform(source, id) {
 				if (MODULE.test(id)) {
-					const code = id.endsWith('.ts') ? transformSync(id, source, { lang: 'ts' }).code : source;
+					let code = source;
+					if (id.endsWith('.ts')) {
+						const result = transformSync(id, source, { lang: 'ts' });
+						if (result.errors.length)
+							throw new Error(result.errors.map((e) => e.message).join('\n'));
+						({ code } = result);
+					}
 					const { js } = svelte.compileModule(code, {
 						filename: id,
 						generate: 'client',

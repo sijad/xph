@@ -10,9 +10,11 @@ import {
 	bundleInputs,
 	cssPlugin,
 	errorInputs,
+	isRemote,
 	joinCSS,
 	loadPostCSS,
 	minifyCSS,
+	remoteCSS,
 	resolveCSS,
 	runPostCSS,
 	type PostCSS,
@@ -106,7 +108,11 @@ export class Assets {
 			const sheets: Root[] = [];
 			// Each by itself, as in Astro.
 			for (const path of fm.cssImports)
-				sheets.push(await bundleCSSFile(resolveCSS(path, directory), inputs, plugins));
+				sheets.push(
+					isRemote(path)
+						? remoteCSS(path)
+						: await bundleCSSFile(resolveCSS(path, directory), inputs, plugins),
+				);
 			// Minify after PostCSS so plugin output is minified too.
 			const content = minifyCSS(joinCSS(sheets), ctx.filename + '.css');
 			ctx.result.assets.push({

@@ -185,9 +185,10 @@ it('sends only declared data', async () => {
 		'src/Page.xph': `---
 import Clock from './Clock.vue';
 type Item = { a: string } | { b: string; c?: { d: number } };
-export interface Props { user: { name: string }; items: Item[] }
+type Overlap = { a?: string; b: string } | { b: string; c: string } | { b: string; e: { f?: number } } | { b: string; e: { g: number } };
+export interface Props { user: { name: string }; items: Item[]; overlaps?: Overlap[] }
 ---
-<Clock publicClientData={{ user: props.user, items: props.items }} />`,
+<Clock publicClientData={{ user: props.user, items: props.items, overlaps: props.overlaps }} />`,
 	});
 	const config = { root, renderers: [vue()] };
 	const js = await build({ ...config, target: 'js', outDir: 'js' });
@@ -216,6 +217,21 @@ try { console.log(await page.render(JSON.parse(text))); } catch (e) { while (e.c
 		'props="{&quot;user&quot;:{&quot;name&quot;:&quot;Ann&quot;},&quot;items&quot;:[{&quot;a&quot;:&quot;A&quot;},{&quot;b&quot;:&quot;B&quot;,&quot;c&quot;:{&quot;d&quot;:1}}]}"',
 	);
 	expect(second).toBe(first);
+	// Of alternatives that all fit, the one that declares the most.
+	const overlaps = [
+		{ b: 'B', c: 'C' },
+		{ a: 'A', b: 'B' },
+		{ b: 'B', e: { g: 1 } },
+		{ b: 'B', e: { f: 1 } },
+	];
+	for (const output of run({
+		user: { name: 'Ann' },
+		items: [],
+		overlaps: overlaps.map((item) => ({ ...item, secret })),
+	}))
+		expect(output).toContain(
+			`&quot;overlaps&quot;:${JSON.stringify(overlaps).replaceAll('"', '&quot;')}}`,
+		);
 	// Data that no declared alternative describes is an error, not a guess.
 	for (const output of run({ user: { name: 'Ann' }, items: [{ secret }] })) {
 		expect(output).toMatch(/^error /);
@@ -398,6 +414,114 @@ describe('island files', () => {
 		expect(linked.build).toBe(direct.build);
 	});
 
+	const typed = `export interface TProps { count: number }
+export const title = 'title';
+export const A = () => <i>a</i>;
+export default function T({ count }: TProps) { return <b>{count}</b>; }`;
+	it.each([
+		['with a type', "import T, { TProps } from './T.tsx';\nconst d: TProps = { count: 1 };"],
+		[
+			'with an inline type',
+			"import T, { type TProps } from './T.tsx';\nconst d: TProps = { count: 1 };",
+		],
+		[
+			'with a renamed type',
+			"import T, { TProps as P } from './T.tsx';\nconst d: P = { count: 1 };",
+		],
+		['with a namespace', "import T, * as N from './T.tsx';\nconst d: N.TProps = { count: 1 };"],
+	])('imports an island %s', async (_, imports) => {
+		const root = await project({
+			'src/T.tsx': typed,
+			'src/Page.xph': page(imports, '<T publicClientData={d} />'),
+		});
+		const of = () => build({ target: 'js', root, renderers: [react()] });
+		expect(errors(await of())).toEqual([]);
+		await writeFile(
+			join(root, 'src/Page.xph'),
+			page(imports.replace('count: 1', "count: '1'"), '<T publicClientData={d} />'),
+		);
+		expect(errors(await of()).join()).toContain("Type 'string' is not assignable");
+	});
+
+	it('reports a type that an island does not export where it is imported', async () => {
+		const source = page(
+			"import T, { type Missing } from './T.tsx';\nconst d: Missing = { count: 1 };",
+			'<T publicClientData={{ count: 1 }} />',
+		);
+		const root = await project({ 'src/T.tsx': typed, 'src/Page.xph': source });
+		const { diagnostics } = await build({ target: 'js', root, renderers: [react()] });
+		const found = diagnostics.find((d) => d.message.includes('no exported member'))!;
+		expect(source.slice(found.start, found.end)).toBe('Missing');
+	});
+
+	it('tells the use of an imported value from a property of the same name', async () => {
+		const of = async (frontmatter: string, template: string) => {
+			const root = await project({
+				'src/T.tsx': typed,
+				'src/Page.xph': page(`import { A, title } from './T.tsx';\n${frontmatter}`, template),
+			});
+			return errors(await build({ target: 'js', root, renderers: [react()] }));
+		};
+		expect(await of("const meta = { title: 'x' };", '<A /><p>{meta.title}</p>')).toEqual([]);
+		expect(await of('', "<A /><p style={{ color: 'red', title: 'x' }} />")).not.toContain(
+			'Import islands separately from values that the frontmatter uses.',
+		);
+		for (const [frontmatter, template] of [
+			['const meta = { title };', '<A /><p>{meta.title}</p>'],
+			['const meta = { a: title };', '<A /><p>{meta.a}</p>'],
+			['', '<A /><p>{title}</p>'],
+			['', "<A /><p>{1 > 0 ? title : 'b'}</p>"],
+		])
+			expect(await of(frontmatter, template)).toContain(
+				'Import islands separately from values that the frontmatter uses.',
+			);
+	});
+
+	it('tells a package from a folder of the same name', async () => {
+		const root = await project({
+			'app/package.json': '{"type":"module"}',
+			'app/node_modules/ui/package.json': '{"name":"ui"}',
+			'app/node_modules/ui/Button.vue': '<template><i>from a package</i></template>',
+			'app/src/ui/Button.vue': '<template><i>from the project</i></template>',
+			'app/src/Page.xph': page(
+				"import Own from './ui/Button.vue';\nimport Other from 'ui/Button.vue';",
+				'<Own /><Other />',
+			),
+		});
+		await symlink(resolve('node_modules/vue'), join(root, 'app/node_modules/vue'), 'junction');
+		const config = { target: 'js' as const, root: join(root, 'app'), renderers: [vue()] };
+		const result = await build(config);
+		expect(errors(result)).toEqual([]);
+		expect(scripts(result)).toContain('from a package');
+		expect(scripts(result)).toContain('from the project');
+		const { html } = await renderComponent(config, 'Page', { props: {} });
+		expect(html).toContain('"ui/Button.vue"');
+		expect(html).toContain('"npm:ui/Button.vue"');
+	});
+
+	it.each(['jsx', 'tsx'])('rejects <script lang="%s"> in Vue components', async (lang) => {
+		const root = await project({
+			'src/Clock.vue': `<script lang="${lang}">export default { render() { return <b>hi</b>; } }</script>`,
+			'src/Page.xph': page("import Clock from './Clock.vue';", '<Clock />'),
+		});
+		const result = await build({ target: 'js', root, renderers: [react(), vue()] });
+		expect(errors(result).join()).toContain(
+			`<script lang="${lang}"> is unsupported in Vue islands.`,
+		);
+	});
+
+	it('reports syntax errors in `.svelte.ts` files', async () => {
+		const root = await project({
+			'src/bad.svelte.ts': 'export let x: number = = 2;',
+			'src/Bad.svelte':
+				'<script lang="ts">import { x } from \'./bad.svelte.ts\';</script><i>{x}</i>',
+			'src/Page.xph': page("import Bad from './Bad.svelte';", '<Bad />'),
+		});
+		const message = errors(await build({ target: 'js', root, renderers: [svelte()] })).join();
+		expect(message).toContain('bad.svelte.ts');
+		expect(message).not.toContain('MISSING_EXPORT');
+	});
+
 	it('loads the compiler of an ES module package', async () => {
 		const root = await project({
 			'app/package.json': '{"type":"module"}',
@@ -548,6 +672,48 @@ return { text: both + plain };
 		previous = next;
 	}
 });
+
+it("reloads when the app's own server imports what an island uses", async () => {
+	const root = await project({
+		'server.ts':
+			"import { direct } from './src/direct.js';\nimport { nested } from './src/between';\nimport { alias } from '@/alias';\nimport type { Own } from './src/own.ts';",
+		'own.test.ts': "import { own } from './src/own.ts';",
+		'src/direct.ts': "export const direct = 'direct';",
+		'src/nested.ts': "export const nested = 'nested';",
+		'src/between.ts': "export { nested } from './nested.ts';",
+		'src/alias.ts': "export const alias = 'alias';",
+		'src/own.ts': "export type Own = string;\nexport const own = 'own';",
+		'src/Label.tsx': `import { direct } from './direct.ts';
+import { nested } from './between.ts';
+import { alias } from './alias.ts';
+import { own } from './own.ts';
+export default () => <b>{direct}{nested}{alias}{own}</b>;`,
+		'src/Page.xph': "---\nimport Label from './Label.tsx';\n---\n<Label />",
+	});
+	const updates = async (target: 'js' | 'php') => {
+		const rebuild = createBuilder({ target, root, renderers: [react()], outDir: `out-${target}` });
+		let previous = await rebuild({ check: false });
+		expect(errors(previous)).toEqual([]);
+		const found: Record<string, string> = {};
+		for (const name of ['direct', 'nested', 'alias', 'own']) {
+			const file = join(root, `src/${name}.ts`);
+			await writeFile(file, `export type Own = string;\nexport const ${name} = '${target}';`);
+			const next = await rebuild({ check: false, changed: [file] });
+			expect(errors(next)).toEqual([]);
+			found[name] = updateOf(previous, next, [file]);
+			previous = next;
+		}
+		return found;
+	};
+	expect(await updates('js')).toEqual({
+		direct: 'reload',
+		nested: 'reload',
+		alias: 'reload',
+		own: 'islands',
+	});
+	// A server in another language cannot import them.
+	expect(new Set(Object.values(await updates('php')))).toEqual(new Set(['islands']));
+}, 30_000);
 
 it('keeps the files of frameworks in development, and gives undone edits new ones', async () => {
 	const preactIsland = (extra: string, use: string) =>

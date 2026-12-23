@@ -10,6 +10,7 @@ import {
 	type BuildResult,
 	type Contract,
 	analyzePHP,
+	updateOf as updateOfXph,
 } from 'xph';
 import { definition } from './metadata.js';
 import { editor } from './editor.js';
@@ -26,7 +27,20 @@ export interface Options extends BuildOptions {
 }
 export interface Result extends BuildResult {
 	signatures: Record<string, string>;
+	/** Whether the output is a theme, and not a set of blocks. */
+	theme?: boolean;
 }
+
+/** How open pages pick up a rebuild; see `updateOf` in xph. */
+export function updateOf(before: Result | undefined, after: Result, changed: string[]) {
+	// Block registrations are part of the page too.
+	if (!before || JSON.stringify(before.signatures) !== JSON.stringify(after.signatures))
+		return 'reload';
+	const update = updateOfXph(before, after, changed);
+	// A block's page loads its islands through `view.js`, whose URL stays the same.
+	return update === 'islands' && !after.theme ? 'reload' : update;
+}
+
 const hash = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 12);
 const json = (value: unknown) => JSON.stringify(value, null, 2) + '\n';
 
@@ -80,6 +94,7 @@ async function buildProject(
 		(stats) => stats.isDirectory(),
 		() => false,
 	);
+	result.theme = theme;
 	const id = (file: string) =>
 		relative(src, file)
 			.split(sep)

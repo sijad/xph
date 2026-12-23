@@ -103,9 +103,12 @@ export function rendererFor(
 	throw new Error(`No renderer handles ${path}.`);
 }
 
-/** The island's name: its path from srcDir, and its export unless that is the default one. */
+/**
+ * The island's name: its path from srcDir, or `npm:` and what it is imported as from a package,
+ * and its export unless that is the default one.
+ */
 export function islandName(path: string, exported: string, scopeId: string): string {
-	const file = path.startsWith('.') ? posix.join(posix.dirname(scopeId), path) : path;
+	const file = path.startsWith('.') ? posix.join(posix.dirname(scopeId), path) : `npm:${path}`;
 	return exported === 'default' ? file : `${file}#${exported}`;
 }
 

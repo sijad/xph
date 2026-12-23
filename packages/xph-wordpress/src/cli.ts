@@ -3,21 +3,10 @@ import { writeFile } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { createLogger, dev, inside } from './dev.js';
-import {
-	diagnosticLocation,
-	findConfig,
-	jsonReport,
-	loadConfig,
-	updateOf,
-	type Diagnostic,
-} from 'xph';
-import { build, createBuilder, type Result } from './build.js';
+import { diagnosticLocation, findConfig, jsonReport, loadConfig, type Diagnostic } from 'xph';
+import { build, createBuilder, updateOf, type Result } from './build.js';
 
 const logger = createLogger('xph-wordpress');
-
-/** Block registrations are part of the page too. */
-const sameBlocks = (before: Result, after: Result) =>
-	JSON.stringify(before.signatures) === JSON.stringify(after.signatures);
 
 async function main() {
 	const [command = 'build', ...args] = process.argv.slice(2);
@@ -114,7 +103,7 @@ async function main() {
 			if (!changed.length) logger.info(`built ${summary(result, started)}`);
 			const before = previous;
 			previous = result;
-			return before && sameBlocks(before, result) ? updateOf(before, result, changed) : 'reload';
+			return updateOf(before, result, changed);
 		},
 		async onError(message) {
 			// The block editor preview polls dev.json for errors.

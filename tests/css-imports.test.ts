@@ -135,3 +135,38 @@ it('keeps the last copy of a repeated import, and remote imports first', async (
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+it('keeps remote stylesheets that frontmatter imports, and the order of layers', async () => {
+	const root = await mkdtemp(join(tmpdir(), 'xph-css-remote-'));
+	try {
+		await writeFile(
+			join(root, 'layers.css'),
+			'@layer reset, base; @import url("https://x.test/y.css") layer(base); @layer reset { a { color: red } }',
+		);
+		await writeFile(join(root, 'first.css'), '@layer first { a { color: blue } }');
+		const css = async (...imports: string[]) => {
+			const compiled = await compile(
+				`---\n${imports.map((path) => `import '${path}';`).join('\n')}\n---\n<p>Hello</p>`,
+				{ filename: join(root, 'Page.xph') },
+			);
+			expect(compiled.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+			return compiled.assets[0].content.trim();
+		};
+		expect(await css('https://x.test/z.css', '//x.test/w.css')).toBe(
+			'@import "https://x.test/z.css";@import "//x.test/w.css";',
+		);
+		expect(await css('./layers.css')).toBe(
+			'@layer reset,base;@import "https://x.test/y.css" layer(base);@layer reset{a{color:red}}',
+		);
+		// Layers of an earlier stylesheet stay before those of a later one, and no layer comes
+		// between imports, where it would end them.
+		const all = await css('./first.css', './layers.css', 'https://x.test/z.css');
+		expect(all).toMatch(
+			/^@layer first,reset,base;@import "https:\/\/x\.test\/y\.css" layer\(base\);@import "https:\/\/x\.test\/z\.css";/,
+		);
+		expect(all).toContain('@layer first{a{color:#00f}}');
+		expect(all).toContain('@layer reset{a{color:red}}');
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});

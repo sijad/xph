@@ -9,6 +9,7 @@ import { isDependency } from './context.js';
 import { componentImports, type ComponentBinding } from './components.js';
 import { devOutput, islandPlugins, type Revisions } from './islands.js';
 import { explainAll } from './explain.js';
+import { importedElsewhere } from './importers.js';
 import type { Manifest, TargetBackend } from './target.js';
 import { targetOf } from './targets.js';
 import type { Asset, CompileResult, Config, Diagnostic, Target } from './types.js';
@@ -433,6 +434,14 @@ async function buildProject(
 			diagnostics.push(...checked.map((d) => ({ ...d, filename: file })));
 		}
 	}
+	if (target.sharesScripts)
+		for (const file of await importedElsewhere(
+			options.changed?.filter((file) => browserInputs.has(file)) ?? [],
+			browserInputs,
+			realRoot,
+			(path) => inside(resolve(realRoot, relative(root, outDir)), path),
+		))
+			browserInputs.delete(file);
 	diagnostics.splice(
 		0,
 		diagnostics.length,

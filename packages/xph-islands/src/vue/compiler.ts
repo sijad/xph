@@ -68,6 +68,9 @@ const compiler: IslandCompiler = async ({
 			if (block?.src) unsupported(`<${block.type} src>`);
 		if (template?.lang && template.lang !== 'html')
 			unsupported(`<template lang="${template.lang}">`);
+		// Vue has a JSX transform of its own; the bundler's is React's.
+		for (const block of [script, scriptSetup])
+			if (/^[jt]sx$/.test(block?.lang ?? '')) unsupported(`<script lang="${block!.lang}">`);
 		for (const style of descriptor.styles) {
 			if (style.lang && style.lang !== 'css') unsupported(`<style lang="${style.lang}">`);
 			if (style.module) unsupported('<style module>');
@@ -113,7 +116,7 @@ const compiler: IslandCompiler = async ({
 				transformAssetUrls: false,
 				compilerOptions: {
 					bindingMetadata: bindings,
-					expressionPlugins: /^tsx?$/.test(scriptSetup?.lang ?? '') ? ['typescript'] : [],
+					expressionPlugins: scriptSetup?.lang === 'ts' ? ['typescript'] : [],
 				},
 			});
 			check(compiled.errors);
@@ -179,7 +182,7 @@ const compiler: IslandCompiler = async ({
 			transform(source, id) {
 				if (!handles(id)) return;
 				const { code, lang } = compile(source, id);
-				return { code, moduleType: lang as 'js' | 'jsx' | 'ts' | 'tsx' };
+				return { code, moduleType: lang as 'js' | 'ts' };
 			},
 			renderChunk(code, chunk) {
 				if (!dev || !code.includes(IMPORTS)) return;
