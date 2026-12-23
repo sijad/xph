@@ -2,7 +2,8 @@
 	"compilerOptions": {
 		"target": "es2024",
 		"module": "nodenext",
-		"types": ["node"],
+		"types": ["node", "svelte", "xph/client"],
+		"jsx": "react-jsx",
 		"strict": true,
 		"noEmit": true,
 		"allowImportingTsExtensions": true,
@@ -10,5 +11,5 @@
 		"verbatimModuleSyntax": true,
 		"skipLibCheck": true
 	},
-	"include": ["server.ts"]
+	"include": ["server.ts", "xph.config.ts", "components"]
 }
