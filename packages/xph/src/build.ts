@@ -4,13 +4,13 @@ import { resolve, relative, sep, join } from 'node:path';
 import { build as bundle } from 'rolldown';
 import { compile, finish, prepare, type Prepared } from './compiler.js';
 import { SharedExpressionPrograms } from './typescript-host.js';
-import { bundleInputs, cssPlugin, errorInputs } from './bundle.js';
+import { cssPlugin, errorInputs, isFile } from './bundle.js';
 import { componentImports, type ComponentBinding } from './components.js';
-import { islandPlugins } from './islands.js';
+import { devOutput, islandPlugins, type Revisions } from './islands.js';
 import { explainAll } from './explain.js';
 import type { Manifest, TargetBackend } from './target.js';
 import { targetOf } from './targets.js';
-import type { CompileResult, Config, Diagnostic, Target } from './types.js';
+import type { Asset, CompileResult, Config, Diagnostic, Target } from './types.js';
 export interface BuildOptions {
 	write?: boolean;
 	/** Internal: false skips the target's own check of the generated code, such as `php -l`. */
@@ -26,6 +26,10 @@ export interface BuildOptions {
 	 * build's fingerprint as `?build=`, so a page can tell which build rendered it.
 	 */
 	client?: string;
+	/** Compile islands for development, so that they can update in place. Defaults to whether there is a `client`. */
+	dev?: boolean;
+	/** Internal: what earlier development builds of the page's scripts were; updated by the build. */
+	revisions?: Revisions;
 	/** Internal: compile with this backend instead of the target's own; nothing is written. */
 	backend?: TargetBackend;
 }
@@ -37,6 +41,8 @@ export interface BuildResult {
 	outDir: string;
 	/** Files besides the components that the build read, such as imported modules; dependencies are omitted. */
 	inputs: string[];
+	/** The inputs that only browser scripts are made of; the server never reads them. */
+	browserInputs: string[];
 	manifest: Manifest;
 	/** The language the components compiled to. */
 	target: Target;
@@ -46,11 +52,11 @@ export interface BuildResult {
 	 */
 	build?: string;
 }
-/** Whether a rebuild changed only stylesheets: every component renders the same code and loads the same scripts. */
-export function stylesOnly(before: BuildResult, after: BuildResult): boolean {
+/** Whether two builds render the same HTML, and load the same scripts of those that `counts` picks. */
+function samePage(before: BuildResult, after: BuildResult, counts: (script: Asset) => boolean) {
 	const scripts = (component: CompileResult) =>
 		component.assets
-			.filter((asset) => asset.type !== 'css')
+			.filter((asset) => asset.type !== 'css' && counts(asset))
 			.map((asset) => asset.filename)
 			.join();
 	if (before.target !== after.target || before.components.size !== after.components.size)
@@ -66,6 +72,33 @@ export function stylesOnly(before: BuildResult, after: BuildResult): boolean {
 			return false;
 	}
 	return true;
+}
+
+/** Whether a rebuild changed only stylesheets: every component renders the same code and loads the same scripts. */
+export function stylesOnly(before: BuildResult, after: BuildResult): boolean {
+	return samePage(before, after, () => true);
+}
+
+/**
+ * How open pages pick up a rebuild after `changed` files changed: with new stylesheets, also with
+ * new code for their islands, or by reloading.
+ */
+export function updateOf(
+	before: BuildResult | undefined,
+	after: BuildResult,
+	changed: string[],
+): 'styles' | 'islands' | 'reload' {
+	if (!before || !changed.length) return 'reload';
+	const browserOnly = new Set(after.browserInputs);
+	// The server may read any other file as it renders, which the compiled output does not show.
+	if (!changed.every((file) => /\.(?:xph|css)$/.test(file) || browserOnly.has(file)))
+		return 'reload';
+	if (stylesOnly(before, after)) return 'styles';
+	// A script's name covers all it imports. Other scripts than the islands' cannot run twice, and
+	// chunks shared by several (`imported`) are covered by the scripts that load them.
+	return samePage(before, after, (script) => !script.islands && !script.imported)
+		? 'islands'
+		: 'reload';
 }
 
 /** The output directory: the config's, or the target's default. */
@@ -89,7 +122,8 @@ interface CachedComponent {
 export function createBuilder(config: Config) {
 	const cache = new Map<string, CachedComponent>();
 	const project = { ...config, root: resolve(config.root ?? '.') };
-	return (options: BuildOptions = {}) => buildProject(project, options, cache);
+	const revisions: Revisions = {};
+	return (options: BuildOptions = {}) => buildProject(project, { revisions, ...options }, cache);
 }
 
 async function buildProject(
@@ -278,18 +312,25 @@ async function buildProject(
 	}
 	const inputs = [...components.values()].flatMap((result) => result.inputs ?? []);
 	// Bundle all browser entry points together so shared modules have one identity.
-	const entries = new Map<string, { file: string; content: string }>();
+	const entries = new Map<string, { file: string; content: string; islands?: boolean }>();
 	for (const [file, result] of components)
 		for (const asset of result.assets)
 			if (asset.type === 'js')
-				entries.set(`entry-${entries.size}`, { file, content: asset.content });
+				entries.set(`entry-${entries.size}`, {
+					file,
+					content: asset.content,
+					islands: asset.islands,
+				});
+	const browserInputs = new Set<string>();
+	const dev = !!config.renderers?.length && (options.dev ?? !!options.client);
+	const digest = new Map<string, string>();
 	if (
 		options.bundle !== false &&
 		entries.size &&
 		!diagnostics.some((d) => d.severity === 'error')
 	) {
-		const browserInputs = new Set<string>();
 		try {
+			const development = dev && devOutput(realRoot, options.revisions ?? {}, digest);
 			const output = await bundle({
 				input: Object.fromEntries([...entries.keys()].map((key) => [key, '\0' + key])),
 				platform: 'browser',
@@ -307,20 +348,32 @@ async function buildProject(
 							const entry = id.startsWith('\0') && entries.get(id.slice(1));
 							if (entry) return { code: entry.content, moduleType: 'ts' };
 						},
+						buildEnd() {
+							// The output does not name files of which it only holds inlined constants.
+							for (const id of this.getModuleIds()) if (isFile(id)) browserInputs.add(id);
+						},
 					},
-					...(await islandPlugins(config, realRoot, browserInputs)),
+					...(await islandPlugins(config, realRoot, browserInputs, dev)),
 					cssPlugin(browserInputs),
+					...(development ? [development.plugin] : []),
 				],
 				write: false,
+				...(development
+					? {
+							preserveEntrySignatures: 'allow-extension' as const,
+							// A module with an edited constant must run again, not those that use it.
+							optimization: { inlineConst: false },
+						}
+					: {}),
 				output: {
 					format: 'esm',
 					minify: true,
 					entryFileNames: '[name]-[hash].js',
 					chunkFileNames: 'shared-[hash].js',
 					assetFileNames: '[name]-[hash][extname]',
+					...(development ? development.output : {}),
 				},
 			});
-			inputs.push(...bundleInputs(output));
 			for (const [file, result] of components)
 				components.set(file, {
 					...result,
@@ -335,6 +388,7 @@ async function buildProject(
 					filename,
 					content: asset.type === 'chunk' ? asset.code : String(asset.source),
 					...(key ? {} : { imported: true }),
+					...(key && entries.get(key)!.islands ? { islands: true } : {}),
 				});
 			}
 		} catch (error) {
@@ -355,11 +409,14 @@ async function buildProject(
 	else if (targetCheck) {
 		const entries = [...components];
 		const unchecked = entries.filter(([file]) => !nextCache.get(file)!.checked);
+		const run = new Set<string>();
 		const checks = await targetCheck.all(
 			unchecked.map(([, component]) => component),
 			config,
 			inputs,
+			run,
 		);
+		for (const file of run) browserInputs.delete(file);
 		const checkedFiles = new Map(unchecked.map(([file], index) => [file, checks[index]]));
 		for (const [file] of entries) {
 			const entry = nextCache.get(file)!;
@@ -375,7 +432,7 @@ async function buildProject(
 		...explainAll(diagnostics, (d) => (d.filename ? sourceText.get(d.filename) : undefined)),
 	);
 	const failed = diagnostics.some((d) => d.severity === 'error');
-	const fingerprint = failed ? undefined : outputFingerprint(root, config, components);
+	const fingerprint = failed ? undefined : outputFingerprint(root, config, components, digest);
 	if (options.write === false || failed)
 		return {
 			compiled,
@@ -383,6 +440,7 @@ async function buildProject(
 			diagnostics,
 			outDir,
 			inputs: [...new Set(inputs)],
+			browserInputs: [...browserInputs],
 			manifest: {},
 			target: target.name,
 			build: fingerprint,
@@ -401,6 +459,7 @@ async function buildProject(
 		diagnostics,
 		outDir,
 		inputs: [...new Set(inputs)],
+		browserInputs: [...browserInputs],
 		manifest,
 		target: target.name,
 		build: fingerprint,
@@ -411,14 +470,23 @@ async function buildProject(
  * What the build writes, but for the outDir and the live reload script: `xph dev` and a Cargo build
  * script that compile the same sources get the same fingerprint.
  */
-function outputFingerprint(root: string, config: Config, components: Map<string, CompileResult>) {
+function outputFingerprint(
+	root: string,
+	config: Config,
+	components: Map<string, CompileResult>,
+	/** The code in development scripts, whose names and content depend on earlier builds. */
+	digest: Map<string, string>,
+) {
 	const { output } = targetOf(config.target);
-	const hash = createHash('sha256').update(JSON.stringify([config.assetBase ?? null]));
+	const hash = createHash('sha256').update(
+		JSON.stringify([config.assetBase ?? null, ...[...digest].sort()]),
+	);
 	for (const file of [...components.keys()].sort()) {
 		const component = components.get(file)!;
 		hash.update(`\0${relative(root, file)}\0${output(component)}`);
 		for (const asset of component.assets)
-			hash.update(`\0${asset.type}\0${asset.filename}\0`).update(asset.content);
+			if (!digest.size || asset.type === 'css')
+				hash.update(`\0${asset.type}\0${asset.filename}\0`).update(asset.content);
 	}
 	return hash.digest('hex').slice(0, 12);
 }

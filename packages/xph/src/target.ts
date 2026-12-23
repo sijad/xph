@@ -104,9 +104,14 @@ export interface TargetBackend<E extends Expressions = Expressions, L extends Lo
 		one(result: CompileResult, config: Config, signal?: AbortSignal): Promise<Diagnostic[]>;
 		/**
 		 * Every component of a build: one list per result. Project files the check read besides
-		 * the components are added to `inputs`, for `xph dev` to watch.
+		 * the components are added to `inputs`, for `xph dev` to watch, and those the server runs to `run`.
 		 */
-		all(results: CompileResult[], config: Config, inputs: string[]): Promise<Diagnostic[][]>;
+		all(
+			results: CompileResult[],
+			config: Config,
+			inputs: string[],
+			run: Set<string>,
+		): Promise<Diagnostic[][]>;
 		/** The check reads other project files, so a clean result does not hold for equal output. */
 		readsProject?: true;
 		/** The warning a build reports instead when the tool the check runs is not installed. */

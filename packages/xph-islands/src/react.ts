@@ -13,6 +13,7 @@ export default function react(options: ReactOptions = {}): Renderer {
 		include: options.include,
 		compiler: 'xph/react/compiler',
 		client: 'xph/react/client',
+		devClient: 'xph/react/dev',
 		typed: true,
 	};
 }

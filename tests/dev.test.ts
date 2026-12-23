@@ -326,6 +326,33 @@ it('lets the runtime decide between swapping styles and reloading', async () => 
 	expect(events.map((e) => e.event)).toEqual(['ok', 'reload']);
 });
 
+it('updates in place after a failure when the runtime says so, with every file changed since', async () => {
+	const root = await project();
+	let fail = false;
+	const batches: string[][] = [];
+	const server = await dev({
+		root,
+		logger: silent,
+		async build({ changed }) {
+			batches.push(changed);
+			if (fail) throw new Error('Broken build');
+			return 'islands';
+		},
+	});
+	cleanup.unshift(() => server.close());
+	const events = await listen(server);
+	fail = true;
+	await writeFile(join(root, 'src/a.ts'), 'a');
+	await until(() => events.some((e) => e.event === 'failed'));
+	fail = false;
+	await writeFile(join(root, 'src/b.ts'), 'b');
+	await until(() => events.some((e) => e.event === 'islands'));
+	expect(events.map((e) => e.event)).toEqual(['failed', 'islands']);
+	expect(batches.at(-1)).toEqual(
+		expect.arrayContaining([join(root, 'src/a.ts'), join(root, 'src/b.ts')]),
+	);
+});
+
 it('ignores editor backups, swap files and write probes', async () => {
 	const root = await project();
 	const { server, builds } = await start(root, async () => {});
@@ -395,8 +422,9 @@ it('watches files a build reads outside its paths until a successful build stops
 	fail = true;
 	read = [broken];
 	await edit(shared);
-	expect(await edit(broken)).toEqual([broken]);
-	expect(await edit(shared)).toEqual([shared]);
+	// Until one succeeds, builds receive every file changed since the last that did.
+	expect(await edit(broken)).toEqual([shared, broken]);
+	expect(await edit(shared)).toEqual([shared, broken]);
 	// A successful build that no longer reads a file stops watching it.
 	fail = false;
 	read = [broken];

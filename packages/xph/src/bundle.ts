@@ -11,12 +11,11 @@ const virtual = (id: string) => id.startsWith('\0') || id.includes('<xph-');
 
 /** Files a Rolldown build read. */
 export function bundleInputs(output: RolldownOutput): string[] {
-	return output.output.flatMap((o) =>
-		o.type === 'chunk'
-			? o.moduleIds.filter((id) => !virtual(id) && isAbsolute(id) && !id.includes('?'))
-			: [],
-	);
+	return output.output.flatMap((o) => (o.type === 'chunk' ? o.moduleIds.filter(isFile) : []));
 }
+
+/** Whether a module is a file of the project or a package, and not a virtual one or part of a file. */
+export const isFile = (id: string) => !virtual(id) && isAbsolute(id) && !id.includes('?');
 
 /** Files a failed Rolldown build reported errors in. */
 export function errorInputs(error: unknown): string[] {

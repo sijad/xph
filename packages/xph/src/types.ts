@@ -43,6 +43,8 @@ export interface Asset {
 	imported?: boolean;
 	/** Frontmatter CSS import: loads before the component's dependencies, as imported. */
 	leading?: boolean;
+	/** The script that loads the component's islands. */
+	islands?: boolean;
 }
 export type ScopedStyleStrategy = 'where' | 'class' | 'attribute';
 /** The language components compile to. */
@@ -103,6 +105,8 @@ export interface Renderer {
 	compiler?: string;
 	/** The browser module that mounts its components: its default export is an `IslandMount`. */
 	client: string;
+	/** The browser module in development, if another. It may also export an `IslandRefresh`, as `refresh`. */
+	devClient?: string;
 	/** Passed to the compiler. */
 	options?: Record<string, unknown>;
 	/** TypeScript can read a component's props from its file, to check `publicClientData`. */
@@ -111,6 +115,8 @@ export interface Renderer {
 export interface IslandCompilerContext {
 	/** The project root. */
 	root: string;
+	/** Compile for development, as in `xph dev`. */
+	dev: boolean;
 	options: Record<string, unknown>;
 	/** Whether the renderer handles a file. */
 	handles(file: string): boolean;
@@ -130,6 +136,11 @@ export type IslandMount = (
 	Component: any,
 	props: Record<string, unknown>,
 ) => (() => void) | Promise<() => void>;
+/**
+ * Updates a component on the page to its new version after an edit, and keeps its state where it
+ * can. Returns false when the island must mount again.
+ */
+export type IslandRefresh = (before: any, after: any) => boolean;
 export interface CompileOptions {
 	/** The output language. */
 	target: Target;

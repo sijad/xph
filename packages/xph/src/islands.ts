@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto';
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { Plugin } from 'rolldown';
+import type { OutputOptions, Plugin } from 'rolldown';
 import { ResolverFactory } from 'rolldown/experimental';
 import type { Config, IslandCompiler, Renderer } from './types.js';
 
@@ -138,6 +139,7 @@ export async function islandPlugins(
 	config: Config,
 	root: string,
 	inputs: Set<string>,
+	dev = false,
 ): Promise<Plugin[]> {
 	const renderers = config.renderers ?? [];
 	if (!renderers.length) return [];
@@ -173,6 +175,7 @@ export async function islandPlugins(
 		compilers.push(
 			...(await compiler.default({
 				root,
+				dev,
 				options: renderer.options ?? {},
 				// Of several, the first: each file is compiled once.
 				handles: (file) => renderersOf(file, renderers, root)[0] === renderer,
@@ -188,18 +191,35 @@ export async function islandPlugins(
 				...input,
 				transform: {
 					...input.transform,
-					define: { 'process.env.NODE_ENV': '"production"', ...input.transform?.define },
+					define: {
+						'process.env.NODE_ENV': dev ? '"development"' : '"production"',
+						...input.transform?.define,
+					},
 				},
+				...(dev
+					? {
+							resolve: {
+								...input.resolve,
+								conditionNames: ['browser', 'development', 'import', 'default'],
+							},
+						}
+					: {}),
 			}),
 			resolveId(source, importer) {
 				if (source === RUNTIME) return join(ownDirectory, 'runtime' + extension);
 				if (source.startsWith(RENDERER)) {
 					const name = source.slice(RENDERER.length);
-					const { client } = renderers.find((renderer) => renderer.name === name)!;
+					const renderer = renderers.find((renderer) => renderer.name === name)!;
+					const client = (dev && renderer.devClient) || renderer.client;
 					return client.startsWith('xph/')
 						? moduleFile(client)
 						: this.resolve(client, project, { skipSelf: true });
 				}
+				// Built into xph, but in its source a dependency.
+				if (fromSource && /^(?:react-refresh|@prefresh)\//.test(source)) return;
+				// Prefresh has to change the Preact that the project's components use.
+				if (fromSource && /^preact(?:\/|$)/.test(source) && importer?.includes('@prefresh'))
+					return this.resolve(source, project, { skipSelf: true });
 				// xph's own renderers use the project's copy of a framework, as its components do.
 				if (
 					importer?.startsWith(ownDirectory) &&
@@ -211,4 +231,54 @@ export async function islandPlugins(
 		},
 		...compilers,
 	];
+}
+
+/** What `xph dev` remembers of a browser script between builds: its code, and how often it changed. */
+export type Revisions = Record<string, { code: string; revision: number }>;
+
+/**
+ * Development output: each of the project's modules in a file of its own, and each package in
+ * another, so that an edit leaves the rest of the page's modules as they are. A browser runs a URL
+ * only once, so `revisions` keeps undoing an edit from bringing back a file that already ran.
+ * `digest` receives the code of every module: unlike the files, it is the same for whichever
+ * process builds it.
+ */
+export function devOutput(root: string, revisions: Revisions, digest: Map<string, string>) {
+	const short = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 8);
+	const name = (id: string) => relative(root, id).split(sep).join('/');
+	const plugin: Plugin = {
+		name: 'xph-dev',
+		renderChunk(code, chunk) {
+			let stamp = '';
+			for (const id of chunk.moduleIds) {
+				const content = short(this.getModuleInfo(id)?.code ?? '');
+				const key = id.startsWith('\0') ? id : name(id);
+				digest.set(key, content);
+				const last = revisions[key];
+				if (!last) revisions[key] = { code: content, revision: 0 };
+				else if (last.code !== content)
+					revisions[key] = { code: content, revision: last.revision + 1 };
+				if (revisions[key].revision) stamp += ` ${revisions[key].revision}`;
+			}
+			if (stamp) return `${code}\n//${stamp}\n`;
+		},
+	};
+	const chunkOf = (id: string) => {
+		if (id.startsWith('\0') || id.includes('?') || id.endsWith('.css')) return null;
+		const dependency = /^.*[/\\]node_modules[/\\]((?:@[^/\\]+[/\\])?[^/\\]+)/.exec(id);
+		// xph's own modules load at different times.
+		const own = id.startsWith(ownDirectory);
+		const [path, label] =
+			dependency && !own ? [dependency[0], dependency[1]] : [id, id.slice(id.lastIndexOf(sep) + 1)];
+		return `dev-${label.replace(/[^\w.-]+/g, '-')}-${short(name(path))}`;
+	};
+	const output: OutputOptions = {
+		minify: false,
+		chunkFileNames: '[name]-[hash].js',
+		codeSplitting: {
+			includeDependenciesRecursively: false,
+			groups: [{ name: chunkOf, debugName: 'xph-dev' }],
+		},
+	};
+	return { plugin, output };
 }

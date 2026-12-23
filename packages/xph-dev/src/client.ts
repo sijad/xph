@@ -55,11 +55,7 @@ async function reload(build) {
 }
 // Hashed stylesheet URLs change with their content, so take the new set from a fresh render of this page.
 // Same-origin stylesheets whose URL is unchanged may still be stale, so they are fetched again too.
-async function swapStyles(build) {
-  const fresh = await rendered(build);
-  if (!fresh) return;
-  const { response, next } = fresh.response ? fresh : await fetchPage();
-  if (!response?.ok) throw new Error('Status ' + response?.status);
+async function swapStyles(next) {
   const selector = 'link[rel="stylesheet"][href]';
   const url = (link) => {
     const href = new URL(link.getAttribute('href'), location.href);
@@ -95,15 +91,50 @@ async function swapStyles(build) {
   await Promise.all(loads);
   for (const link of old) link.remove();
 }
+// The scripts of components, whose hashed URLs change with everything they import.
+const entriesOf = (doc) =>
+  [...doc.querySelectorAll('script[src]')]
+    .map((element) => new URL(element.getAttribute('src'), location.href).href)
+    .filter((src) => /\\/entry-\\d+-[\\w-]+\\.js$/.test(new URL(src).pathname));
+let entries;
+// Run the scripts that are new in a fresh render, then have the islands take their code from them.
+// The server asks for this only when no scripts but those of islands changed.
+async function swapIslands(next) {
+  const wanted = entriesOf(next);
+  const added = wanted.filter((src) => !(entries ?? entriesOf(document)).includes(src));
+  entries = wanted;
+  await Promise.all(added.map((src) => {
+    // An undone edit brings back a URL that already ran, and would not run again.
+    const fresh = new URL(src);
+    fresh.searchParams.set('xph-dev', Date.now());
+    return import(fresh.href);
+  }));
+  if (added.length)
+    for (const island of document.querySelectorAll('xph-island')) island.refresh?.();
+}
+let updates = 0;
+let applied = Promise.resolve();
+// Bring this page up to date with a build in place. Compares the page with a fresh render, so a
+// newer update also covers the ones it overtakes.
+async function update(build) {
+  const id = ++updates;
+  const fresh = await rendered(build);
+  if (!fresh) return;
+  const { response, next } = fresh.response ? fresh : await fetchPage();
+  if (id !== updates) return;
+  if (!response?.ok) throw new Error('Status ' + response?.status);
+  await (applied = applied.then(() => swapStyles(next)).then(() => swapIslands(next)));
+}
 events.addEventListener('reload', (event) => {
   reload(JSON.parse(event.data));
 });
-events.addEventListener('styles', (event) => {
-  clear();
-  const build = JSON.parse(event.data);
-  if (reloading) reload(build);
-  else swapStyles(build).catch(() => location.reload());
-});
+for (const name of ['styles', 'islands'])
+  events.addEventListener(name, (event) => {
+    clear();
+    const build = JSON.parse(event.data);
+    if (reloading) reload(build);
+    else update(build).catch(() => location.reload());
+  });
 events.addEventListener('ok', clear);
 events.addEventListener('failed', (event) => {
   const message = JSON.parse(event.data);

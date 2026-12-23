@@ -1,9 +1,17 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type * as VueCompiler from 'vue/compiler-sfc';
 import type { IslandCompiler } from 'xph';
+import { shared } from '../shared.js';
 
+// xph's tests run from source.
+const extension = import.meta.url.endsWith('.ts') ? '.ts' : '.js';
+const REFRESH = fileURLToPath(new URL('./refresh' + extension, import.meta.url));
+const sha = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 8);
+/** Stands for a hash of the scripts that a component imports, until all are known. */
+const IMPORTS = '__XPH_IMPORTS__';
 const APP = 'xph:vue-app';
 /** A component's stylesheet, as an id that ends in `.css`. */
 const STYLE = /^(.+\.vue)\?xph-style=(\d+)\.css$/;
@@ -12,7 +20,14 @@ const STYLE = /^(.+\.vue)\?xph-style=(\d+)\.css$/;
 const typeFiles = new Set<string>();
 
 /** Compiles `.vue` files with the project's own Vue. */
-const compiler: IslandCompiler = async ({ root, options, handles, importFromProject, watch }) => {
+const compiler: IslandCompiler = async ({
+	root,
+	dev,
+	options,
+	handles,
+	importFromProject,
+	watch,
+}) => {
 	const vue: typeof VueCompiler = await importFromProject('vue/compiler-sfc');
 	// Vue reads imported prop types with the TypeScript compiler API, which TypeScript 7 lacks.
 	const ts = await importFromProject('typescript').then(
@@ -59,23 +74,25 @@ const compiler: IslandCompiler = async ({ root, options, handles, importFromProj
 		}
 
 		// Relative, so that the output is the same on every machine.
-		const id = createHash('sha256')
-			.update(relative(root, filename).split(sep).join('/'))
-			.digest('hex')
-			.slice(0, 8);
+		const path = relative(root, filename).split(sep).join('/');
+		const id = sha(path);
+		const isProd = !dev;
+		// In development, a separate render function can be swapped while `setup`'s state stays.
+		const inlineTemplate = isProd && !!scriptSetup;
 		const scoped = descriptor.styles.some((style) => style.scoped);
 		const slotted = descriptor.slotted;
 		let code = '';
+		let bindings: VueCompiler.BindingMetadata | undefined;
 		if (script || scriptSetup)
 			try {
-				code = vue.compileScript(descriptor, {
+				({ content: code, bindings } = vue.compileScript(descriptor, {
 					id,
-					isProd: true,
-					inlineTemplate: true,
+					isProd,
+					inlineTemplate,
 					genDefaultAs: '__xph_component',
-					templateOptions: { transformAssetUrls: false, scoped, slotted, isProd: true },
+					templateOptions: { transformAssetUrls: false, scoped, slotted, isProd },
 					fs,
-				}).content;
+				}));
 			} catch (error) {
 				if (!/TypeScript is required as a peer dep/.test((error as Error).message)) throw error;
 				throw new Error(
@@ -84,21 +101,30 @@ const compiler: IslandCompiler = async ({ root, options, handles, importFromProj
 				);
 			}
 		else code = 'const __xph_component = {};';
-		// Only `<script setup>` has its template inlined.
-		if (template && !scriptSetup) {
+		const compiledScript = code;
+		if (template && !inlineTemplate) {
 			const compiled = vue.compileTemplate({
 				source: template.content,
 				filename,
 				id,
 				scoped,
 				slotted,
-				isProd: true,
+				isProd,
 				transformAssetUrls: false,
+				compilerOptions: {
+					bindingMetadata: bindings,
+					expressionPlugins: /^tsx?$/.test(scriptSetup?.lang ?? '') ? ['typescript'] : [],
+				},
 			});
 			check(compiled.errors);
 			code += `\n${compiled.code.replace('export function render', 'function __xph_render')}\n__xph_component.render = __xph_render;`;
 		}
 		if (scoped) code += `\n__xph_component.__scopeId = "data-v-${id}";`;
+		if (dev)
+			code =
+				`import { hot as __xph_hot } from ${JSON.stringify(REFRESH)};\n${code}\n` +
+				`__xph_component.__file = ${JSON.stringify(path)};\n` +
+				`__xph_hot(__xph_component, "${id}", "${sha(compiledScript)}${IMPORTS}", "${sha(template?.content ?? '')}");`;
 		styles.set(
 			filename,
 			descriptor.styles.map((style) => {
@@ -107,7 +133,7 @@ const compiler: IslandCompiler = async ({ root, options, handles, importFromProj
 					filename,
 					id: `data-v-${id}`,
 					scoped: style.scoped,
-					isProd: true,
+					isProd,
 				});
 				check(compiled.errors);
 				return compiled.code;
@@ -123,6 +149,7 @@ const compiler: IslandCompiler = async ({ root, options, handles, importFromProj
 	}
 
 	return [
+		...(dev ? [shared(root, ['vue'])] : []),
 		{
 			name: 'xph-vue',
 			options: (input) => ({
@@ -153,6 +180,23 @@ const compiler: IslandCompiler = async ({ root, options, handles, importFromProj
 				if (!handles(id)) return;
 				const { code, lang } = compile(source, id);
 				return { code, moduleType: lang as 'js' | 'jsx' | 'ts' | 'tsx' };
+			},
+			renderChunk(code, chunk) {
+				if (!dev || !code.includes(IMPORTS)) return;
+				// A component whose imports changed starts over. Components it imports update
+				// themselves, and packages do not change.
+				const imports = new Map<string, string>();
+				const visit = (id: string) => {
+					const info = this.getModuleInfo(id);
+					for (const imported of info?.importedIds ?? []) {
+						if (imports.has(imported) || handles(imported) || imported.includes('?')) continue;
+						if (imported === REFRESH || imported.split(/[/\\]/).includes('node_modules')) continue;
+						imports.set(imported, this.getModuleInfo(imported)?.code ?? '');
+						visit(imported);
+					}
+				};
+				for (const id of chunk.moduleIds) if (handles(id)) visit(id);
+				return code.replaceAll(IMPORTS, sha([...imports.values()].join('\0')));
 			},
 		},
 	];

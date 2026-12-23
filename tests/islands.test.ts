@@ -5,7 +5,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { LanguageServer } from '../packages/language-server/src/index.js';
-import { build, createBuilder, renderComponent, type Config } from '../packages/xph/src/index.js';
+import {
+	build,
+	createBuilder,
+	renderComponent,
+	updateOf,
+	type Config,
+} from '../packages/xph/src/index.js';
 import preact from '../packages/xph-islands/src/preact.js';
 import react from '../packages/xph-islands/src/react.js';
 import svelte from '../packages/xph-islands/src/svelte.js';
@@ -496,4 +502,107 @@ process.exit();`,
 		observed: ['p', 'xph-island'],
 		failed: ['rootMargin'],
 	});
+}, 30_000);
+
+it('updates islands in place, unless the server or other scripts read what changed', async () => {
+	const root = await project({
+		'src/both.ts': "export const both = 'both';",
+		// Without `allowJs`, TypeScript resolves this file but does not read it.
+		'tsconfig.json':
+			'{"compilerOptions":{"strict":false,"module":"esnext","moduleResolution":"bundler","jsx":"react-jsx"}}',
+		'src/plain.js': "export const plain = 'plain';",
+		'src/script.ts': "export const script = 'script';",
+		'src/island.ts': "export const island = 'island';",
+		'src/Label.tsx': `import { both } from './both.ts';
+import { island } from './island.ts';
+import { plain } from './plain.js';
+import { script } from './script.ts';
+export default () => <b>{both}{island}{plain}{script}</b>;`,
+		'src/Page.xph': `---
+import Label from './Label.tsx';
+export interface Server { text: string }
+---
+<script is:server>
+import { both } from './both.ts';
+import { plain } from './plain.js';
+return { text: both + plain };
+</script>
+<p>{server.text}</p>
+<Label />
+<script>import { script } from './script.ts'; console.log(script);</script>`,
+	});
+	const rebuild = createBuilder({ target: 'js', root, renderers: [react()] });
+	let previous = await rebuild();
+	expect(errors(previous)).toEqual([]);
+	for (const [name, update] of [
+		['island', 'islands'],
+		['both', 'reload'],
+		['plain', 'reload'],
+		['script', 'reload'],
+	]) {
+		const file = join(root, `src/${name}.${name === 'plain' ? 'js' : 'ts'}`);
+		await writeFile(file, `export const ${name} = 'changed';`);
+		const next = await rebuild({ changed: [file] });
+		expect(errors(next)).toEqual([]);
+		expect(updateOf(previous, next, [file]), name).toBe(update);
+		previous = next;
+	}
+});
+
+it('keeps the files of frameworks in development, and gives undone edits new ones', async () => {
+	const preactIsland = (extra: string, use: string) =>
+		`${extra}import { useState } from 'preact/hooks';\nexport default () => { const [n] = useState(1); return <b>{n}${use}</b>; };`;
+	const vueIsland = (names: string) =>
+		`<script setup lang="ts">import { ${names} } from 'vue'; const n = ref(1);</script><template>{{ n }}</template>`;
+	const root = await project({
+		'src/react/A.tsx': Counter,
+		'src/B.tsx': preactIsland('', ''),
+		'src/C.vue': vueIsland('ref'),
+		'src/Page.xph':
+			"---\nimport A from './react/A.tsx';\nimport B from './B.tsx';\nimport C from './C.vue';\n---\n<A publicClientData={{ count: 1 }} /><B /><C />",
+	});
+	const config: Config = {
+		target: 'js',
+		root,
+		renderers: [react({ include: '**/react/*' }), preact({ include: 'src/*' }), vue()],
+	};
+	const rebuild = createBuilder(config);
+	const files = async () => {
+		const result = await rebuild({ dev: true });
+		expect(errors(result)).toEqual([]);
+		const names = [...result.components.values()].flatMap((c) => c.assets.map((a) => a.filename));
+		return {
+			build: result.build,
+			own: names.filter((name) => /^dev-[ABC]\./.test(name)).sort(),
+			frameworks: names
+				.filter((name) => /^dev-(?:react|preact|vue|-vue|-prefresh)/.test(name))
+				.sort(),
+		};
+	};
+	const first = await files();
+	expect(first.own).toHaveLength(3);
+	expect(first.frameworks.length).toBeGreaterThan(6);
+	await writeFile(join(root, 'src/D.tsx'), 'export default () => <i>d</i>;');
+	await writeFile(
+		join(root, 'src/B.tsx'),
+		preactIsland(
+			"import D from './D.tsx';\nimport { Fragment } from 'preact';\n",
+			'<Fragment><D /></Fragment>',
+		),
+	);
+	await writeFile(join(root, 'src/C.vue'), vueIsland('ref, watch, Teleport'));
+	const edited = await files();
+	expect(edited.frameworks).toEqual(first.frameworks);
+	await writeFile(join(root, 'src/B.tsx'), preactIsland('', ''));
+	await writeFile(join(root, 'src/C.vue'), vueIsland('ref'));
+	const undone = await files();
+	expect(undone.frameworks).toEqual(first.frameworks);
+	// A browser runs a file only once.
+	expect(undone.own.filter((name) => first.own.includes(name))).toEqual([
+		expect.stringMatching(/^dev-A/),
+	]);
+	// A Cargo build script did not see the edits, and has to agree on the build.
+	expect(undone.build).toBe(first.build);
+	expect((await build(config, { dev: true })).build).toBe(first.build);
+	expect((await build(config)).build).not.toBe(first.build);
 }, 30_000);

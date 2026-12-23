@@ -206,7 +206,7 @@ async function finishPrepared(
 	// The build bundles it with the project's other browser scripts.
 	if (result.islands && options.deferScripts) {
 		const content = islandScript(result.islands);
-		result.assets.push({ type: 'js', content, filename: `${hash(content)}.js` });
+		result.assets.push({ type: 'js', content, filename: `${hash(content)}.js`, islands: true });
 	}
 	addInputs(ctx, expressions.files());
 	return result;

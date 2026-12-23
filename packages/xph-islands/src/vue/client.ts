@@ -26,15 +26,17 @@ function safeProps(app: App, component: ComponentOptions, props: Record<string, 
 }
 
 const mount: IslandMount = async (element, Component, data) => {
-	// A component with a top-level `await` renders only inside Suspense.
-	const isAsync = Component.setup?.constructor.name === 'AsyncFunction';
-	let props: Record<string, unknown>;
 	const app = createApp({
-		render: () => (isAsync ? h(Suspense, null, [h(Component, props)]) : h(Component, props)),
+		// In development, it renders again when an edit changed the component.
+		render() {
+			// Here, as setup can add mixins that declare props.
+			const component = h(Component, safeProps(app, Component, data));
+			// A component with a top-level `await` renders only inside Suspense.
+			const isAsync = Component.setup?.constructor.name === 'AsyncFunction';
+			return isAsync ? h(Suspense, null, [component]) : component;
+		},
 	});
 	await setup?.(app);
-	// After setup, which can add mixins that declare props.
-	props = safeProps(app, Component, data);
 	app.mount(element);
 	return () => app.unmount();
 };

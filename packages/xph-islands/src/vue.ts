@@ -18,6 +18,7 @@ export default function vue({ include, ...options }: VueOptions = {}): Renderer 
 		include,
 		compiler: 'xph/vue/compiler',
 		client: 'xph/vue/client',
+		devClient: 'xph/vue/dev',
 		options,
 	};
 }

@@ -5,7 +5,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { build, createBuilder, outDirOf, stylesOnly, type BuildResult } from './build.js';
+import { build, createBuilder, outDirOf, updateOf, type BuildResult } from './build.js';
 import { check } from './check.js';
 import { findConfig, loadConfig } from './config.js';
 import { readDocs } from './docs.js';
@@ -15,7 +15,16 @@ import { templateNames } from './templates.js';
 import { formatComponents, inspectComponents } from './inspect.js';
 import { renderComponent } from './render.js';
 import { formatDiagnostics, jsonReport } from './report.js';
-import { devFile, liveDev, readDev, reportCargo, writeDev, writeDevSync } from './rust/cargo.js';
+import {
+	devFile,
+	liveDev,
+	readDev,
+	reportCargo,
+	writeDev,
+	readRevisions,
+	writeDevSync,
+	writeRevisions,
+} from './rust/cargo.js';
 import { diagnosticLocation } from './source.js';
 import type { Config, Diagnostic } from './types.js';
 const USAGE = `Usage:
@@ -233,7 +242,9 @@ async function main() {
 		// Debug builds load the live reload script of a running `xph dev --cargo`.
 		const dev = cargo ? await liveDev(path) : undefined;
 		const client = process.env.PROFILE === 'release' ? undefined : dev?.client;
-		const result = await build(config, { client });
+		const revisions = client ? await readRevisions(path) : undefined;
+		const result = await build(config, { client, revisions });
+		if (revisions) await writeRevisions(path, revisions);
 		if (cargo) return reportCargo(config, path, result, xphFiles(), devFile(path));
 		const failed = result.diagnostics.some((d) => d.severity === 'error');
 		if (json)
@@ -339,7 +350,7 @@ async function develop(config: Config, path: string, load: () => Promise<Config>
 			const result = await rebuild({
 				sourceOnly,
 				changed,
-				...(cargo ? { write: false } : { client }),
+				...(cargo ? { write: false, dev: true } : { client }),
 			});
 			watch(result.inputs);
 			const sources = new Map<string, string | undefined>();
@@ -359,15 +370,7 @@ async function develop(config: Config, path: string, load: () => Promise<Config>
 			if (cargo) await writeDev(path, { port: Number(new URL(client).port), client });
 			const before = previous;
 			previous = result;
-			// Editing a <style> block changes only the component's stylesheet, not its code.
-			const update: 'styles' | 'reload' =
-				before &&
-				changed.length > 0 &&
-				changed.every((file) => /\.(?:xph|css)$/.test(file)) &&
-				stylesOnly(before, result)
-					? 'styles'
-					: 'reload';
-			return { update, build: result.build };
+			return { update: updateOf(before, result, changed), build: result.build };
 		},
 	});
 	// However dev ends, debug builds must stop loading its live reload script. A process that is

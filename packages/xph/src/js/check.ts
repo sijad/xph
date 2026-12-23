@@ -301,9 +301,14 @@ function moduleOf(result: CompileResult, filename: string, block: ServerBlock): 
 /**
  * Type-check the server blocks of compiled components: that they return their `Server`, with the
  * types of `Props` and of what they import. Project files read are added to `inputs`, with the
- * places where a missing import may be created.
+ * places where a missing import may be created. Those that the blocks run are also added to `run`:
+ * the rest are read only for types, such as the islands that the frontmatter imports.
  */
-export function checkServerBlocks(results: CompileResult[], inputs: string[] = []): Diagnostic[][] {
+export function checkServerBlocks(
+	results: CompileResult[],
+	inputs: string[] = [],
+	run?: Set<string>,
+): Diagnostic[][] {
 	const diagnostics = results.map((): Diagnostic[] => []);
 	const groups = new Map<
 		string,
@@ -342,6 +347,7 @@ export function checkServerBlocks(results: CompileResult[], inputs: string[] = [
 		const blocks = members.map(({ module }) => module.file);
 		for (const name of program.imported) read.add(resolve(name));
 		for (const path of missing) read.add(path);
+		if (run) for (const path of importedBy(program, members)) run.add(resolve(path));
 		for (const { index, module, block } of members) {
 			const { syntax, types } = program.diagnostics(module.file, blocks);
 			for (const d of syntax.length ? syntax : types)
@@ -350,6 +356,24 @@ export function checkServerBlocks(results: CompileResult[], inputs: string[] = [
 	}
 	for (const path of read) if (!inPackage(path) && !inputs.includes(path)) inputs.push(path);
 	return diagnostics;
+}
+
+/** The project's files that server blocks import, directly or through others. */
+function importedBy(program: ts.Program, members: { module: ServerModule }[]): Set<string> {
+	const types = new Set(members.map(({ module }) => module.types.file));
+	// Without `allowJs`, a JavaScript file resolves but is not in the program.
+	const readable = new Set(program.imported);
+	const found = new Set<string>();
+	let names = members.map(({ module }) => module.file);
+	while (names.length) {
+		const next = new Set<string>();
+		for (const imports of program.importsOf(names))
+			for (const file of imports.values())
+				if (file && !types.has(file) && !found.has(file) && !inPackage(file)) next.add(file);
+		for (const file of next) found.add(file);
+		names = [...next].filter((file) => readable.has(file));
+	}
+	return found;
 }
 
 function mapDiagnostic(d: ts.Diagnostic, module: ServerModule, block: ServerBlock): Diagnostic {

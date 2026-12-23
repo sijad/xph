@@ -2,16 +2,12 @@
  * The browser side of islands: `<xph-island>` waits for its `client:*` directive, loads its
  * component and renderer, and mounts the component in place of the fallback inside it.
  */
-import type { IslandMount } from 'xph';
+import type { IslandMount, IslandRefresh } from 'xph';
 
 export interface IslandModules {
 	component: () => Promise<any>;
-	renderer: () => Promise<{ default: IslandMount }>;
+	renderer: () => Promise<{ default: IslandMount; refresh?: IslandRefresh }>;
 }
-
-const known = new Map<string, IslandModules>();
-/** Islands on the page whose script has not run yet. */
-const waiting = new Set<XphIsland>();
 
 /** Run `load` when the directive says so. Returns a function that stops waiting for it. */
 function when(
@@ -52,6 +48,12 @@ function when(
 }
 
 class XphIsland extends HTMLElement {
+	static known = new Map<string, IslandModules>();
+	/** Islands on the page whose script has not run yet. */
+	static waiting = new Set<XphIsland>();
+
+	/** In development, after a rebuild: update the component if its code changed. */
+	refresh?: () => void;
 	/** Set while the island is on the page; stops waiting, loading or running. */
 	private stop?: () => void;
 
@@ -63,22 +65,24 @@ class XphIsland extends HTMLElement {
 	disconnectedCallback() {
 		queueMicrotask(() => {
 			if (this.isConnected) return;
-			waiting.delete(this);
+			XphIsland.waiting.delete(this);
 			this.stop?.();
-			this.stop = undefined;
+			this.stop = this.refresh = undefined;
 		});
 	}
 
 	start() {
-		const modules = known.get(this.getAttribute('name')!);
-		if (!modules) {
-			waiting.add(this);
+		const name = this.getAttribute('name')!;
+		if (!XphIsland.known.has(name)) {
+			XphIsland.waiting.add(this);
 			return;
 		}
-		waiting.delete(this);
+		XphIsland.waiting.delete(this);
 		let stopped = false;
 		let unmount: (() => void) | undefined;
 		let cancel: (() => void) | undefined;
+		let current: { component: any; mount: IslandMount } | undefined;
+		let loading: Promise<void> | undefined;
 		this.stop = () => {
 			stopped = true;
 			cancel?.();
@@ -86,11 +90,20 @@ class XphIsland extends HTMLElement {
 		};
 		const load = async () => {
 			try {
-				const [component, { default: mount }] = await Promise.all([
+				// Looked up only now: a rebuild may have replaced them while the island waited.
+				const modules = XphIsland.known.get(name)!;
+				const [component, { default: mount, refresh }] = await Promise.all([
 					modules.component(),
 					modules.renderer(),
 				]);
-				if (stopped) return;
+				if (stopped || (current?.component === component && current?.mount === mount)) return;
+				// The framework may update what is on the page, and keep its state.
+				const updated =
+					unmount && current?.mount === mount && refresh?.(current.component, component);
+				current = { component, mount };
+				if (updated) return;
+				unmount?.();
+				unmount = undefined;
 				this.style.display = 'contents';
 				unmount = await mount(this, component, JSON.parse(this.getAttribute('props') ?? '{}'));
 				if (stopped) unmount();
@@ -98,9 +111,14 @@ class XphIsland extends HTMLElement {
 				this.fail(error);
 			}
 		};
+		this.refresh = () => {
+			loading = loading?.then(load);
+		};
 		try {
 			const options = JSON.parse(this.getAttribute('options') ?? 'null') ?? undefined;
-			cancel = when(this, this.getAttribute('client'), options, load);
+			cancel = when(this, this.getAttribute('client'), options, () => {
+				loading = load();
+			});
 		} catch (error) {
 			// Such as a `rootMargin` that the browser rejects.
 			this.fail(error);
@@ -120,7 +138,10 @@ class XphIsland extends HTMLElement {
 
 /** Make a component's islands known, by the name in their `name` attribute. */
 export function islands(modules: Record<string, IslandModules>) {
+	// A rebuilt script can bring its own copy of this module: the page's element stays in charge.
+	const defined = customElements.get('xph-island') as typeof XphIsland | undefined;
+	const { known, waiting } = defined ?? XphIsland;
 	for (const [name, island] of Object.entries(modules)) known.set(name, island);
-	if (!customElements.get('xph-island')) customElements.define('xph-island', XphIsland);
+	if (!defined) customElements.define('xph-island', XphIsland);
 	for (const island of waiting) island.start();
 }

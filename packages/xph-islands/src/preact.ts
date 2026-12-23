@@ -13,6 +13,7 @@ export default function preact(options: PreactOptions = {}): Renderer {
 		include: options.include,
 		compiler: 'xph/preact/compiler',
 		client: 'xph/preact/client',
+		devClient: 'xph/preact/dev',
 		typed: true,
 	};
 }

@@ -8,7 +8,7 @@ import {
 	findConfig,
 	jsonReport,
 	loadConfig,
-	stylesOnly as stylesOnlyBuild,
+	updateOf,
 	type Diagnostic,
 } from 'xph';
 import { build, createBuilder, type Result } from './build.js';
@@ -16,9 +16,8 @@ import { build, createBuilder, type Result } from './build.js';
 const logger = createLogger('xph-wordpress');
 
 /** Block registrations are part of the page too. */
-const stylesOnly = (before: Result, after: Result) =>
-	JSON.stringify(before.signatures) === JSON.stringify(after.signatures) &&
-	stylesOnlyBuild(before, after);
+const sameBlocks = (before: Result, after: Result) =>
+	JSON.stringify(before.signatures) === JSON.stringify(after.signatures);
 
 async function main() {
 	const [command = 'build', ...args] = process.argv.slice(2);
@@ -115,13 +114,7 @@ async function main() {
 			if (!changed.length) logger.info(`built ${summary(result, started)}`);
 			const before = previous;
 			previous = result;
-			// Editing a <style> block changes only the component's stylesheet, not its PHP.
-			return before &&
-				changed.length > 0 &&
-				changed.every((file) => /\.(?:xph|css)$/.test(file)) &&
-				stylesOnly(before, result)
-				? 'styles'
-				: 'reload';
+			return before && sameBlocks(before, result) ? updateOf(before, result, changed) : 'reload';
 		},
 		async onError(message) {
 			// The block editor preview polls dev.json for errors.

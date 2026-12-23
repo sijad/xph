@@ -4,7 +4,9 @@
 	"type": "module",
 	"scripts": {
 		"build": "xph build",
-		"dev": "xph dev",
+		"dev": "xph build && concurrently --kill-others --names xph,node \"npm:watch\" \"npm:serve\"",
+		"watch": "xph dev",
+		"serve": "node --watch --enable-source-maps server.ts",
 		"check": "xph build && tsc",
 		"start": "xph build && node --enable-source-maps server.ts"
 	},
@@ -19,6 +21,7 @@
 	"devDependencies": {
 		"@types/node": "^26.6.12",
 		"@types/react": "^19.0.0",
+		"concurrently": "^10.1.0",
 		"typescript": "^7.1.2"
 	}
 }

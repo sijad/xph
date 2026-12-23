@@ -9,7 +9,7 @@ const STYLE = /^(.+\.svelte)\?xph-style\.css$/;
 const MODULE = /\.svelte\.[jt]s$/;
 
 /** Compiles `.svelte` files with the project's own Svelte. */
-const compiler: IslandCompiler = async ({ root, handles, importFromProject }) => {
+const compiler: IslandCompiler = async ({ root, dev, handles, importFromProject }) => {
 	const module = await importFromProject('svelte/compiler');
 	// Node may give the CommonJS build only a default export.
 	const svelte: typeof SvelteCompiler = module.default ?? module;
@@ -41,7 +41,7 @@ const compiler: IslandCompiler = async ({ root, handles, importFromProject }) =>
 					const { js } = svelte.compileModule(code, {
 						filename: id,
 						generate: 'client',
-						dev: false,
+						dev,
 					});
 					return { code: js.code, moduleType: 'js' };
 				}
@@ -50,7 +50,7 @@ const compiler: IslandCompiler = async ({ root, handles, importFromProject }) =>
 					filename: id,
 					generate: 'client',
 					css: 'external',
-					dev: false,
+					dev,
 					// Relative, so that the output is the same on every machine.
 					cssHash: ({ hash }) => `svelte-${hash(relative(root, id).split(sep).join('/'))}`,
 				});

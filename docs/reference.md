@@ -629,6 +629,9 @@ add its renderer: `xph/react`, `xph/preact`, `xph/vue` or `xph/svelte`.
 
 `.vue` and `.svelte` files support plain CSS, without Sass or CSS Modules.
 
+If islands import `.css` files, add `"xph/client"` to `types` in `tsconfig.json`, so
+that TypeScript accepts them.
+
 ```ts
 // xph.config.ts
 import react from 'xph/react';
@@ -694,6 +697,18 @@ import Chart from './Chart.tsx';
 <Chart client:visible />
 <Chart client:visible={{ rootMargin: '200px' }} />
 <Chart client:media="(min-width: 50em)" />
+```
+
+### Editing islands
+
+`xph dev` updates an edited island without reloading the page. React and Preact
+components and Vue templates keep their state. Svelte components and edited Vue
+scripts start over.
+
+It uses the development builds of frameworks, so run `xph build` before you deploy.
+
+```sh
+npx xph dev
 ```
 
 ### React and Preact together
