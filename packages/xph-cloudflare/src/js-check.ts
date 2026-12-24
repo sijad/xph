@@ -18,12 +18,12 @@ interface Module {
 	file: string;
 	/** Where each of its exports is named. */
 	exports: Map<string, [start: number, end: number]>;
-	/** Its first `export * from`, whose names are not known without types. */
-	exportsAll?: [start: number, end: number];
+	/** Whether it has an `export * from`, whose names are not known without types. */
+	exportsAll: boolean;
 }
 
 async function readModule(file: string): Promise<Module> {
-	const module: Module = { file, exports: new Map() };
+	const module: Module = { file, exports: new Map(), exportsAll: false };
 	const { statements } = ts.parse(ts.typescriptName(file), await readFile(file, 'utf8'));
 	const add = (name: ts.Node & { text: string }) =>
 		module.exports.set(name.text, [name.end - name.text.length, name.end]);
@@ -37,7 +37,7 @@ async function readModule(file: string): Promise<Module> {
 		} else if (ts.isExportDeclaration(statement)) {
 			if (statement.isTypeOnly) continue;
 			const { exportClause } = statement;
-			if (!exportClause) module.exportsAll ??= [statement.end - 1, statement.end];
+			if (!exportClause) module.exportsAll = true;
 			else if (ts.isNamedExports(exportClause))
 				for (const element of exportClause.elements) if (!element.isTypeOnly) add(element.name);
 		} else if (
@@ -67,108 +67,57 @@ async function globalDeclarations(config: unknown): Promise<string[]> {
 	return names.filter((name, i) => ts.hasGlobalEffects(ts.parse(name, texts[i])));
 }
 
-/** A type that an export must have. */
-interface Rule {
-	name: string;
-	type: string;
-	/** What to say when it doesn't, instead of TypeScript's message. */
-	message?: string;
-}
-
 /** A file that assigns exports to the types they must have, whose errors are about the exports. */
 interface Assignments {
 	name: string;
 	code: string;
 	module: Module;
-	/** Where each assignment ends in `code`, with the rule it is about. */
-	ends: { end: number; rule: Rule }[];
+	/** Where each assignment ends in `code`, with the export it is about. */
+	ends: { end: number; name: string }[];
 }
 
-function assignments(module: Module, rules: Rule[]): Assignments {
+function assignments(module: Module, types: Record<string, string>): Assignments {
 	const { file } = module;
 	let code = `import type { APIRoute, MiddlewareHandler } from ${JSON.stringify(RUNTIME)};\n`;
 	code += `import * as module from ${JSON.stringify('./' + basename(file))};\n`;
 	const ends: Assignments['ends'] = [];
-	for (const rule of rules) {
-		const { name, type } = rule;
-		if (name === '*' ? !module.exportsAll : !module.exports.has(name)) continue;
-		code += `export const _${ends.length}: ${type} = module${name === '*' ? '' : `.${name}`};\n`;
-		ends.push({ end: code.length, rule });
+	for (const [name, type] of Object.entries(types)) {
+		if (!module.exports.has(name)) continue;
+		code += `export const _${ends.length}: ${type} = module.${name};\n`;
+		ends.push({ end: code.length, name });
 	}
-	return { name: ts.typescriptName(file.replace(/\.[jt]s$/, '.check.mts')), code, module, ends };
-}
-
-/** What `handlers.ts` can't export, as `worker.js` exports all of it and spreads its default. */
-function handlerRules(path: string, { exports }: Module): Rule[] {
-	const primitive = 'string | number | bigint | boolean | symbol | null | undefined';
-	const not = (type: string, what: string) =>
-		`typeof module.${what} extends ${type} ? never : unknown`;
-	const only =
-		'a Worker can only export classes, functions and objects. Move it to another file and import it from there.';
-	return [
-		// `ExportedHandler` itself has an optional `fetch`, which is fine.
-		{
-			name: 'default',
-			type: not('{ fetch: object }', 'default'),
-			message: `${path} exports a fetch handler, but the router answers requests. Use an endpoint or src/middleware.ts.`,
-		},
-		{
-			name: 'default',
-			type: not('abstract new (...args: any) => unknown', 'default'),
-			message: `${path} exports a class as its default, whose handlers would never run. Export an object instead, such as \`export default { async scheduled() {} }\`.`,
-		},
-		...[...exports.keys()]
-			.filter((name) => name !== 'default')
-			.map((name) => ({
-				name,
-				type: not(primitive, name),
-				message: `${path} exports ${name}, which stops the Worker from starting: ${only}`,
-			})),
-		{
-			name: '*',
-			type: `{ [K in keyof typeof module]: (typeof module)[K] extends ${primitive} ? never : unknown }`,
-			message: `${path} re-exports a value that stops the Worker from starting: ${only}`,
-		},
-	];
+	return { name: ts.typescriptName(file.replace(/\.ts$/, '.check.mts')), code, module, ends };
 }
 
 /** Types that `wrangler types` declares, for a project that hasn't run it. */
 const WORKER_TYPES = /'(?:Request|Response|Headers|URL|ExportedHandler|Env|cloudflare:\w+)'/;
 
 /**
- * Checks what endpoints, middleware and `handlers.ts` export, and their types, with the options
- * that server blocks are checked with. JavaScript files are only checked for what they export.
+ * Checks what endpoints and middleware export, and their types, with the options that server
+ * blocks are checked with. JavaScript files are only checked for what they export.
  */
 export async function checkModules(project: Project): Promise<Diagnostic[]> {
-	const { srcDir, routes, middleware, handlers } = project;
+	const { srcDir, routes, middleware } = project;
 	const diagnostics: Diagnostic[] = [];
 	const checks: Assignments[] = [];
-	const check = async (file: string, rules: Rule[], missing: [string, string]) => {
+	const check = async (file: string, types: Record<string, string>, missing: [string, string]) => {
 		const module = await readModule(file);
-		if (!module.exportsAll && !rules.some(({ name }) => module.exports.has(name)))
+		if (!module.exportsAll && !Object.keys(types).some((n) => module.exports.has(n)))
 			diagnostics.push(error(missing[0], file, missing[1]));
-		if (file.endsWith('.ts')) checks.push(assignments(module, rules));
+		if (file.endsWith('.ts')) checks.push(assignments(module, types));
 	};
-	const endpointRules = METHODS.map((name) => ({ name, type: 'APIRoute' }));
+	const endpointTypes = Object.fromEntries(METHODS.map((method) => [method, 'APIRoute']));
 	for (const { type, file } of routes)
 		if (type === 'endpoint')
-			await check(file, endpointRules, [
+			await check(file, endpointTypes, [
 				`${pathIn(srcDir, file)} exports no handler.`,
 				'Export a function named after each method it handles, such as GET or POST, or ALL. If it is not an endpoint, start its name with _ or move it out of pages.',
 			]);
 	if (middleware)
-		await check(
-			middleware,
-			[{ name: 'onRequest', type: 'MiddlewareHandler' }],
-			[
-				`${pathIn(srcDir, middleware)} does not export onRequest.`,
-				'Export it as `export const onRequest: MiddlewareHandler = (context, next) => next();`.',
-			],
-		);
-	if (handlers) {
-		const module = await readModule(handlers);
-		checks.push(assignments(module, handlerRules(pathIn(srcDir, handlers), module)));
-	}
+		await check(middleware, { onRequest: 'MiddlewareHandler' }, [
+			`${pathIn(srcDir, middleware)} does not export onRequest.`,
+			'Export it as `export const onRequest: MiddlewareHandler = (context, next) => next();`.',
+		]);
 	if (!checks.length) return diagnostics;
 
 	const options = serverOptions(srcDir);
@@ -199,16 +148,14 @@ export async function checkModules(project: Project): Promise<Diagnostic[]> {
 	for (const [i, { name, module, ends }] of checks.entries()) {
 		const { file } = module;
 		const own = program.diagnostics(sources[i], names);
-		if (own.syntax.length || file.endsWith('.ts'))
-			for (const d of own.syntax.length ? own.syntax : own.types)
-				report(d, file, [d.pos, Math.max(d.end, d.pos + 1)], ts.message(d));
+		for (const d of own.syntax.length ? own.syntax : own.types)
+			report(d, file, [d.pos, Math.max(d.end, d.pos + 1)], ts.message(d));
 		if (own.syntax.length) continue;
 		for (const d of program.diagnostics(name, names).types) {
-			const rule = ends.find(({ end }) => d.pos < end)?.rule;
-			const range = rule && (module.exports.get(rule.name) ?? module.exportsAll);
-			// Other errors than of assignment, such as for the name of a type, are not about the rule.
-			if (!range || (rule.message && d.code !== 2322)) continue;
-			report(d, file, range, rule.message ?? `${rule.name}: ${ts.message(d)}`);
+			const about = ends.find(({ end }) => d.pos < end)?.name;
+			const range = about && module.exports.get(about);
+			if (!range) continue;
+			report(d, file, range, `${about}: ${ts.message(d)}`);
 		}
 	}
 	program.dispose();

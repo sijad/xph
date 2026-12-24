@@ -10,8 +10,6 @@ export interface Project {
 	routes: Route[];
 	/** The module that runs before the routes. */
 	middleware?: string;
-	/** The module with the Worker's handlers other than `fetch`. */
-	handlers?: string;
 }
 
 /** A language the Worker can be in: its source files, and how its router is written. */
@@ -20,9 +18,7 @@ export interface Backend {
 	endpoints: readonly string[];
 	/** Where the middleware may be, in srcDir; the first that exists is used. */
 	middleware: readonly string[];
-	/** Where the Worker's other handlers may be, in srcDir. */
-	handlers: readonly string[];
-	/** Problems of the endpoints, middleware and handlers. */
+	/** Problems of the endpoints and middleware. */
 	check(project: Project): Promise<Diagnostic[]>;
 	write(project: Project): Promise<void>;
 }

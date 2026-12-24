@@ -118,7 +118,7 @@ async function writeHeaders(client: string, assetBase: string) {
 }
 
 /**
- * Build the components, then the router: `worker.js` in outDir for JavaScript, `router.rs`
+ * Build the components, then the router: `router.js` in outDir for JavaScript, `router.rs`
  * beside outDir for Rust. Static files (`public/` and the built assets) go to `dist/client`.
  */
 export async function build(config: Config, options: Options = {}): Promise<Result> {
@@ -163,7 +163,6 @@ export async function build(config: Config, options: Options = {}): Promise<Resu
 		outDir,
 		routes,
 		middleware: await find(backend.middleware),
-		handlers: await find(backend.handlers),
 	};
 	result.diagnostics.push(...(await backend.check(project)));
 	if (result.diagnostics.some((d) => d.severity === 'error')) return result;

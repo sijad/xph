@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "{{name}}",
-  "main": "dist/server/worker.js",
+  "main": "src/worker.ts",
   "compatibility_date": "2026-06-01",
   // For context() in server blocks, which reads the request.
   "compatibility_flags": ["nodejs_als"],

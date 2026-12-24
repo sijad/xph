@@ -1,5 +1,5 @@
 /**
- * The Worker side of the router: what the generated `worker.js` runs. It uses no Node.js APIs.
+ * The Worker side of the router: what the generated `router.js` runs. It uses no Node.js APIs.
  * Path handling follows Astro's server: decode, redirect duplicate trailing slashes, then try
  * the routes in order, with `/404` and `/500` going to their pages first.
  */
@@ -60,7 +60,7 @@ export type MiddlewareHandler = (
 	next: () => Promise<Response>,
 ) => Response | Promise<Response>;
 
-/** A route, as the build writes it into `worker.js`. */
+/** A route, as the build writes it into `router.js`. */
 export interface RouteEntry {
 	route: string;
 	pattern: RegExp;
@@ -422,27 +422,4 @@ export async function handle(router: Router, request: Request): Promise<Response
 	return scope.run(context, () =>
 		middleware ? settle(router, context, () => middleware(context, next)) : next(),
 	);
-}
-
-/** The methods that a class instance inherits, which spreading it leaves out, bound to it. */
-function inherited(instance: object): Record<string, unknown> {
-	const methods: Record<string, unknown> = {};
-	let proto = Object.getPrototypeOf(instance);
-	for (; proto && proto !== Object.prototype; proto = Object.getPrototypeOf(proto))
-		for (const [name, { value }] of Object.entries(Object.getOwnPropertyDescriptors(proto)))
-			if (name !== 'constructor' && typeof value === 'function')
-				methods[name] ??= value.bind(instance);
-	return methods;
-}
-
-/**
- * The Worker: `export default createWorker({ routes, renderer })`. `handlers` are its other ones,
- * such as `scheduled` and `queue`.
- */
-export function createWorker<Handlers extends object = {}>(router: Router, handlers?: Handlers) {
-	return {
-		...(handlers && inherited(handlers)),
-		...handlers,
-		fetch: (request: Request) => handle(router, request),
-	} as Handlers & { fetch(request: Request): Promise<Response> };
 }

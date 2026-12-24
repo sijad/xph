@@ -70,12 +70,12 @@ async function fromTemplate(name: string): Promise<string> {
 	return root;
 }
 
-/** The template with the routes, middleware and handlers of `fixtures/cloudflare`. */
+/** The template with the routes, middleware and Worker of `fixtures/cloudflare`. */
 async function withFixtures(name: string): Promise<string> {
 	const root = await fromTemplate(name);
 	const fixture = name.slice('cloudflare-'.length);
 	await cp(join(repo, 'tests/fixtures/cloudflare', fixture), root, { recursive: true });
-	const lib = join(root, 'src/lib.rs');
+	const worker = join(root, 'src/worker.rs');
 	if (fixture === 'rust') {
 		// Common crates, with the features they need to run on Workers.
 		const manifest = join(root, 'Cargo.toml');
@@ -92,8 +92,8 @@ uuid = "1"`,
 			),
 		);
 		await writeFile(
-			lib,
-			(await readFile(lib, 'utf8')) +
+			worker,
+			(await readFile(worker, 'utf8')) +
 				'\n#[event(scheduled)]\nasync fn scheduled(event: worker::ScheduledEvent, _env: Env, _ctx: worker::ScheduleContext) {\n    worker::console_log!("scheduled {}", event.cron());\n}\n',
 		);
 	} else await promisify(execFile)('npx', ['--yes', 'wrangler@4', 'types'], { cwd: root });

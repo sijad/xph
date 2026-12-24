@@ -287,23 +287,42 @@ Check paths with `context.path`, or `context.path()` in Rust, not with `context.
 `/admin` can also be `/%61dmin`, or `context.url`, where `/café` is `/caf%C3%A9`.
 `context.route`, or `context.route()`, is the route that matched, such as `/admin/[id]`.
 
-The router declares the endpoint and middleware modules, so leave them out of `src/lib.rs`.
+The router declares the endpoint and middleware modules, so leave them out of `src/worker.rs`.
 
 ## Cron, queues and Durable Objects
 
-In JavaScript, `src/handlers.ts` holds the Worker's handlers other than `fetch`. Its named
-exports, such as Durable Object classes, are exported from the Worker too, so they can't be strings
-or numbers.
+`src/worker.ts` or `src/worker.rs` is the Worker itself. Its `fetch` calls the router, and
+handlers of other events go beside it. Durable Object classes are exported from it too.
 
 ```ts
+import { handle } from '../dist/server/router.js';
+
 export default {
+	fetch: (request) => handle(request),
+
 	async scheduled(controller, env) {
 		await env.POSTS.delete('draft');
 	},
 } satisfies ExportedHandler<Env>;
 ```
 
-In Rust, add them to `src/lib.rs`, such as a function with `#[event(scheduled)]`.
+```rust
+#[event(fetch)]
+async fn fetch(request: Request, env: Env, _ctx: Context) -> Result<Response> {
+    router::handle(request, env).await
+}
+
+#[event(scheduled)]
+async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
+    let posts = env.kv("POSTS").expect("the POSTS binding");
+    if let Err(error) = posts.delete("draft").await {
+        console_error!("{error}");
+    }
+}
+```
+
+Cron times are in `wrangler.jsonc`: `"triggers": { "crons": ["0 0 * * *", "*/5 * * * *"] }`. Every
+one calls `scheduled`, where `controller.cron`, or `event.cron()` in Rust, is the one that ran.
 
 ## Setting up by hand
 
@@ -314,10 +333,11 @@ npm install --save-dev xph xph-cloudflare wrangler
 `xph.config.ts` sets `target: 'js'` or `'rust'`, with the pages in `srcDir/pages`.
 `npx xph-cloudflare build` builds the components and writes the router:
 
-- JavaScript: `worker.js` in `outDir`. Point `main` in `wrangler.jsonc` at it.
+- JavaScript: `router.js` in `outDir`. Write `src/worker.ts` as [above](#cron-queues-and-durable-objects),
+  and point `main` in `wrangler.jsonc` at it.
 - Rust: `router.rs` beside `outDir`. Set `outDir: 'dist/server/views'`, outside the `src` that
   Wrangler watches, so that writing them doesn't start another build. Declare both modules in
-  `src/lib.rs` with `#[path = "../dist/server/router.rs"] mod router;` and
+  `src/worker.rs`, the `path` under `[lib]` in `Cargo.toml`, with `#[path = "../dist/server/router.rs"] mod router;` and
   `#[path = "../dist/server/views/mod.rs"] mod views;`, and call `router::handle(request, env).await` from the
   `#[event(fetch)]` function.
 

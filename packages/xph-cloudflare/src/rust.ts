@@ -652,7 +652,7 @@ async function checkRust({ srcDir, routes, middleware }: Project): Promise<Diagn
 	return diagnostics;
 }
 
-/** `router.rs` beside outDir. Handlers of other events are functions in the crate's `lib.rs`. */
+/** `router.rs` beside outDir, whose `handle` the crate's `fetch` event calls. */
 async function writeRouter({ outDir, routes, middleware }: Project) {
 	const directory = dirname(outDir);
 	const endpoints = new Map<string, string>();
@@ -671,7 +671,6 @@ async function writeRouter({ outDir, routes, middleware }: Project) {
 export const rust: Backend = {
 	endpoints: ['.rs'],
 	middleware: ['middleware.rs', join('middleware', 'mod.rs')],
-	handlers: [],
 	check: checkRust,
 	write: writeRouter,
 };

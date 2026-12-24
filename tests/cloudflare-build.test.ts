@@ -7,7 +7,6 @@ import { build, type Config } from '../packages/xph-cloudflare/src/build.js';
 import { rustMatcher } from '../packages/xph-cloudflare/src/rust.js';
 import {
 	cookieOf,
-	createWorker,
 	documentOf,
 	handle,
 	isCrossSite,
@@ -90,7 +89,7 @@ describe('props', () => {
 });
 
 describe('output', () => {
-	it('writes worker.js and the static files for JavaScript', async () => {
+	it('writes router.js and the static files for JavaScript', async () => {
 		const { root, config } = await project({
 			'public/robots.txt': 'User-agent: *',
 			'src/components/Box.xph': '<div><slot /></div><style>div { color: red }</style>',
@@ -99,9 +98,9 @@ describe('output', () => {
 		});
 		const result = await build(config);
 		expect(messages(result)).toEqual([]);
-		const worker = await readFile(join(root, 'dist/server/worker.js'), 'utf8');
-		expect(worker).toContain(`import page0 from "./components/pages/index.js";`);
-		expect(worker).not.toContain('_draft');
+		const router = await readFile(join(root, 'dist/server/router.js'), 'utf8');
+		expect(router).toContain(`import page0 from "./components/pages/index.js";`);
+		expect(router).not.toContain('_draft');
 		expect(await readdir(join(root, 'dist/client'))).toEqual(['_headers', 'assets', 'robots.txt']);
 		expect((await readdir(join(root, 'dist/client/assets')))[0]).toMatch(/\.css$/);
 	});
@@ -213,7 +212,7 @@ describe('documents', () => {
 	);
 });
 
-describe('endpoints, middleware and handlers', () => {
+describe('endpoints and middleware', () => {
 	const page = { 'src/pages/index.xph': '<p>home</p>' };
 	const tsconfig = {
 		'tsconfig.json':
@@ -221,19 +220,21 @@ describe('endpoints, middleware and handlers', () => {
 		'package.json': '{ "type": "module" }',
 	};
 
-	it('puts them into worker.js', async () => {
+	it('puts them into router.js', async () => {
 		const { root, config } = await project({
 			...page,
 			'src/pages/api/[id].ts': 'export const GET = () => new Response("ok");',
 			'src/middleware.ts': 'export const onRequest = (_: unknown, next: () => any) => next();',
-			'src/handlers.ts': 'export class Counter {}\nexport default { scheduled() {} };',
 		});
 		expect(messages(await build(config))).toEqual([]);
-		const worker = await readFile(join(root, 'dist/server/worker.js'), 'utf8');
-		expect(worker).toContain('import * as endpoint0 from "../../src/pages/api/[id].ts";');
-		expect(worker).toContain('import { onRequest } from "../../src/middleware.ts";');
-		expect(worker).toContain('export * from "../../src/handlers.ts";');
-		expect(worker).toContain('status: 200, endpoint: endpoint0 }');
+		const router = await readFile(join(root, 'dist/server/router.js'), 'utf8');
+		expect(router).toContain('import * as endpoint0 from "../../src/pages/api/[id].ts";');
+		expect(router).toContain('import { onRequest } from "../../src/middleware.ts";');
+		expect(router).toContain('export const handle = (request) => answer(router, request);');
+		expect(await readFile(join(root, 'dist/server/router.d.ts'), 'utf8')).toContain(
+			'export declare function handle(request: Request): Promise<Response>;',
+		);
+		expect(router).toContain('status: 200, endpoint: endpoint0 }');
 	});
 
 	it('type-checks them', async () => {
@@ -247,7 +248,6 @@ describe('endpoints, middleware and handlers', () => {
 			'src/pages/locals.ts':
 				"import type {} from './index.js';\nexport const GET = (context: { cookie(name: string): string | undefined }) => new Response(context.cookie('a'));",
 			'src/middleware.ts': 'export const onRequest = () => 1;',
-			'src/handlers.ts': 'export default { fetch: () => new Response() };',
 		});
 		const result = await build(config, { write: false });
 		const found = result.diagnostics.map((d) => [
@@ -267,10 +267,6 @@ describe('endpoints, middleware and handlers', () => {
 			'middleware.ts',
 			"onRequest: Type '() => number' is not assignable to type 'MiddlewareHandler'.",
 		]);
-		expect(found).toContainEqual([
-			'handlers.ts',
-			'handlers.ts exports a fetch handler, but the router answers requests. Use an endpoint or src/middleware.ts.',
-		]);
 		const text = result.diagnostics.find((d) => d.filename!.endsWith('text.ts'))!;
 		expect([text.start, text.end]).toEqual([13, 16]);
 	});
@@ -280,7 +276,6 @@ describe('endpoints, middleware and handlers', () => {
 			...page,
 			'src/pages/a.js': 'export const GET = (context) => new Response(context.url.pathname);',
 			'src/middleware.js': 'export function onRequest(context, next) { return next(); }',
-			'src/handlers.js': 'export default { scheduled() {} };',
 		};
 		for (const more of [{}, tsconfig]) {
 			const { config } = await project({ ...files, ...more });
@@ -316,32 +311,6 @@ describe('endpoints, middleware and handlers', () => {
 		expect(messages(await build(config, { write: false })).map((m) => m.split('\n')[0])).toEqual([
 			"GET: Type '() => number' is not assignable to type 'APIRoute'.",
 		]);
-	});
-
-	it.each(['ts', 'js'])('reports what a Worker cannot export from handlers.%s', async (ext) => {
-		const check = async (code: string, more: Record<string, string> = {}) => {
-			const file = 'src/handlers.' + ext;
-			const { config } = await project({ ...page, ...tsconfig, ...more, [file]: code });
-			return messages(await build(config, { write: false }));
-		};
-		const other = 'src/other.' + ext;
-		const starts = (name: string) =>
-			`handlers.${ext} exports ${name}, which stops the Worker from starting: a Worker can only export classes, functions and objects. Move it to another file and import it from there.`;
-		expect(
-			await check(
-				"export const CRON = '0 0 * * *', LIMIT = 3;\nexport class Counter {}\nexport const list = [1];\nexport function f() {}\nexport default { scheduled() {} };",
-			),
-		).toEqual([starts('CRON'), starts('LIMIT')]);
-		expect(
-			(await check(`export * from './other.${ext}';`, { [other]: 'export const A = 1;' }))[0],
-		).toContain('re-exports a value that stops the Worker from starting');
-		expect(
-			await check(`export * from './other.${ext}';`, { [other]: 'export class A {}' }),
-		).toEqual([]);
-		expect(await check('class A { scheduled() {} }\nexport default new A();')).toEqual([]);
-		expect((await check('export default class { scheduled() {} }'))[0]).toContain(
-			'exports a class as its default, whose handlers would never run.',
-		);
 	});
 
 	it('finds handlers in Rust as rustc does', async () => {
@@ -456,52 +425,6 @@ describe('middleware', () => {
 				return next();
 			});
 		expect(seen).toEqual(['/réservé', '/réservé', '/a b', '/admin']);
-	});
-});
-
-describe('handlers of other events', () => {
-	const router = { routes: [], renderer: () => ({}) as never };
-
-	it('keeps the methods of a class instance, and what they use', () => {
-		class Base {
-			#runs = 0;
-			scheduled() {
-				return `${this.name()} ${++this.#runs}`;
-			}
-			queue() {
-				return 'base';
-			}
-			name() {
-				return 'base';
-			}
-		}
-		class Handlers extends Base {
-			email = () => this.name();
-			override name() {
-				return 'own';
-			}
-			override queue() {
-				return super.queue() + ' and own';
-			}
-			fetch() {
-				return 'not the router';
-			}
-		}
-		const { scheduled, queue, email, fetch } = createWorker(router, new Handlers());
-		expect([scheduled(), scheduled(), queue(), email()]).toEqual([
-			'own 1',
-			'own 2',
-			'base and own',
-			'own',
-		]);
-		expect(fetch(new Request('https://a.test/'))).toBeInstanceOf(Promise);
-	});
-
-	it('leaves a plain object as it is', () => {
-		const scheduled = () => {};
-		expect(Object.keys(createWorker(router, { scheduled }))).toEqual(['scheduled', 'fetch']);
-		expect(createWorker(router, { scheduled }).scheduled).toBe(scheduled);
-		expect(Object.keys(createWorker(router))).toEqual(['fetch']);
 	});
 });
 
