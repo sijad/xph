@@ -216,6 +216,14 @@ export async function bundleCSSFile(
 	return { css, classes };
 }
 
+/** The class names of a CSS module, and the files that they come from, for editors. */
+export async function cssClasses(file: string, root: string) {
+	const inputs = new Set<string>();
+	const config = await loadPostCSS(dirname(file));
+	const { classes } = await bundleCSSFile(file, inputs, { config, read() {}, warn() {} }, root);
+	return { names: Object.keys(classes ?? {}), inputs: [...inputs] };
+}
+
 /** A CSS module as a script imports it: the classes by name, also as exports where the name can be one. */
 function classesModule(classes: Record<string, string>): string {
 	const named = Object.entries(classes).filter(

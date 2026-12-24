@@ -15,6 +15,7 @@ import {
 import { formatComponent, FormattingSyntaxError, projectFormatOptions } from './format.js';
 import { DiagnosticsWorker, type DiagnosticsRequest } from './diagnostics.js';
 import { StylesheetLanguageService } from './css.js';
+import { queryCSSModule, type ScriptRegion } from './css-modules.js';
 import { ScriptLanguageService } from './scripts.js';
 import {
 	cssPropertyDeclarations,
@@ -85,7 +86,7 @@ function moveDiagnostics(items: any[], before: string, after: string) {
 
 /** Files that the analysis of components and their server blocks depends on. */
 const WATCHED_FILES =
-	'**/{*.xph,*.php,*.rs,*.go,*.ts,*.mts,*.cts,*.tsx,*.js,*.mjs,*.cjs,go.mod,go.sum,Cargo.toml,Cargo.lock,tsconfig.json}';
+	'**/{*.xph,*.css,*.scss,*.sass,*.php,*.rs,*.go,*.ts,*.mts,*.cts,*.tsx,*.js,*.mjs,*.cjs,go.mod,go.sum,Cargo.toml,Cargo.lock,tsconfig.json}';
 
 /** The project's config file, to load again when it changes. */
 export interface ConfigSource {
@@ -629,7 +630,7 @@ export class LanguageServer {
 					// diagnostics see (such as a regenerated acf.generated.php) all affect open documents.
 					if (
 						params.changes.some((change: { uri: string }) =>
-							/\.(?:xph|php|[cm]?[jt]sx?)$/.test(change.uri),
+							/\.(?:xph|php|css|scss|sass|[cm]?[jt]sx?)$/.test(change.uri),
 						)
 					)
 						for (const uri of this.documents.keys()) this.schedule(uri);
@@ -789,6 +790,28 @@ export class LanguageServer {
 				html.html,
 				html.node,
 			);
+		const front = /^---[^\S\r\n]*\r?\n([\s\S]*?)^---/m.exec(doc.text);
+		const frontmatter = front?.index === 0 && {
+			start: front[0].indexOf('\n') + 1,
+			end: front[0].length - 3,
+		};
+		let script: ScriptRegion | false | undefined;
+		if (html?.embedded === 'script')
+			script = { start: html.node.startTagEnd!, end: html.node.endTagStart ?? html.node.end };
+		else if (frontmatter && (offset <= frontmatter.end || html?.expression)) script = frontmatter;
+		if (script) {
+			const { text } = doc;
+			const answer = await queryCSSModule(
+				method,
+				text,
+				offset,
+				script,
+				fileURLToPath(uri),
+				projectRoot(this.config, this.rootUri),
+				this.unsaved(),
+			);
+			if (answer) return doc.text === text ? answer : null;
+		}
 		if (html?.embedded === 'script') {
 			const { text } = doc;
 			const response = await this.scripts.query(

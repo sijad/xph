@@ -432,7 +432,7 @@ export async function activate(context: vscode.ExtensionContext) {
 	// acf.generated.php or a rebuilt view;
 	// TypeScript files can declare types components import, such as ACF groups.
 	const watcher = vscode.workspace.createFileSystemWatcher(
-		'**/{*.xph,*.php,*.rs,*.go,*.ts,*.mts,*.cts,*.tsx,*.js,*.mjs,*.cjs,go.mod,go.sum,Cargo.toml,Cargo.lock,tsconfig.json}',
+		'**/{*.xph,*.css,*.scss,*.sass,*.php,*.rs,*.go,*.ts,*.mts,*.cts,*.tsx,*.js,*.mjs,*.cjs,go.mod,go.sum,Cargo.toml,Cargo.lock,tsconfig.json}',
 	);
 	const changed = (type: number) => (uri: vscode.Uri) => {
 		send('workspace/didChangeWatchedFiles', { changes: [{ uri: uri.toString(), type }] });
