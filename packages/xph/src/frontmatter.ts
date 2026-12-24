@@ -42,8 +42,8 @@ export interface Frontmatter {
 	runtime?: string;
 	/** Imported stylesheets, in order. Those of CSS modules are already read, by file, for their class names. */
 	cssImports: { path: string; sheets?: Map<string, Root> }[];
-	/** The names bound to all the classes of a CSS module. */
-	cssModules: Set<string>;
+	/** The names bound to all the classes of a CSS module, and whether the classes are known. */
+	cssModules: Map<string, boolean>;
 	svgImports: Map<string, SvgImport>;
 	/** Components of other frameworks, by the name they are used as. */
 	islands: Map<string, Island>;
@@ -62,7 +62,7 @@ export async function analyzeFrontmatter(
 	const { source, filename, result } = ctx;
 	const front = ast.children.find((n) => n.type === 'frontmatter');
 	const code = front?.type === 'frontmatter' ? front.value : '';
-	const start = front ? source.indexOf(code, 3) : 0;
+	const start = front ? source.indexOf('---') + 3 : 0;
 	const sf = ts.parse(filename + '.ts', code);
 	const fm: Frontmatter = {
 		code,
@@ -73,7 +73,7 @@ export async function analyzeFrontmatter(
 		constantNames: [],
 		executable: '',
 		cssImports: [],
-		cssModules: new Set(),
+		cssModules: new Map(),
 		svgImports: new Map(),
 		islands: new Map(),
 	};
@@ -306,22 +306,26 @@ async function analyzeCSSModule(
 		}
 	} catch (e) {
 		// The classes are unknown, so that using them is no error of its own.
-		for (const name of wholes) if (name) bind(name.text, {}, CLASSES);
+		const unknown = (name: string) => {
+			bind(name, {}, CLASSES);
+			fm.cssModules.set(name, false);
+		};
+		for (const name of wholes) if (name) unknown(name.text);
 		for (const { name, propertyName } of named)
-			if ((propertyName ?? name).text === 'default') bind(name.text, {}, CLASSES);
+			if ((propertyName ?? name).text === 'default') unknown(name.text);
 			else bind(name.text, '', 'string');
 		throw new Error(`Asset: ${(e as Error).message}`, { cause: e });
 	}
 	for (const name of wholes)
 		if (name) {
 			bind(name.text, classes, CLASSES);
-			fm.cssModules.add(name.text);
+			fm.cssModules.set(name.text, true);
 		}
 	for (const binding of named) {
 		const exported = (binding.propertyName ?? binding.name).text;
 		if (exported === 'default') {
 			bind(binding.name.text, classes, CLASSES);
-			fm.cssModules.add(binding.name.text);
+			fm.cssModules.set(binding.name.text, true);
 			continue;
 		}
 		if (!Object.hasOwn(classes, exported) && !ctx.options.contractsOnly)
@@ -344,7 +348,7 @@ export function checkClassNames(fm: Frontmatter, expressions: Expressions) {
 		if (
 			(ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
 			ts.isIdentifier(node.expression) &&
-			fm.cssModules.has(node.expression.text)
+			fm.cssModules.get(node.expression.text)
 		) {
 			const key = ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
 			const name = ts.isPropertyAccessExpression(node)
@@ -544,7 +548,7 @@ async function readSvg(file: string): Promise<SvgImport> {
 			throw new Error('SVG attributes must be static.');
 		return {
 			name: a.name,
-			value: a.kind === 'empty' ? (true as const) : decodeHTMLAttribute(a.value),
+			value: a.kind === 'empty' ? '' : decodeHTMLAttribute(a.value),
 		};
 	});
 	const content = svgSource.slice(root.openingEnd, root.end).replace(/<\/svg\s*>\s*$/, '');

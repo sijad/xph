@@ -205,9 +205,6 @@ export async function bundleCSSFile(
 						.digest('hex')
 						.slice(0, 8)}`,
 				resolve: (specifier, importer) => {
-					// The plugin reads the file itself, as CSS.
-					if (sassLanguage(specifier.replace(/["']$/, '')))
-						throw new Error(`\`composes\` takes classes of CSS files only, not of ${specifier}.`);
 					const path = resolveCSS(specifier, dirname(importer));
 					inputs.add(path);
 					if (isCSSModule(path)) composed.add(path);

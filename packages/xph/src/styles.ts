@@ -22,7 +22,7 @@ import {
 	type PostCSS,
 } from './bundle.js';
 import { compileSass, SassError } from './sass.js';
-import { isTemplateElement, templateChildren, type TemplateNode } from './astro.js';
+import { isTemplateElement, tagName, templateChildren, type TemplateNode } from './astro.js';
 import type { Frontmatter } from './frontmatter.js';
 
 /** Bundle a component `<script>` into one minified browser module. */
@@ -159,15 +159,20 @@ export class Assets {
 		}
 	}
 
-	private async visit(n: TemplateNode): Promise<void> {
+	private async visit(n: TemplateNode, inPlace = false): Promise<void> {
 		if (!isTemplateElement(n) || (n.name !== 'script' && n.name !== 'style')) {
-			for (const c of templateChildren(n)) await this.visit(c);
+			for (const c of templateChildren(n))
+				await this.visit(c, inPlace || /^(?:noscript|template)$/i.test(tagName(n) ?? ''));
 			return;
 		}
 		const { ctx } = this;
 		const { source, filename, error } = ctx;
-		if (n.attributes.some((a) => a.name === 'is:inline')) {
+		// As in Astro, styles stay in a <noscript>, which only applies without scripts, and in a
+		// <template>, whose shadow root the page's stylesheets do not reach.
+		if ((inPlace && n.name === 'style') || n.attributes.some((a) => a.name === 'is:inline')) {
 			for (const a of n.attributes) {
+				if (inPlace && a.name === 'lang' && a.value.toLowerCase() !== 'css')
+					error('Styles in <noscript> and <template> stay as written: use CSS.', a.start);
 				if (a.kind !== 'empty' && a.kind !== 'quoted')
 					error('Runtime interpolation in scripts and styles is unsupported.', a.start);
 				if (a.name === 'is:inline' && a.kind !== 'empty')
@@ -268,7 +273,12 @@ function scopeStyles(css: Root, ctx: CompileContext) {
 			selectors.each((sel: any) => {
 				let compound: any[] = [];
 				const finish = () => {
+					// Those of the whole page are rarely the component's own elements, as in Astro.
+					const isPage = compound.some((node) =>
+						node.type === 'tag' ? /^(?:html|body)$/i.test(node.value) : node.value === ':root',
+					);
 					if (
+						!isPage &&
 						!compound.some((node) => node.type === 'nesting') &&
 						compound.some((node) => node.type !== 'pseudo' || node.value !== ':global')
 					) {

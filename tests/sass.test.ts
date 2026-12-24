@@ -118,6 +118,23 @@ document.title = styles.card;</script>`,
 		expect(JSON.stringify(js)).toContain(title);
 	});
 
+	it('composes classes of plain and Sass files, as Astro does', async () => {
+		const root = await project({
+			'src/plain.css': '.plain { color: red }',
+			'src/sizes.module.scss': '$size: 11px;\n.small { font-size: $size }',
+			'src/a.module.css':
+				".a { composes: small from './sizes.module.scss'; composes: plain from './plain.css'; color: blue }",
+			'src/Page.xph': "---\nimport s from './a.module.css';\n---\n<p class={s.a} />",
+		});
+		const result = await build({ target: 'js', root });
+		expect(messages(result)).toEqual([]);
+		expect(await sheets(result)).toMatch(
+			/^\._small_\w+\{font-size:11px\}\s*\._plain_\w+\{color:red\}\._a_\w+\{color:#00f\}\s*$/,
+		);
+		const { js } = result.components.get(join(root, 'src/Page.xph'))!;
+		expect(JSON.stringify(js)).toMatch(/_a_\w{8} _small_\w{8} _plain_\w{8}/);
+	});
+
 	it('reports errors where they are', async () => {
 		const root = await project({ 'bad.scss': '$a: 1;\n.a { b: $none }' });
 		const check = async (source: string) => {
@@ -141,6 +158,19 @@ document.title = styles.card;</script>`,
 		]);
 		expect(await check('<p />\n<style lang="scss">@use "./bad";</style>')).toEqual([
 			[`Asset: ${file}:2:9: Undefined variable.`, '<styl'],
+		]);
+		// A class of a module that cannot be read, or that it lacks, is no second error.
+		await writeFile(join(root, 'bad.module.scss'), '.a { b: $none }');
+		await writeFile(join(root, 'good.module.scss'), '.a { color: red }');
+		const listed = (module: string) =>
+			check(
+				`---\nimport s from './${module}.module.scss';\n---\n<p class:list={{ [s.on]: true }} />`,
+			);
+		expect(await listed('bad')).toEqual([
+			[`Asset: ${join(root, 'bad.module.scss')}:1:9: Undefined variable.`, expect.any(String)],
+		]);
+		expect(await listed('good')).toEqual([
+			['The CSS module has no class "on". It has: a.', 'on]: '],
 		]);
 		expect(await check('<p />\n<style lang="less">p {}</style>')).toEqual([
 			['Asset: Styles take CSS, "scss" or "sass", not "less".', '<styl'],

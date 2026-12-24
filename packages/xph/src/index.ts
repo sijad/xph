@@ -14,6 +14,7 @@ export {
 	diagnosticLocation,
 	byteOffset,
 	extractServerScript,
+	findFrontmatter,
 } from './source.js';
 export { targetOf } from './targets.js';
 export { explain, diagnosticCodes } from './explain.js';

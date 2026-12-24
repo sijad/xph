@@ -115,6 +115,30 @@ echo \\Xph\\render('Page', ['show'=>true, 'items'=>[]]);`,
 	});
 });
 
+describe('Astro-style source', () => {
+	it.each(['\n', '\r\n\r\n', '\uFEFF', '  '])('reads frontmatter after %j', async (before) => {
+		const source = `${before}---\nexport interface Props { a: string }\nconst b = 'B';\n---\n<p>{props.a}{b}{props.c}</p>`;
+		const result = await compile(source);
+		expect(result.diagnostics.map((d) => [d.message, source.slice(d.start, d.end)])).toEqual([
+			[expect.stringContaining("Property 'c' does not exist"), 'c'],
+		]);
+	});
+
+	it('keeps attributes without a value, and slots of custom elements', async () => {
+		await project(
+			{
+				'Page.xph':
+					'<my-tabs><b slot="title" data-active class disabled>T</b><Fragment><i slot="x">X</i></Fragment></my-tabs>',
+			},
+			(root) => {
+				expect(php(root, "echo \\Xph\\render('Page', []);")).toBe(
+					'<my-tabs><b slot="title" data-active="" class="" disabled>T</b><i slot="x">X</i></my-tabs>',
+				);
+			},
+		);
+	});
+});
+
 describe('Astro-style component composition', () => {
 	it('forwards named and default slots through an intermediate component', async () => {
 		await project(
@@ -271,6 +295,39 @@ console.log('browser-result', value);
 				expect(messages).toEqual([['browser-result', 6]]);
 			},
 		);
+	});
+
+	it('leaves selectors of the whole page unscoped', async () => {
+		const result = await compile(
+			`<p>x</p>
+<style>:root { --a: 1px } html, body.dark { margin: 0 } :root.dark p { top: 0 } p { @media print { left: 0 } }</style>`,
+			{ scopeId: 'Scope' },
+		);
+		expect(result.diagnostics).toEqual([]);
+		expect(result.assets[0].content.replace(/\[data-xph-[\w-]+\]/g, '[S]').trim()).toBe(
+			':root{--a:1px}html,body.dark{margin:0}:root.dark p[S]{top:0}p[S]{@media print{left:0}}',
+		);
+	});
+
+	it('leaves the styles of <noscript> and <template> where they are', async () => {
+		await project(
+			{
+				'Page.xph':
+					'<noscript><style>.js { display: none }</style></noscript><template shadowrootmode="open"><div><style>p { color: red }</style></div></template><p class="js">x</p>',
+			},
+			async (root, result) => {
+				expect(result.manifest.Page.assets).toEqual([]);
+				expect(php(root, "echo \\Xph\\render('Page', []);")).toBe(
+					'<noscript><style>.js { display: none }</style></noscript><template shadowrootmode="open"><div><style>p { color: red }</style></div></template><p class="js">x</p>',
+				);
+			},
+		);
+		const { diagnostics } = await compile(
+			'<noscript><style lang="scss">p { b { top: 0 } }</style></noscript>',
+		);
+		expect(diagnostics.map((d) => d.message)).toEqual([
+			'Styles in <noscript> and <template> stay as written: use CSS.',
+		]);
 	});
 
 	it('scopes each selector compound, including nested media rules, without scoping keyframe steps', async () => {

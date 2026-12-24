@@ -1,4 +1,5 @@
 import * as ts from './ts.js';
+import { isBooleanAttribute } from './static-html.js';
 import { decodeHTMLAttribute } from 'entities';
 import {
 	isTemplateElement,
@@ -418,7 +419,10 @@ export abstract class Lowering {
 			}
 			const code =
 				a.kind === 'static'
-					? this.constantCode(a.value)
+					? this.constantCode(
+							// As written: an attribute without a value has an empty one.
+							a.value === true && !component && !isBooleanAttribute(a.name) ? '' : a.value,
+						)
 					: this.attributeCode(a.name, a.expression, component, n.name);
 			if (a.name === 'set:html' || a.name === 'set:text') {
 				if (component || n.name === 'slot') report(a.name + ' requires an HTML element.', a.at);
@@ -829,16 +833,23 @@ export function validateSlots(
 	error: (message: string, start: number) => void,
 	parentComponent = false,
 	callbackParent = parentComponent,
+	/** Inside a custom element, whose shadow root has slots of its own. */
+	custom = false,
 ) {
 	for (const node of nodes) {
 		if (node.kind === 'element') {
-			if (!parentComponent && node.attributes.some((a) => a.name === 'slot'))
+			if (
+				!parentComponent &&
+				!(custom && !node.component && !node.fragment) &&
+				node.attributes.some((a) => a.name === 'slot')
+			)
 				error('Slot assignments must be direct children of an imported component.', node.start);
 			validateSlots(
 				node.children,
 				error,
 				!!node.component,
 				!!node.component || (parentComponent && !!node.fragment),
+				!node.component && (node.name.includes('-') || (custom && !!node.fragment)),
 			);
 		} else if (node.kind === 'slot-callback') {
 			if (!callbackParent)
@@ -848,9 +859,10 @@ export function validateSlots(
 				);
 			validateSlots(node.children, error);
 		} else if (node.kind === 'branch') {
-			validateSlots(node.yes, error);
-			validateSlots(node.no, error);
-		} else if (node.kind === 'loop' || node.kind === 'slot') validateSlots(node.children, error);
+			validateSlots(node.yes, error, false, false, custom);
+			validateSlots(node.no, error, false, false, custom);
+		} else if (node.kind === 'loop' || node.kind === 'slot')
+			validateSlots(node.children, error, false, false, custom);
 	}
 }
 

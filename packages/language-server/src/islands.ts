@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, resolve } from 'node:path';
-import { ts, type Config } from 'xph';
+import { findFrontmatter, ts, type Config } from 'xph';
 import { declarationsOf } from './typescript.js';
 
 type Span = [start: number, end: number];
@@ -20,10 +20,10 @@ export interface IslandImport {
 /** What a component imports from files that a configured renderer handles. */
 export function islandImports(text: string, config: Partial<Config>): IslandImport[] {
 	const extensions = (config.renderers ?? []).flatMap((renderer) => renderer.extensions);
-	const front = /^---[^\S\r\n]*\r?\n([\s\S]*?)^---/m.exec(text);
-	if (!extensions.length || front?.index !== 0) return [];
-	const offset = front[0].indexOf('\n') + 1;
-	const file = ts.parse('/frontmatter.ts', front[1]);
+	const front = findFrontmatter(text);
+	if (!extensions.length || !front) return [];
+	const offset = front.start;
+	const file = ts.parse('/frontmatter.ts', front.code);
 	const span = (node: ts.Node): Span => [offset + node.getStart(file), offset + node.end];
 	return file.statements.flatMap((statement) => {
 		if (!ts.isImportDeclaration(statement)) return [];

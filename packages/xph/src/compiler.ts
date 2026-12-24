@@ -158,6 +158,7 @@ async function finishPrepared(
 	expressions.typeCheck();
 	const constants = await evaluateBuildTime(ctx, fm, expressions);
 	expressions.constants = constants;
+	expressions.cssModules = fm.cssModules;
 	checkClassNames(fm, expressions);
 	result.virtual = { code: expressions.code, mappings: expressions.mappings };
 	diagnostics.push(...expressions.diagnostics);

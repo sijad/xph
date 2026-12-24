@@ -1,6 +1,6 @@
 import { resolve, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createBuilder, ts, type CompileResult, type Config } from 'xph';
+import { createBuilder, findFrontmatter, ts, type CompileResult, type Config } from 'xph';
 
 /** The project's directory: the config's, or the one the editor opened. */
 export const projectRoot = (config: Partial<Config>, rootUri?: string) =>
@@ -95,10 +95,10 @@ export function contractSpan(
 	type: string,
 	matches?: (member: string) => boolean,
 ): { start: number; end: number } | undefined {
-	const front = /^---[^\S\r\n]*\r?\n([\s\S]*?)^---/m.exec(source);
-	if (front?.index !== 0) return;
-	const offset = front[0].indexOf('\n') + 1;
-	const file = ts.parse('/frontmatter.ts', front[1]);
+	const front = findFrontmatter(source);
+	if (!front) return;
+	const offset = front.start;
+	const file = ts.parse('/frontmatter.ts', front.code);
 	for (const statement of file.statements) {
 		if (!ts.isInterfaceDeclaration(statement) && !ts.isTypeAliasDeclaration(statement)) continue;
 		if (statement.name.text !== type) continue;

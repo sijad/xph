@@ -97,6 +97,21 @@ function measure(text: string, lengthOf: (window: string) => number | undefined)
 		if (scanner.scan() === ts.SyntaxKind.CloseBraceToken) return length;
 	}
 }
+export interface FrontmatterSpan {
+	/** The text between the fences, from `start` to `codeEnd`. */
+	code: string;
+	start: number;
+	codeEnd: number;
+	/** Where the template starts. */
+	end: number;
+}
+/** A component's frontmatter, which only a byte order mark and whitespace can precede. */
+export function findFrontmatter(source: string): FrontmatterSpan | undefined {
+	const match = /^(\s*---[^\S\r\n]*\r?\n)([\s\S]*?)^---(?:[^\S\r\n]*(?:\r?\n|$))?/m.exec(source);
+	if (match?.index !== 0) return;
+	const start = match[1].length;
+	return { code: match[2], start, codeEnd: start + match[2].length, end: match[0].length };
+}
 export interface ServerBlock {
 	code: string;
 	start: number;
@@ -116,7 +131,7 @@ export function extractServerScript(
 		diagnostics: Diagnostic[] = [];
 	let masked = source;
 	// Scan HTML tags, skipping frontmatter, comments, quoted attributes and raw text bodies.
-	let i = source.startsWith('---') ? source.indexOf('\n---', 3) + 4 : 0;
+	let i = findFrontmatter(source)?.end ?? 0;
 	while (i < source.length) {
 		if (source.startsWith('<!--', i)) {
 			const end = source.indexOf('-->', i + 4);

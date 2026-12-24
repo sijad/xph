@@ -19,6 +19,15 @@ export interface Props {
 <p>{1 ** (props.zero / props.zero)} {1 ** (1 / props.zero)} {(-1) ** (-1 / props.zero)} {2 ** props.zero} {(props.zero / props.zero) ** props.zero}</p>
 <Numbers n={props.zero / props.zero}>{(a: number, b: number) => <b>{a} {b}</b>}</Numbers>
 `,
+	'Written.xph': `
+---
+export interface Props { on: boolean }
+---
+<my-card><b slot="title">T</b>{props.on && <i slot="icon" data-on class>I</i>}</my-card>
+<a download data-x hidden class title>A</a>
+<noscript><style>.js { display: none }</style></noscript>
+<template><style>p { color: red }</style><p>{props.on ? 'on' : 'off'}</p></template>
+`,
 	'Numbers.xph': `---
 export interface Props { n: number }
 ---
@@ -409,6 +418,7 @@ export const cases: [string, Record<string, unknown>][] = [
 		},
 	],
 	['Empty', {}],
+	['Written', { on: true }],
 	['Parity', { extra: { a: 'A', b: 'B' }, zero: 0, big: 1e21 }],
 	['Parity', { value: null, extra: { a: 'A', b: 'B' }, zero: 0, big: 1.5 }],
 	['Parity', { value: 'v', extra: { a: '', b: 'B' }, zero: 0, big: -0 }],

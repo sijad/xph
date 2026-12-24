@@ -83,7 +83,7 @@ export async function parseTemplate(
 										type: 'frontmatter',
 										start: node.frontmatter.start,
 										end: node.frontmatter.end,
-										value: source.slice(3, node.frontmatter.end - 3),
+										value: source.slice(source.indexOf('---') + 3, node.frontmatter.end - 3),
 									},
 								]
 							: []),

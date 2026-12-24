@@ -31,6 +31,7 @@ import {
 	position,
 	offsetAt as sourceOffset,
 	extractServerScript,
+	findFrontmatter,
 	componentImports,
 	type ComponentBinding,
 	type CompileResult,
@@ -790,11 +791,8 @@ export class LanguageServer {
 				html.html,
 				html.node,
 			);
-		const front = /^---[^\S\r\n]*\r?\n([\s\S]*?)^---/m.exec(doc.text);
-		const frontmatter = front?.index === 0 && {
-			start: front[0].indexOf('\n') + 1,
-			end: front[0].length - 3,
-		};
+		const front = findFrontmatter(doc.text);
+		const frontmatter = front && { start: front.start, end: front.codeEnd };
 		let script: ScriptRegion | false | undefined;
 		if (html?.embedded === 'script')
 			script = { start: html.node.startTagEnd!, end: html.node.endTagStart ?? html.node.end };
@@ -932,10 +930,10 @@ export class LanguageServer {
 			if (island) return islandLocations(island);
 			if (tag?.component) return componentLocation(tag.name);
 			if (tag && !tag.tag && !tag.fragment) return nativeTagDefinition(tag.name, namespace);
-			const front = /^---[^\S\r\n]*\r?\n([\s\S]*?)^---/m.exec(doc.text);
-			if (front?.index === 0) {
-				const start = front[0].indexOf('\n') + 1;
-				const file = ts.parse('/frontmatter.ts', front[1]);
+			const front = findFrontmatter(doc.text);
+			if (front) {
+				const { start } = front;
+				const file = ts.parse('/frontmatter.ts', front.code);
 				for (const statement of file.statements) {
 					if (!ts.isImportDeclaration(statement)) continue;
 					const name = statement.importClause?.name;
@@ -994,7 +992,7 @@ export class LanguageServer {
 					ts.forEachChild(node, findReceiver);
 				};
 				findReceiver(file);
-				const frontEnd = doc.text.startsWith('---') ? doc.text.indexOf('\n---', 3) + 4 : 0;
+				const frontEnd = findFrontmatter(doc.text)?.end ?? 0;
 				if (receiver && offset > frontEnd) {
 					const type = checker.getNonNullableType(checker.getTypeAtLocation(receiver));
 					const types = ts.members(type);

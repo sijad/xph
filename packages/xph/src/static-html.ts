@@ -76,6 +76,8 @@ export function attributeKind(name: string): AttributeKind {
 	if (animationValues.has(lower)) return AttributeKind.Animation;
 	return booleanAttributes.has(lower) ? AttributeKind.Boolean : AttributeKind.Text;
 }
+/** Whether an HTML attribute is true when present, such as `disabled`. */
+export const isBooleanAttribute = (name: string) => booleanAttributes.has(name.toLowerCase());
 function safeUrl(value: string, name: string, tag: string): void {
 	// Most URLs in a page are relative: without a colon there is no scheme to check.
 	if (!value.includes(':')) return;
