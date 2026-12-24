@@ -22,9 +22,10 @@ type PageServer struct {
 	CurrentYear float64 `json:"currentYear"`
 }
 
-func serverPage(props *PageProps) PageServer {
+func serverPage(ctx xph.Context, props *PageProps) PageServer {
 	type Props = PageProps
 	type Server = PageServer
+	{
 	// <xph:server>
 //line ../components/Page.xph:16:19
 
@@ -34,13 +35,14 @@ func serverPage(props *PageProps) PageServer {
     CurrentYear: float64(time.Now().Year()),
   }
 
-//line page.xph.go:38
+//line page.xph.go:39
 	// </xph:server>
+	}
 }
 
 func renderPage(out *xph.Out, props *PageProps, slots xph.Slots) {
 	defer xph.InComponent("Page")
-	server := serverPage(props)
+	server := serverPage(out.Context(), props)
 	_ = server
 	out.Raw("<main> ")
 	{
@@ -66,7 +68,7 @@ func renderPage(out *xph.Out, props *PageProps, slots xph.Slots) {
 			{
 				renderCountdown(out, &CountdownProps{Count: float64(3.0)}, nil)
 			}
-			out.Raw(" </ul> <h2>Browser countdown</h2> <div data-countdown=\"true\"> <p>Seconds remaining: <output data-countdown-value=\"true\">5</output></p> <button type=\"button\" data-countdown-start=\"true\">Start countdown</button> </div> <footer>&copy; ")
+			out.Raw(" </ul> <h2>Browser countdown</h2> <div data-countdown=\"\"> <p>Seconds remaining: <output data-countdown-value=\"\">5</output></p> <button type=\"button\" data-countdown-start=\"\">Start countdown</button> </div> <footer>&copy; ")
 			out.Text(server.CurrentYear)
 			out.Raw(" xph</footer> ")
 		}

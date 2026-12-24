@@ -7,5 +7,5 @@ It uses only the standard library.
 go get github.com/sijad/xph/packages/xph-go
 ```
 
-See the [Go guide](https://github.com/sijad/xph/blob/main/docs/go.md). Use the same version as the `xph` npm
-package that generates the code.
+See the [Go guide](https://github.com/sijad/xph/blob/main/docs/go.md). When you update the `xph` npm
+package, update this module too, with `go get github.com/sijad/xph/packages/xph-go@latest`.

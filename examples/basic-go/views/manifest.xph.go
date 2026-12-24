@@ -21,7 +21,7 @@ var Manifest = &xph.Manifest{
 	},
 	Assets: []xph.Asset{
 		{Kind: xph.CSS, URL: "/assets/655ec95adb9e.css"},
-		{Kind: xph.JS, URL: "/assets/entry-0--p6YQ5yh.js"},
+		{Kind: xph.JS, URL: "/assets/entry-0-CBrPX-cS.js"},
 	},
 	Files: xph.SubFS(assetFiles, "assets"),
 }

@@ -8,8 +8,8 @@ import { execFileSync } from 'node:child_process';
 // The Rust runtime (packages/xph-rust) is published to crates.io the same way, when its
 // Cargo.toml version is not there yet, and tagged `xph-rust@X.Y.Z`, since `xph@` is npm's.
 // The Go runtime (packages/xph-go) has no registry: Go fetches it from this repository, so a
-// version is a `packages/xph-go/vX.Y.Z` tag. It follows the version of the xph npm package. Go's
-// proxy keeps a version forever, so an existing tag is never moved.
+// version is a `packages/xph-go/vX.Y.Z` tag, made for the version in its VERSION file. Go's proxy
+// keeps a version forever, so an existing tag is never moved.
 // The VS Code extension (packages/vscode) goes to the Visual Studio Marketplace, when its version
 // is not there yet, and is tagged `xph-vscode@X.Y.Z`. It comes last, so that a Marketplace failure
 // holds back nothing else. Its trusted publishing policy names this repository and ci.yml.
@@ -96,9 +96,9 @@ try {
 			]);
 	}
 
-	const { version } = JSON.parse(
-		await readFile(join(root, 'packages', 'xph', 'package.json'), 'utf8'),
-	);
+	const version = (await readFile(join(root, 'packages', 'xph-go', 'VERSION'), 'utf8')).trim();
+	if (!/^\d+\.\d+\.\d+(-[\w.]+)?$/.test(version))
+		throw new Error(`packages/xph-go/VERSION is not a version: ${version}`);
 	const goTag = `packages/xph-go/v${version}`;
 	// Ask GitHub: CI's shallow checkout has no tags.
 	const tagged = execFileSync('git', ['ls-remote', '--tags', 'origin', `refs/tags/${goTag}`], {

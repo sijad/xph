@@ -185,7 +185,7 @@ export interface Server {
 ### Go server data
 
 With `target: 'go'`, the server script is the body of a Go function that
-receives `props *Props` and returns a `Server` struct. Field names are exported
+receives `ctx` and `props *Props` and returns a `Server` struct. Field names are exported
 PascalCase (`itemCount` becomes `ItemCount`), and server methods are `func`
 fields. See the Go guide.
 
