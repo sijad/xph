@@ -193,6 +193,12 @@ it('swaps changed stylesheets in place and refreshes unhashed same-origin ones',
 					head.splice(head.indexOf(l), 0, other);
 					setTimeout(() => other.onload?.());
 				},
+				after(other: Link) {
+					other.parent = head;
+					head.splice(head.indexOf(l) + 1, 0, other);
+					setTimeout(() => other.onload?.());
+				},
+				compareDocumentPosition: (other: Link) => (head.indexOf(other) > head.indexOf(l) ? 4 : 2),
 				remove: () => head.splice(head.indexOf(l), 1),
 			}),
 		);
@@ -203,7 +209,7 @@ it('swaps changed stylesheets in place and refreshes unhashed same-origin ones',
 			link('https://fonts.example/font.css'),
 		]),
 	);
-	const html =
+	let html =
 		'<link rel="stylesheet" href="/assets/new.css"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="https://fonts.example/font.css">';
 	const listeners: Record<string, (event: { data: string }) => void> = {};
 	let reloaded = false;
@@ -249,6 +255,19 @@ it('swaps changed stylesheets in place and refreshes unhashed same-origin ones',
 			expect.stringMatching(/^http:\/\/wp\.test\/style\.css\?xph-dev=\d+$/),
 			'https://fonts.example/font.css',
 		]);
+		// Several that change at once keep their order around those that don't.
+		const order = [
+			'/assets/newer.css',
+			'/style.css',
+			'https://fonts.example/font.css',
+			'/last.css',
+		];
+		html = order.map((href) => `<link rel="stylesheet" href="${href}">`).join('');
+		listeners.styles({ data: 'null' });
+		await until(() => head.length === 4 && !head.some((l) => l.href.endsWith('new.css')));
+		expect(head.map((l) => l.href.replace('http://wp.test', '').replace(/\?.*/, ''))).toEqual(
+			order,
+		);
 		expect(reloaded).toBe(false);
 	} finally {
 		for (const [key, value] of saved)
