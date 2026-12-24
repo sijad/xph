@@ -16,11 +16,12 @@ import vue from '../packages/xph-islands/src/vue.js';
 const roots: string[] = [];
 afterAll(() => Promise.all(roots.map((root) => rm(root, { recursive: true, force: true }))));
 
-async function project(files: Record<string, string>) {
+/** A project that installs one of the Sass packages. */
+async function projectWith(compiler: string, files: Record<string, string>) {
 	const root = await realpath(await mkdtemp(join(tmpdir(), 'xph-sass-')));
 	roots.push(root);
 	await mkdir(join(root, 'node_modules'));
-	for (const name of ['sass', 'react', 'react-dom', 'vue', 'svelte', 'typescript'])
+	for (const name of [compiler, 'react', 'react-dom', 'vue', 'svelte', 'typescript'])
 		await symlink(resolve('node_modules', name), join(root, 'node_modules', name), 'junction');
 	for (const [file, content] of Object.entries({
 		'package.json': '{"type":"module"}',
@@ -42,7 +43,9 @@ const sheets = async (result: BuildResult, page = 'Page') =>
 		)
 	).join('');
 
-describe('Sass', () => {
+describe.each(['sass', 'sass-embedded'])('Sass from %s', (compiler) => {
+	const project = (files: Record<string, string>) => projectWith(compiler, files);
+
 	it('compiles style blocks, imports, partials and packages', async () => {
 		const root = await project({
 			'node_modules/theme/package.json': '{"name":"theme","sass":"./index.scss"}',
