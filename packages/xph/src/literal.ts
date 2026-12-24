@@ -1,4 +1,5 @@
 import * as ts from './ts.js';
+import { findFrontmatter } from './source.js';
 
 const NOT_LITERAL = 'Frontmatter constants must be literal data.';
 
@@ -103,10 +104,10 @@ export function literalValue(n: ts.Expression, scope: Record<string, unknown> = 
 
 /** Literal constants of a component's frontmatter, for adapters (e.g. block metadata). */
 export function frontmatterConstants(source: string, filename = 'component.xph') {
-	const front = /^---[^\S\r\n]*\r?\n([\s\S]*?)^---[^\S\r\n]*(?:\r?\n|$)/m.exec(source);
+	const front = findFrontmatter(source);
 	const constants: Record<string, unknown> = {};
-	if (!front || front.index !== 0) return constants;
-	const sf = ts.parse(filename + '.ts', front[1]);
+	if (!front) return constants;
+	const sf = ts.parse(filename + '.ts', front.code);
 	for (const statement of sf.statements) {
 		if (
 			!ts.isVariableStatement(statement) ||

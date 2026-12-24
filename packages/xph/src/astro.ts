@@ -1,4 +1,5 @@
 import { parse, type DiagnosticMessage } from '@astrojs/compiler-rs';
+import { jsxName } from './source.js';
 
 interface Span {
 	start: number;
@@ -38,9 +39,12 @@ export const templateChildren = (node: TemplateNode): TemplateNode[] =>
 export const tagName = (node: TemplateNode) => (isTemplateElement(node) ? node.name : undefined);
 
 /** Normalize the Rust ESTree AST for the PHP compiler. Offsets are UTF-16. */
-export async function parseTemplate(
-	source: string,
-): Promise<{ ast: TemplateRoot; diagnostics: DiagnosticMessage[] }> {
+export async function parseTemplate(source: string): Promise<{
+	ast: TemplateRoot;
+	diagnostics: DiagnosticMessage[];
+	/** The source, with the attribute names in expressions as TSX can parse them. */
+	tsx: string;
+}> {
 	const parsed = parse(source);
 	// The Rust parser's ESTree nodes are untyped JSON; this adapter is the one place that reads them.
 	function attribute(node: any): TemplateAttribute {
@@ -69,6 +73,20 @@ export async function parseTemplate(
 						: (value?.value ?? ''),
 		};
 	}
+	let tsx = source;
+	const maskNames = (node: any): void => {
+		if (!node || typeof node !== 'object') return;
+		if (node.type === 'JSXAttribute' && node.name) {
+			const { start, end } = node.name;
+			tsx = tsx.slice(0, start) + jsxName(source.slice(start, end)) + tsx.slice(end);
+		}
+		for (const child of Object.values(node)) maskNames(child);
+	};
+	/** Mask the names in the expression of a container or a spread. */
+	const maskExpression = (node: any, expression: any): void => {
+		// Few expressions have such names, and walking the parser's nodes is slow.
+		if (/\s(?:[@:]|[\w-]+[:.])/.test(source.slice(node.start, node.end))) maskNames(expression);
+	};
 	function normalize(node: any): TemplateNode {
 		const span = { start: node.start ?? 0, end: node.end ?? 0 };
 		switch (node.type) {
@@ -83,7 +101,7 @@ export async function parseTemplate(
 										type: 'frontmatter',
 										start: node.frontmatter.start,
 										end: node.frontmatter.end,
-										value: source.slice(3, node.frontmatter.end - 3),
+										value: source.slice(source.indexOf('---') + 3, node.frontmatter.end - 3),
 									},
 								]
 							: []),
@@ -92,6 +110,10 @@ export async function parseTemplate(
 				};
 			case 'JSXElement': {
 				const opening = node.openingElement;
+				for (const a of opening.attributes)
+					if (a.type === 'JSXSpreadAttribute') maskExpression(a, a.argument);
+					else if (a.value?.type === 'JSXExpressionContainer')
+						maskExpression(a.value, a.value.expression);
 				const written = source.slice(opening.name.start, opening.name.end);
 				// HTML ignores case, so `<sCRIPT>` is a script. A capitalized name is a component.
 				const name = /^(?:s[Cc][Rr][Ii][Pp][Tt]|s[Tt][Yy][Ll][Ee])$/.test(written)
@@ -128,6 +150,7 @@ export async function parseTemplate(
 			case 'JSXExpressionContainer':
 				if (node.expression.type === 'JSXEmptyExpression')
 					return { type: 'empty-expression', ...span };
+				maskExpression(node, node.expression);
 				return { type: 'expression', ...span };
 			case 'AstroComment':
 				return { type: 'comment', value: node.value, ...span };
@@ -138,5 +161,6 @@ export async function parseTemplate(
 		}
 	}
 	// The root's normalization above always produces a 'root' node.
-	return { ast: normalize(parsed.ast) as TemplateRoot, diagnostics: parsed.diagnostics };
+	const ast = normalize(parsed.ast) as TemplateRoot;
+	return { ast, diagnostics: parsed.diagnostics, tsx };
 }

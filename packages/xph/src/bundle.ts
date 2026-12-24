@@ -1,11 +1,14 @@
-import { readFile } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import { readFile, realpath } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Features, transform } from 'lightningcss';
 import postcss, { type AcceptedPlugin, type AtRule, type ChildNode, type Root } from 'postcss';
 import postcssImport from 'postcss-import';
+import postcssModules from 'postcss-modules';
 import loadPostcssConfig from 'postcss-load-config';
 import type { OutputChunk, Plugin, RolldownOutput } from 'rolldown';
 import { ResolverFactory } from 'rolldown/experimental';
+import { compileSass, SassError, sassLanguage, type SassOptions } from './sass.js';
 
 /** A module id that names no file: Rolldown's virtual `\0` ids and `<xph-...>` placeholders. */
 const virtual = (id: string) => id.startsWith('\0') || id.includes('<xph-');
@@ -132,8 +135,10 @@ export async function bundleCSS(
 	code: string,
 	directory: string,
 	inputs: Set<string>,
+	sass: SassProject = { root: directory, warn() {} },
 ): Promise<Root> {
-	const root = await runPostCSS(code, join(directory, '<xph-entry>.css'), [inlineImports(inputs)], {
+	const first = [inlineImports(inputs, sass)];
+	const root = await runPostCSS(code, join(directory, '<xph-entry>.css'), first, {
 		config: undefined,
 		read() {},
 		warn() {},
@@ -142,13 +147,187 @@ export async function bundleCSS(
 	return root;
 }
 
-/** Inline a stylesheet file's `@import`s and run the project's plugins, which resolve paths from the file. */
+/** The project whose Sass compiles files, and what receives its warnings. */
+type SassProject = Pick<SassOptions, 'root' | 'warn'>;
+
+/** Whether a file is a CSS module, whose class names are its own. */
+export const isCSSModule = (path: string) => /\.module\.(?:css|scss|sass)$/.test(path);
+
+/** Whether a file is a stylesheet: CSS, or Sass that compiles to it. */
+export const isStylesheet = (path: string) => /\.(?:css|scss|sass)$/.test(path);
+
+export interface Stylesheet {
+	css: Root;
+	/** What a CSS module calls each of its classes: several names when a class composes others. */
+	classes?: Record<string, string>;
+	/** The CSS modules it composes from, whose stylesheets have to load before it. */
+	composed: string[];
+}
+
+/**
+ * Inline a stylesheet file's `@import`s and run the project's plugins, which resolve paths from the
+ * file. The class names of a CSS module depend on its path from `root`, so that they are the same
+ * on every machine and wherever it is imported.
+ */
 export async function bundleCSSFile(
 	file: string,
 	inputs: Set<string>,
 	plugins: PostCSS,
-): Promise<Root> {
-	return runPostCSS(await readCSS(file, inputs), file, [inlineImports(inputs)], plugins);
+	root: string,
+): Promise<Stylesheet> {
+	const sass = { root, warn: plugins.warn };
+	const code = await readCSS(file, inputs, sass);
+	const first: AcceptedPlugin[] = [inlineImports(inputs, sass)];
+	const names = isCSSModule(file) ? await moduleNames(file, inputs, sass) : undefined;
+	if (names) first.push(...names.plugins);
+	const css = await runPostCSS(code, file, first, plugins);
+	return { css, classes: names?.classes(), composed: names?.composed() ?? [] };
+}
+
+/** A file that a CSS module composes from. */
+interface Composed {
+	css: Root;
+	classes: Record<string, string>;
+	/** The files that it composes from itself. */
+	files: string[];
+}
+
+/** The plugins that give a CSS module names of its own, and what they find once they ran. */
+async function moduleNames(file: string, inputs: Set<string>, sass: SassProject) {
+	// Also the files that `composes` reads: symlinks must not change a name.
+	const paths = new Map<string, string>();
+	const base = await realpath(sass.root);
+	const locate = async (path: string) => {
+		const real = await realpath(path).catch(() => path);
+		paths.set(path, relative(base, real).split(sep).join('/'));
+		return real;
+	};
+	const read = new Map<string, Composed>();
+	/** Scope the names of `from`, which the files of `ancestors` compose from. */
+	const scope = (from: string, ancestors: string[]) => {
+		const found = { classes: {} as Record<string, string>, files: [] as string[] };
+		const missing: string[] = [];
+		const plugin = postcssModules({
+			getJSON(_, json) {
+				if (missing.length) throw new Error(`${from}: ${missing.join(' ')}`);
+				found.classes = json;
+			},
+			// As Vite does, and so Astro.
+			generateScopedName: (name, path) =>
+				`_${name.replace(/[^\w-]+/g, '-')}_${createHash('sha256')
+					.update(`${paths.get(path) ?? path}\0${name}`)
+					.digest('hex')
+					.slice(0, 8)}`,
+			// Its own loader reads files as plain CSS, and puts `undefined` for a name that one lacks.
+			Loader: class {
+				async fetch(specifier: string) {
+					const path = resolveCSS(specifier, dirname(from));
+					found.files.push(path);
+					const { classes } = await compose(path, ancestors);
+					return new Proxy(classes, {
+						get(_, name) {
+							if (typeof name === 'string' && Object.hasOwn(classes, name)) return classes[name];
+							// Promises look for a `then` in what they resolve to.
+							if (typeof name === 'string' && name !== 'then')
+								missing.push(
+									`Cannot find "${name}" in "${specifier}". It has: ${Object.keys(classes).join(', ') || 'none'}.`,
+								);
+						},
+					});
+				}
+			},
+		});
+		return { plugin, found };
+	};
+	const compose = async (path: string, ancestors: string[]): Promise<Composed> => {
+		const real = await locate(path);
+		if (ancestors.includes(real))
+			throw new Error(`Circular dependency: ${[...ancestors, real].join(' -> ')}`);
+		// Only finished files: waiting for one that waits for this one would never end.
+		const known = read.get(path);
+		if (known) return known;
+		// A module is also a stylesheet of its own, which warns.
+		const own = isCSSModule(path) ? { ...sass, warn() {} } : sass;
+		const code = await readCSS(path, inputs, own);
+		const { plugin, found } = scope(path, [...ancestors, real]);
+		const css = await runPostCSS(code, path, [inlineImports(inputs, own), plugin], {
+			config: undefined,
+			read() {},
+			warn: own.warn,
+		});
+		const composed = { css, ...found };
+		read.set(path, composed);
+		return composed;
+	};
+	const { plugin, found } = scope(file, [await locate(file)]);
+	/** Every composed file, after those that it composes from. */
+	const all = (files = found.files, seen = new Set<string>()): Set<string> => {
+		for (const path of files)
+			if (!seen.has(path)) {
+				all(read.get(path)!.files, seen);
+				seen.add(path);
+			}
+		return seen;
+	};
+	return {
+		plugins: [
+			plugin,
+			// Composed modules are stylesheets of their own: the project's plugins run on them, and a
+			// page loads them once, since a second copy would override what composed the first. Others
+			// have scoped names only here.
+			{
+				postcssPlugin: 'xph-composed',
+				OnceExit(css: Root) {
+					const plain = [...all()].filter((path) => !isCSSModule(path));
+					css.prepend(plain.flatMap((path) => read.get(path)!.css.nodes));
+				},
+			},
+		],
+		classes: () => found.classes,
+		composed: () => [...all()].filter(isCSSModule),
+	};
+}
+
+/** A stylesheet file, after those of the CSS modules it composes from. */
+export async function bundleCSSFiles(
+	file: string,
+	inputs: Set<string>,
+	plugins: PostCSS,
+	root: string,
+) {
+	const sheets = new Map<string, Root>();
+	const visit = async (path: string) => {
+		const { css, classes, composed } = await bundleCSSFile(path, inputs, plugins, root);
+		for (const other of composed) if (!sheets.has(other)) await visit(other);
+		sheets.set(path, css);
+		return classes;
+	};
+	const classes = await visit(file);
+	return { sheets, classes };
+}
+
+/** The class names of a CSS module, and the files that they come from, for editors. */
+export async function cssClasses(file: string, root: string) {
+	const inputs = new Set<string>();
+	const config = await loadPostCSS(dirname(file));
+	const { classes } = await bundleCSSFile(file, inputs, { config, read() {}, warn() {} }, root);
+	return { names: Object.keys(classes ?? {}), inputs: [...inputs] };
+}
+
+/** A CSS module as a script imports it: the classes by name, also as exports where the name can be one. */
+function classesModule({ classes = {}, composed }: Stylesheet): string {
+	const named = Object.entries(classes).filter(
+		([name]) => /^[A-Za-z_$][\w$]*$/.test(name) && name !== 'default',
+	);
+	return [
+		...composed.map((path) => `import ${JSON.stringify(path)};`),
+		...named.map(([, value], i) => `const __xph_${i} = ${JSON.stringify(value)};`),
+		`export { ${named.map(([name], i) => `__xph_${i} as ${name}`).join(', ')} };`,
+		// Computed, because a class can be called `__proto__`.
+		`export default { ${Object.entries(classes)
+			.map(([name, value]) => `[${JSON.stringify(name)}]: ${JSON.stringify(value)}`)
+			.join(', ')} };`,
+	].join('\n');
 }
 
 /** Whether a stylesheet is on another server, and so stays an `@import`. */
@@ -196,20 +375,33 @@ export function joinCSS(sheets: Root[]): Root {
 }
 
 /** The plugin that inlines `@import`s, and adds the files it reads to `inputs`. */
-const inlineImports = (inputs: Set<string>) =>
+const inlineImports = (inputs: Set<string>, sass: SassProject) =>
 	postcssImport({
 		skipDuplicates: false,
 		warnOnEmpty: false,
 		resolve: resolveCSS,
-		load: (file) => readCSS(file, inputs),
+		load: (file) => readCSS(file, inputs, sass),
 	});
 
-async function readCSS(file: string, inputs: Set<string>): Promise<string> {
+/** The CSS of a stylesheet file, compiled if it is Sass. */
+async function readCSS(file: string, inputs: Set<string>, sass: SassProject): Promise<string> {
 	inputs.add(file);
+	let code: string;
 	try {
-		return await readFile(file, 'utf8');
+		code = await readFile(file, 'utf8');
 	} catch {
 		throw new Error(`Could not resolve "${file}"`);
+	}
+	const language = sassLanguage(file);
+	if (!language) return code;
+	try {
+		return await compileSass(code, { ...sass, file, language, inputs });
+	} catch (error) {
+		if (!(error instanceof SassError)) throw error;
+		const lines = code.slice(0, error.offset).split('\n');
+		throw new Error(`${file}:${lines.length}:${lines.at(-1)!.length + 1}: ${error.message}`, {
+			cause: error,
+		});
 	}
 }
 
@@ -233,32 +425,40 @@ export interface CSSOutput {
  * reaches through its static and dynamic imports. Those that several entries share, or that pages
  * load anyway, are stylesheets of their own, the same for each, so that a page loads them once.
  * As in Vite, the project's PostCSS plugins run on each stylesheet by itself, after its imports
- * are inlined and its framework scoped it.
+ * are inlined and its framework scoped it. `root` is the project's.
  */
-export function cssPlugin(inputs: Set<string>, output?: CSSOutput): Plugin {
+export function cssPlugin(inputs: Set<string>, root: string, output?: CSSOutput): Plugin {
 	const styles = new Set<string>();
 	/** Stylesheets inside other files, such as a Vue component's, by id: `Card.vue?….css`. */
 	const embedded = new Map<string, string>();
-	const processed = new Map<string, Promise<Root>>();
+	const processed = new Map<string, Promise<Stylesheet>>();
 	let plugins: Promise<PostCSS> | undefined;
 	const process = (id: string) => {
-		const run = async () => {
+		const run = async (): Promise<Stylesheet> => {
 			plugins ??= output?.plugins() ?? Promise.resolve({ config: undefined, read() {}, warn() {} });
 			const code = embedded.get(id);
-			if (code === undefined) return bundleCSSFile(id, inputs, await plugins);
+			if (code === undefined) return bundleCSSFile(id, inputs, await plugins, root);
 			// Plugins may cache by file name, so a part of a file has its own: `Card.vue?….css`.
-			return runPostCSS(code, id, [inlineImports(inputs)], await plugins);
+			const { warn } = await plugins;
+			const css = await runPostCSS(
+				code,
+				id,
+				[inlineImports(inputs, { root, warn })],
+				await plugins,
+			);
+			return { css, composed: [] };
 		};
 		if (!processed.has(id)) processed.set(id, run());
 		return processed.get(id)!;
 	};
 	return {
 		name: 'xph-css',
-		load(id) {
-			if (!id.endsWith('.css') || virtual(id) || id.includes('?')) return;
+		async load(id) {
+			if (!isStylesheet(id) || virtual(id) || id.includes('?')) return;
 			inputs.add(id);
 			styles.add(id);
-			return { code: '', moduleType: 'js', moduleSideEffects: true };
+			const code = isCSSModule(id) ? classesModule(await process(id)) : '';
+			return { code, moduleType: 'js', moduleSideEffects: true };
 		},
 		transform(code, id) {
 			if (!id.endsWith('.css') || virtual(id) || !id.includes('?')) return;
@@ -275,6 +475,13 @@ export function cssPlugin(inputs: Set<string>, output?: CSSOutput): Plugin {
 				if (!chunk.isEntry) continue;
 				const seen = new Set<string>();
 				const css = new Set<string>();
+				const modules = new Set<string>();
+				const add = (id: string) => {
+					if (!styles.has(id) || css.has(id)) return;
+					// What a CSS module composes from comes first.
+					if (isCSSModule(id)) this.getModuleInfo(id)?.importedIds.forEach(add);
+					css.add(id);
+				};
 				const visit = (c: OutputChunk | undefined) => {
 					// External imports have no chunk in this bundle.
 					if (!c || seen.has(c.fileName)) return;
@@ -285,20 +492,28 @@ export function cssPlugin(inputs: Set<string>, output?: CSSOutput): Plugin {
 					// static or dynamic imports, or as modules of the chunk itself (a dynamically
 					// imported stylesheet gets a chunk of its own).
 					for (const id of c.moduleIds) {
-						if (styles.has(id)) css.add(id);
+						if (styles.has(id) && isCSSModule(id)) {
+							modules.add(id);
+							continue;
+						}
+						add(id);
 						const info = this.getModuleInfo(id);
 						for (const imported of [
 							...(info?.importedIds ?? []),
 							...(info?.dynamicallyImportedIds ?? []),
 						])
-							if (styles.has(imported)) css.add(imported);
+							add(imported);
 					}
 				};
 				visit(chunk);
+				// CSS modules do render code, before what imports them. Their place among the stylesheets is
+				// that of the import, unless a module without code of its own has it.
+				modules.forEach(add);
 				if (css.size) entries.set(chunk.name, [...css]);
 			}
 			const roots = new Map<string, Root>();
-			for (const id of new Set([...entries.values()].flat())) roots.set(id, await process(id));
+			for (const id of new Set([...entries.values()].flat()))
+				roots.set(id, (await process(id)).css);
 			if (!output) return;
 			for (const [entry, groups] of groupStyles(entries, (id) =>
 				output.known.has(minifyCSS(joinCSS([roots.get(id)!]), id)),

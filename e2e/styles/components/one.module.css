@@ -1,0 +1,15 @@
+.one {
+	composes: base from './base.module.css';
+	color: rgb(0, 0, 200);
+}
+
+.title {
+	color: rgb(0, 0, 100);
+	animation: pulse 1s infinite;
+}
+
+@keyframes pulse {
+	to {
+		opacity: 0.5;
+	}
+}

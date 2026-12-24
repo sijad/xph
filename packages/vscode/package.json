@@ -1,7 +1,7 @@
 {
 	"name": "xph-vscode",
 	"displayName": "xph",
-	"version": "0.2.1",
+	"version": "0.2.2",
 	"description": "Syntax highlighting, diagnostics, completion, navigation and formatting for xph components with PHP, Rust, Go and JavaScript server blocks",
 	"categories": [
 		"Formatters",

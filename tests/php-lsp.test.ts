@@ -84,17 +84,18 @@ it('tells the PHP backend about PHP files changed on disk', async () => {
 			.poll(() => readFile(log, 'utf8').catch(() => ''), { timeout: 5000 })
 			.toBe(JSON.stringify([{ uri: generated, type: 2 }]) + '\n');
 		expect(scheduled).toEqual([uri]);
-		// Components and the TypeScript they import do too; other files don't.
+		// Components and the TypeScript and styles they import do too; other files don't.
 		for (const changed of [
 			uri,
 			pathToFileURL(resolve('acf.ts')).href,
 			pathToFileURL(resolve('style.css')).href,
+			pathToFileURL(resolve('notes.txt')).href,
 		])
 			await server.handle({
 				method: 'workspace/didChangeWatchedFiles',
 				params: { changes: [{ uri: changed, type: 2 }] },
 			});
-		expect(scheduled).toEqual([uri, uri, uri]);
+		expect(scheduled).toEqual([uri, uri, uri, uri]);
 	} finally {
 		delete process.env.XPH_TEST_WATCHED_FILES;
 		await server.handle({ id: 2, method: 'shutdown', params: {} });

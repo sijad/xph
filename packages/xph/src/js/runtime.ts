@@ -5,7 +5,7 @@
  */
 import type { Asset, Component, RenderError as Failure, Slots } from '../../runtime/xph.js';
 import type { Shape } from '../public-data.js';
-import { escapeHTML, staticAttribute } from '../static-html.js';
+import { ATTRIBUTE_NAME, escapeHTML, staticAttribute } from '../static-html.js';
 
 type Data = Record<string, unknown>;
 export type SlotFunctions = Record<string, (...args: any[]) => string | Promise<string>>;
@@ -194,7 +194,7 @@ export const helpers = {
 	attributes(props: Data, tag: string): string {
 		return Object.entries(props)
 			.map(([name, value]) => {
-				if (!/^[a-zA-Z_][\w.-]*$/.test(name) || /^on/i.test(name) || name === 'slot')
+				if (!ATTRIBUTE_NAME.test(name) || /^on/i.test(name) || name === 'slot')
 					throw new Error('Unsupported spread attribute');
 				return staticAttribute(name, value, tag);
 			})

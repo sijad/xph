@@ -7,7 +7,14 @@ import {
 	type Location,
 } from 'vscode-html-languageservice';
 import { TextDocument } from 'vscode-languageserver-textdocument';
-import { extractServerScript, ts, type IR, type Mapping, type ServerBlockLanguage } from 'xph';
+import {
+	extractServerScript,
+	findFrontmatter,
+	ts,
+	type IR,
+	type Mapping,
+	type ServerBlockLanguage,
+} from 'xph';
 
 const nativeHTML = getDefaultHTMLDataProvider();
 const nativeTags = new Set(nativeHTML.provideTags().map((tag) => tag.name));
@@ -104,8 +111,7 @@ export function htmlContext(
 	offset: number,
 	serverBlock: ServerBlockLanguage,
 ) {
-	const frontmatter = /^---[^\S\r\n]*\r?\n[\s\S]*?^---[^\S\r\n]*(?:\r?\n|$)/m.exec(source);
-	const frontEnd = frontmatter?.index === 0 ? frontmatter[0].length : 0;
+	const frontEnd = findFrontmatter(source)?.end ?? 0;
 	const masked =
 		source.slice(0, frontEnd).replace(/[^\r\n]/g, ' ') +
 		extractServerScript(source, serverBlock).masked.slice(frontEnd);

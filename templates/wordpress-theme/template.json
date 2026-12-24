@@ -24,7 +24,7 @@
     "format:check": "prettier --check ."
   },
   "devDependencies": {
-    "xph-wordpress": "^0.2.1",
+    "xph-wordpress": "^0.2.2",
     "prettier": "^3.9.10",
     "prettier-plugin-xph": "^0.2.0"
   },

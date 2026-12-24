@@ -34,7 +34,7 @@ Commands for agents:
 
 ## Documentation
 
-- [Full documentation](https://xph.js.org/llms-full.txt): Getting started, the syntax reference, the JavaScript, PHP, Rust and Go guides and the WordPress guide in one file.
+- [Full documentation](https://xph.js.org/llms-full.txt): Getting started, the syntax reference, and the JavaScript, PHP, Rust, Go, WordPress, Cloudflare Workers and Prettier guides in one file.
 - [Getting started](https://raw.githubusercontent.com/sijad/xph/main/packages/xph/README.md): Installation, component example, and tooling.
 - [Syntax reference](https://raw.githubusercontent.com/sijad/xph/main/docs/reference.md): Component data, expressions, control flow, composition, styles, and scripts.
 - [JavaScript guide](https://raw.githubusercontent.com/sijad/xph/main/docs/js.md): JavaScript target setup, rendering, and server blocks in TypeScript.

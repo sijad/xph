@@ -55,27 +55,36 @@ const animationValues = new Set('to from by values'.split(' '));
 export const AttributeKind = {
 	Text: 0,
 	Boolean: 1,
-	/** Booleans serialize as "true"/"false" text. */
+	/** Booleans serialize as "true"/"false" text: ARIA, data and enumerated attributes, and Alpine's. */
 	AriaData: 2,
 	Url: 3,
 	UrlList: 4,
 	Style: 5,
 	/** On `<set>` and `<animate>`, values for another attribute, which may be a URL. */
 	Animation: 6,
+	/** `true` is the attribute without a value, and other values are text: `download`. */
+	Optional: 7,
 } as const;
 export type AttributeKind = (typeof AttributeKind)[keyof typeof AttributeKind];
+/** Names as written in HTML, including Alpine's: `@click.prevent`, `:class`, `x-on:click`. */
+export const ATTRIBUTE_NAME = /^[a-zA-Z_@:][\w:.@%-]*$/;
+const trueOrFalse = new Set(['contenteditable', 'draggable', 'spellcheck']);
 /** Classify an attribute name, validating it at compile time. */
 export function attributeKind(name: string): AttributeKind {
 	const lower = name.toLowerCase();
-	if (!/^[a-zA-Z_][\w:.-]*$/.test(name) || lower.startsWith('on') || lower === 'srcdoc')
+	if (!ATTRIBUTE_NAME.test(name) || lower.startsWith('on') || lower === 'srcdoc')
 		throw new Error('Unsupported HTML attribute: ' + name);
 	if (lower === 'style') return AttributeKind.Style;
 	if (urlAttributes.has(lower)) return AttributeKind.Url;
 	if (urlLists.has(lower)) return AttributeKind.UrlList;
-	if (lower.startsWith('aria-') || lower.startsWith('data-')) return AttributeKind.AriaData;
+	if (/^(?:aria-|data-|x-|[@:])/.test(lower) || trueOrFalse.has(lower))
+		return AttributeKind.AriaData;
+	if (lower === 'download') return AttributeKind.Optional;
 	if (animationValues.has(lower)) return AttributeKind.Animation;
 	return booleanAttributes.has(lower) ? AttributeKind.Boolean : AttributeKind.Text;
 }
+/** Whether an HTML attribute is true when present, such as `disabled`. */
+export const isBooleanAttribute = (name: string) => booleanAttributes.has(name.toLowerCase());
 function safeUrl(value: string, name: string, tag: string): void {
 	// Most URLs in a page are relative: without a colon there is no scheme to check.
 	if (!value.includes(':')) return;
@@ -130,6 +139,6 @@ export function staticAttribute(
 		if (typeof value === 'boolean') value = value ? 'true' : 'false';
 	} else if (kind === AttributeKind.Boolean) return value === false ? '' : ' ' + name;
 	else if (value === false) return '';
-	if (value === true) value = 'true';
+	if (value === true) value = kind === AttributeKind.Optional ? '' : 'true';
 	return ' ' + name + '="' + escapeHTML(value) + '"';
 }

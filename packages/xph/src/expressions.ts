@@ -43,6 +43,8 @@ export abstract class Expressions {
 	nodes: ts.Expression[] = [];
 	constantNamesUsed = new Set<string>();
 	constants: Record<string, unknown> = {};
+	/** The constants that hold the classes of a CSS module. */
+	cssModules: ReadonlyMap<string, boolean> = new Map();
 	foldConstants = false;
 	jsxValue?: (node: ts.JsxElement | ts.JsxSelfClosingElement | ts.JsxFragment) => string;
 	staticValues = new Map<string, { value: unknown }>();
@@ -363,6 +365,40 @@ export abstract class Expressions {
 			parts.push(expression, literal.text);
 		}
 		return parts.filter((part) => part !== '');
+	}
+
+	/**
+	 * The classes and conditions of an object literal in `class:list` with computed names. A struct
+	 * would hold the written names first, and so change the order.
+	 */
+	computedClasses(n: ts.Expression): [string, ts.Expression][] | undefined {
+		if (
+			!ts.isObjectLiteralExpression(n) ||
+			!n.properties.some((p) => ts.isPropertyAssignment(p) && ts.isComputedPropertyName(p.name))
+		)
+			return;
+		return n.properties.map((p) => {
+			if (ts.isPropertyAssignment(p)) return [this.propertyKey(p), p.initializer];
+			if (ts.isShorthandPropertyAssignment(p)) return [p.name.text, p.name];
+			return this.fail(p, 'Only explicit object properties are supported.');
+		});
+	}
+
+	/** The name of an object literal's property: as written, or a constant such as `[styles.active]`. */
+	protected propertyKey(p: ts.PropertyAssignment): string {
+		if (!ts.isComputedPropertyName(p.name)) return (p.name as ts.Identifier).text;
+		const { expression } = p.name;
+		const key = this.staticValue(expression);
+		if (typeof key?.value === 'string') return key.value;
+		// A class that the module lacks, or a module that cannot be read, is reported already.
+		if (
+			key &&
+			(ts.isPropertyAccessExpression(expression) || ts.isElementAccessExpression(expression)) &&
+			ts.isIdentifier(expression.expression) &&
+			this.cssModules.has(expression.expression.text)
+		)
+			return '';
+		return this.fail(p, 'Only explicit object properties are supported.');
 	}
 
 	/** Array literals: no spreads or holes, and not tuples. */

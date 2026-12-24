@@ -3,6 +3,7 @@ export { frontmatterConstants } from './literal.js';
 export { linkRust, type RustComponent, type RustLinkOptions } from './rust/link.js';
 export { linkGo, type GoComponent, type GoLinkOptions } from './go/link.js';
 export { build, createBuilder, stylesOnly, updateOf } from './build.js';
+export { cssClasses, resolveCSS } from './bundle.js';
 export { componentImports, type ComponentBinding } from './components.js';
 export type { BuildOptions, BuildResult } from './build.js';
 export { check, analyzePHP, type CheckOptions } from './check.js';
@@ -13,6 +14,7 @@ export {
 	diagnosticLocation,
 	byteOffset,
 	extractServerScript,
+	findFrontmatter,
 } from './source.js';
 export { targetOf } from './targets.js';
 export { explain, diagnosticCodes } from './explain.js';

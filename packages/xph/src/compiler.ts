@@ -7,7 +7,7 @@ import { emptyContract } from './contracts.js';
 import { addInputs, hash, type CompileContext } from './context.js';
 import { ReportedError, type Expressions } from './expressions.js';
 import { islandScript } from './islands.js';
-import { analyzeFrontmatter, type Frontmatter } from './frontmatter.js';
+import { analyzeFrontmatter, checkClassNames, type Frontmatter } from './frontmatter.js';
 import {
 	compressWhitespace,
 	gatherExpressions,
@@ -98,9 +98,10 @@ export async function prepare(
 	}
 
 	let ast: TemplateRoot;
+	let tsx: string;
 	try {
 		const parsed = await parseTemplate(extracted.masked);
-		ast = parsed.ast;
+		({ ast, tsx } = parsed);
 		for (const d of parsed.diagnostics) {
 			const label = d.labels?.[0];
 			diagnostics.push({
@@ -120,7 +121,7 @@ export async function prepare(
 	const fm = await analyzeFrontmatter(ctx, ast);
 	if (options.contractsOnly) return { result, done: true };
 
-	const { inputs, refs } = gatherExpressions(source, ast, (name) => isDynamicTag(ctx, fm, name));
+	const { inputs, refs } = gatherExpressions(tsx, ast, (name) => isDynamicTag(ctx, fm, name));
 	const methods = new Set(
 		result.server.kind === 'object'
 			? Object.entries(result.server.fields)
@@ -158,6 +159,8 @@ async function finishPrepared(
 	expressions.typeCheck();
 	const constants = await evaluateBuildTime(ctx, fm, expressions);
 	expressions.constants = constants;
+	expressions.cssModules = fm.cssModules;
+	checkClassNames(fm, expressions);
 	result.virtual = { code: expressions.code, mappings: expressions.mappings };
 	diagnostics.push(...expressions.diagnostics);
 

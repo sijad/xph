@@ -1,101 +1,32 @@
 // Edits the islands of a copy of examples/islands in development, open in the installed Google Chrome.
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { spawn, type ChildProcess } from 'node:child_process';
-import { cp, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import { createServer, type AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
-import { chromium, type Browser, type Page } from 'playwright-core';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { Page } from 'playwright-core';
 import config from '../examples/islands/xph.config.js';
-import { dev, inside, type DevServer } from '../packages/xph-dev/src/index.js';
-import {
-	createBuilder,
-	updateOf,
-	type BuildResult,
-	type Config,
-} from '../packages/xph/src/index.js';
+import type { Config } from '../packages/xph/src/index.js';
+import { develop, example, type Development } from './development.js';
 
-const example = resolve('examples/islands');
-const updates: string[] = [];
-const problems: string[] = [];
+let development: Development | undefined;
 let root: string;
-let development: DevServer | undefined;
-let server: ChildProcess | undefined;
-let browser: Browser | undefined;
 let page: Page;
-
-async function freePort(): Promise<number> {
-	const probe = createServer();
-	await new Promise<void>((done) => probe.listen(0, '127.0.0.1', done));
-	const { port } = probe.address() as AddressInfo;
-	await new Promise((done) => probe.close(done));
-	return port;
-}
+let updates: string[];
+let problems: string[];
+let edit: Development['edit'];
+let isKept: Development['isKept'];
 
 beforeAll(async () => {
-	root = await realpath(await mkdtemp(join(tmpdir(), 'xph-hot-')));
-	await cp(example, root, {
-		recursive: true,
-		filter: (file) => !['node_modules', 'dist'].includes(basename(file)),
-	});
-	await symlink(join(example, 'node_modules'), join(root, 'node_modules'), 'junction');
-	const rebuild = createBuilder({ ...(config as Config), root });
-	let previous: BuildResult | undefined;
-	// As `xph dev` does.
-	development = await dev({
-		root,
-		paths: [join(root, 'components')],
-		ignore: (file) => inside(join(root, 'dist'), file),
-		logger: { info() {}, warn() {}, error() {}, dim: String, bold: String },
-		async build({ sourceOnly, changed, client, watch }) {
-			const result = await rebuild({ sourceOnly, changed, client });
-			watch(result.inputs);
-			const errors = result.diagnostics.filter((d) => d.severity === 'error');
-			if (errors.length) throw new Error(errors.map((d) => d.message).join('\n'));
-			const update = updateOf(previous, result, changed);
-			if (previous) updates.push(update);
-			previous = result;
-			return { update, build: result.build };
-		},
-	});
-	const port = await freePort();
-	server = spawn(process.execPath, ['--watch', 'server.ts'], {
-		cwd: root,
-		env: { ...process.env, PORT: String(port) },
-		stdio: 'ignore',
-	});
-	const url = `http://127.0.0.1:${port}/`;
-	for (let i = 0; i < 100 && !(await fetch(url).catch(() => undefined)); i++)
-		await new Promise((done) => setTimeout(done, 100));
-	browser = await chromium.launch({ channel: 'chrome' });
-	page = await browser.newPage({ viewport: { width: 800, height: 600 } });
-	page.setDefaultTimeout(5000);
-	page.on('pageerror', (error) => problems.push(String(error)));
-	await page.goto(url);
+	development = await develop(example, config as Config);
+	({ root, page, updates, problems, edit, isKept } = development);
 	for (const id of ['react', 'preact', 'vue', 'svelte'])
 		await page.locator(`#${id} [data-status="mounted"]`).waitFor();
-	// Gone after a reload.
-	await page.evaluate(() => Object.assign(window, { kept: true }));
+	await development.keep();
 }, 60_000);
 
-afterAll(async () => {
-	await browser?.close();
-	server?.kill();
-	await development?.close();
-	if (root) await rm(root, { recursive: true, force: true });
-});
+afterAll(() => development?.close());
 
-const isKept = () => page.evaluate(() => 'kept' in window);
 const button = (id: string, text: string) =>
 	expect.poll(() => page.locator(`#${id} button`).innerText(), { timeout: 5000 }).toBe(text);
-async function edit(file: string, change: (source: string) => string) {
-	const path = join(root, 'components', file);
-	const source = await readFile(path, 'utf8');
-	const next = change(source);
-	expect(next).not.toBe(source);
-	await writeFile(path, next);
-	return () => writeFile(path, source);
-}
 
 const count = async (id: string) =>
 	Number((await page.locator(`#${id} button`).innerText()).match(/\d+/)![0]);
@@ -270,7 +201,7 @@ it.each([
 });
 
 it.each([
-	['react', 'react/counter.css', 'styles'],
+	['react', 'react/counter.module.css', 'styles'],
 	['vue', 'vue/Counter.vue', 'styles'],
 	['svelte', 'svelte/Counter.svelte', 'styles'],
 ])('updates `@apply` in the styles of a %s island', async (id, file, update) => {
@@ -286,6 +217,16 @@ it.each([
 	await expect.poll(weight, { timeout: 5000 }).toBe('600');
 	expect(await page.locator(`#${id} button`).innerText()).toBe(text);
 	expect(updates).toEqual([update, update]);
+	expect(await isKept()).toBe(true);
+});
+
+it('updates the CSS module of a template', async () => {
+	const radius = () => page.locator('#react').evaluate((e) => getComputedStyle(e).borderRadius);
+	expect(await radius()).toBe('8px');
+	updates.length = 0;
+	await edit('case.module.css', (source) => source.replace('8px', '9px'));
+	await expect.poll(radius, { timeout: 5000 }).toBe('9px');
+	expect(updates).toEqual(['styles']);
 	expect(await isKept()).toBe(true);
 });
 

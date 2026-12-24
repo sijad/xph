@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import { build } from 'rolldown';
+import { findFrontmatter } from 'xph';
 import type { BlockDefinition, TemplateMetadata } from './index.js';
 
 interface Exports {
@@ -9,20 +10,18 @@ interface Exports {
 	template?: TemplateMetadata | string;
 }
 
-const FRONTMATTER = /^---[^\S\r\n]*\r?\n([\s\S]*?)^---[^\S\r\n]*(?:\r?\n|$)/m;
-
 /** Bundle and run a component's frontmatter in this package, without adding exports or hooks to XPH. */
 async function exportsOf(filename: string, templateOnly = false): Promise<Exports> {
 	return run(await readFile(filename, 'utf8'), filename, templateOnly);
 }
 
 async function run(source: string, filename: string, templateOnly: boolean): Promise<Exports> {
-	const front = FRONTMATTER.exec(source);
-	if (!front || front.index !== 0) return {};
+	const front = findFrontmatter(source);
+	if (!front) return {};
 	const entry = '\0xph-metadata';
 	const stub = '\0xph-metadata-stub';
 	const code =
-		front[1] +
+		front.code +
 		(templateOnly
 			? '\n;if (!Object.prototype.hasOwnProperty.call(module.exports, "template")) module.exports.template = typeof template === "undefined" ? undefined : template;'
 			: '');
@@ -36,12 +35,13 @@ async function run(source: string, filename: string, templateOnly: boolean): Pro
 				resolveId(specifier, importer) {
 					if (specifier === entry) return entry;
 					// Components, SVGs and stylesheets mean nothing to metadata.
-					if (/\.(xph|svg|css)$/.test(specifier)) return stub + specifier;
+					if (/\.(xph|svg|css|scss|sass)$/.test(specifier)) return stub + specifier;
 					if (importer === entry) return this.resolve(specifier, filename, { skipSelf: true });
 				},
 				load(id) {
 					if (id === entry) return { code, moduleType: 'ts' };
-					if (id.startsWith(stub)) return { code: 'export default undefined;', moduleType: 'js' };
+					// CommonJS, so that the classes of a CSS module are undefined however they are imported.
+					if (id.startsWith(stub)) return { code: 'module.exports = {};', moduleType: 'js' };
 				},
 			},
 		],

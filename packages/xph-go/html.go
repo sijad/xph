@@ -18,6 +18,8 @@ const (
 	// AttrAnimation attributes hold, on <set> and <animate>, values for another attribute,
 	// which may be a URL.
 	AttrAnimation
+	// AttrOptional attributes have no value when true, and text otherwise: download.
+	AttrOptional
 )
 
 var voidElements = set("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr")
@@ -25,6 +27,7 @@ var urlAttributes = set("href", "src", "action", "formaction", "poster", "data",
 var urlLists = set("srcset", "imagesrcset", "ping", "archive")
 var animationValues = set("to", "from", "by", "values")
 var booleanAttributes = set("allowfullscreen", "async", "autofocus", "autoplay", "checked", "controls", "default", "defer", "disabled", "formnovalidate", "hidden", "inert", "ismap", "itemscope", "loop", "multiple", "muted", "nomodule", "novalidate", "open", "playsinline", "readonly", "required", "reversed", "selected")
+var trueOrFalse = set("contenteditable", "draggable", "spellcheck")
 var unsafeElements = set("script", "style", "base", "meta", "object", "embed", "iframe", "xmp", "plaintext", "noscript", "noembed", "noframes")
 
 func set(values ...string) map[string]bool {
@@ -109,13 +112,14 @@ func numberInto(out *strings.Builder, value float64) {
 func isAlpha(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
 func isAlnum(c byte) bool { return isAlpha(c) || c >= '0' && c <= '9' }
 
-func isAttributeName(name string, extra string) bool {
-	if name == "" || !(isAlpha(name[0]) || name[0] == '_') {
+// isAttributeName reports names as written in HTML, including Alpine's, such as @click.prevent.
+func isAttributeName(name string) bool {
+	if name == "" || !(isAlpha(name[0]) || strings.IndexByte("_@:", name[0]) >= 0) {
 		return false
 	}
 	for i := 1; i < len(name); i++ {
 		c := name[i]
-		if !(isAlnum(c) || c == '_' || c == '.' || c == '-' || strings.IndexByte(extra, c) >= 0) {
+		if !(isAlnum(c) || strings.IndexByte("_.-:@%", c) >= 0) {
 			return false
 		}
 	}
@@ -133,8 +137,11 @@ func attributeKind(lower string) int {
 		return AttrURLList
 	case animationValues[lower]:
 		return AttrAnimation
-	case strings.HasPrefix(lower, "aria-") || strings.HasPrefix(lower, "data-"):
+	case strings.HasPrefix(lower, "aria-") || strings.HasPrefix(lower, "data-") || strings.HasPrefix(lower, "x-") ||
+		lower[0] == '@' || lower[0] == ':' || trueOrFalse[lower]:
 		return AttrAriaData
+	case lower == "download":
+		return AttrOptional
 	case booleanAttributes[lower]:
 		return AttrBoolean
 	}
@@ -263,6 +270,8 @@ func attributeValue(out *strings.Builder, name string, s scalar, kind int, tag s
 		return
 	case s.kind == kBool && !s.b:
 		return
+	case s.kind == kBool && kind == AttrOptional:
+		text = ""
 	case s.kind == kBool:
 		text = "true"
 	case s.kind == kStr:
@@ -498,7 +507,7 @@ func (o *Out) AttrString(name string, kind int, tag string, value string) {
 // Attribute appends an attribute of a dynamically named element.
 func (o *Out) Attribute(name, tag string, value any) {
 	lower := strings.ToLower(name)
-	if !isAttributeName(name, ":") || strings.HasPrefix(lower, "on") || lower == "srcdoc" {
+	if !isAttributeName(name) || strings.HasPrefix(lower, "on") || lower == "srcdoc" {
 		Fail("Unsupported HTML attribute: " + name)
 	}
 	attributeValue(&o.buffer, name, view(value), attributeKind(lower), tag, false)
@@ -509,7 +518,7 @@ func (o *Out) Attributes(props Props, tag string) {
 	for _, pair := range props {
 		name := pair.Key
 		lower := strings.ToLower(name)
-		if !isAttributeName(name, "") || strings.HasPrefix(lower, "on") || name == "slot" {
+		if !isAttributeName(name) || strings.HasPrefix(lower, "on") || name == "slot" {
 			Fail("Unsupported spread attribute")
 		}
 		if lower == "srcdoc" {

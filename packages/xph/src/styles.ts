@@ -7,6 +7,7 @@ import { addInputs, hash, type CompileContext } from './context.js';
 import {
 	bundleCSS,
 	bundleCSSFile,
+	bundleCSSFiles,
 	bundleInputs,
 	cssPlugin,
 	dropRepeated,
@@ -20,11 +21,12 @@ import {
 	runPostCSS,
 	type PostCSS,
 } from './bundle.js';
-import { isTemplateElement, templateChildren, type TemplateNode } from './astro.js';
+import { compileSass, SassError } from './sass.js';
+import { isTemplateElement, tagName, templateChildren, type TemplateNode } from './astro.js';
 import type { Frontmatter } from './frontmatter.js';
 
 /** Bundle a component `<script>` into one minified browser module. */
-async function bundleScript(code: string, filename: string, inputs: Set<string>) {
+async function bundleScript(code: string, filename: string, inputs: Set<string>, root: string) {
 	const entry = '\0xph-script';
 	try {
 		const output = await build({
@@ -40,7 +42,7 @@ async function bundleScript(code: string, filename: string, inputs: Set<string>)
 					},
 					load: (id) => (id === entry ? { code, moduleType: 'ts' } : undefined),
 				},
-				cssPlugin(inputs),
+				cssPlugin(inputs, root),
 			],
 			write: false,
 			output: { format: 'esm', minify: true, codeSplitting: false },
@@ -53,11 +55,42 @@ async function bundleScript(code: string, filename: string, inputs: Set<string>)
 	}
 }
 
+/** The project's PostCSS plugins, whose warnings are about the code at `offset`. */
+async function projectPlugins(ctx: CompileContext, offset: number): Promise<PostCSS> {
+	ctx.postcss ??= loadPostCSS(dirname(ctx.filename));
+	return {
+		config: await ctx.postcss,
+		read: (file) => addInputs(ctx, [file]),
+		warn: (message) =>
+			ctx.diagnostics.push({
+				source: 'xph',
+				severity: 'warning',
+				start: offset,
+				end: offset,
+				message,
+			}),
+	};
+}
+
+/** The CSS module that a component's frontmatter imports at `offset`. */
+export async function readCSSModule(ctx: CompileContext, path: string, offset: number) {
+	const inputs = new Set<string>();
+	try {
+		return await bundleCSSFiles(
+			resolveCSS(path, dirname(ctx.filename)),
+			inputs,
+			await projectPlugins(ctx, offset),
+			ctx.options.root ?? process.cwd(),
+		);
+	} finally {
+		addInputs(ctx, inputs);
+	}
+}
+
 /** Collects a component's `<style>`/`<script>` assets; inline ones stay in the template as text. */
 export class Assets {
 	/** `is:inline` elements and their source text, emitted verbatim by lowering. */
 	readonly inline = new Map<TemplateNode, string>();
-	private postcssConfig?: ReturnType<typeof loadPostCSS>;
 	constructor(private ctx: CompileContext) {}
 
 	get hasCSS() {
@@ -79,25 +112,7 @@ export class Assets {
 		// Plugins see the scoped stylesheet, as in Astro, so a nesting plugin resolves `&` against
 		// a parent that is already scoped or global. Once listeners run in plugin order, first.
 		const scope = prepare ? [{ postcssPlugin: 'xph-scope', Once: prepare }] : [];
-		return runPostCSS(text, this.ctx.filename, scope, await this.plugins(offset));
-	}
-
-	/** The project's PostCSS plugins, whose warnings are about the code at `offset`. */
-	private async plugins(offset: number): Promise<PostCSS> {
-		const { ctx } = this;
-		this.postcssConfig ??= loadPostCSS(dirname(ctx.filename));
-		return {
-			config: await this.postcssConfig,
-			read: (file) => addInputs(ctx, [file]),
-			warn: (message) =>
-				ctx.diagnostics.push({
-					source: 'xph',
-					severity: 'warning',
-					start: offset,
-					end: offset,
-					message,
-				}),
-		};
+		return runPostCSS(text, this.ctx.filename, scope, await projectPlugins(this.ctx, offset));
 	}
 
 	private async cssImports(fm: Frontmatter) {
@@ -105,17 +120,26 @@ export class Assets {
 		const inputs = new Set<string>();
 		try {
 			const directory = dirname(ctx.filename);
-			const plugins = await this.plugins(fm.start);
-			const sheets: Root[] = [];
+			const plugins = await projectPlugins(ctx, fm.start);
+			const joined: Root[] = [];
+			/** CSS modules, by file: one that several compose from loads before the first. */
+			const modules = new Map<string, Root>();
 			// Each by itself, as in Astro.
-			for (const path of fm.cssImports)
-				sheets.push(
-					isRemote(path)
-						? remoteCSS(path)
-						: await bundleCSSFile(resolveCSS(path, directory), inputs, plugins),
-				);
-			const joined = sheets.map((sheet) => joinCSS([sheet]));
-			dropRepeated(joined);
+			for (const { path, sheets } of fm.cssImports) {
+				if (isRemote(path)) joined.push(joinCSS([remoteCSS(path)]));
+				else if (!sheets) {
+					const file = resolveCSS(path, directory);
+					const root = ctx.options.root ?? process.cwd();
+					joined.push(joinCSS([(await bundleCSSFile(file, inputs, plugins, root)).css]));
+				}
+				for (const [file, css] of sheets ?? [])
+					if (!modules.has(file)) {
+						modules.set(file, joinCSS([css]));
+						joined.push(modules.get(file)!);
+					}
+			}
+			// CSS modules stay whole, to be the same file wherever they are imported.
+			dropRepeated(joined, new Set(modules.values()));
 			// Each is an asset of its own, so that a page loads one that several components import once.
 			for (const sheet of joined) {
 				if (!sheet.nodes.length) continue;
@@ -135,15 +159,20 @@ export class Assets {
 		}
 	}
 
-	private async visit(n: TemplateNode): Promise<void> {
+	private async visit(n: TemplateNode, inPlace = false): Promise<void> {
 		if (!isTemplateElement(n) || (n.name !== 'script' && n.name !== 'style')) {
-			for (const c of templateChildren(n)) await this.visit(c);
+			for (const c of templateChildren(n))
+				await this.visit(c, inPlace || /^(?:noscript|template)$/i.test(tagName(n) ?? ''));
 			return;
 		}
 		const { ctx } = this;
 		const { source, filename, error } = ctx;
-		if (n.attributes.some((a) => a.name === 'is:inline')) {
+		// As in Astro, styles stay in a <noscript>, which only applies without scripts, and in a
+		// <template>, whose shadow root the page's stylesheets do not reach.
+		if ((inPlace && n.name === 'style') || n.attributes.some((a) => a.name === 'is:inline')) {
 			for (const a of n.attributes) {
+				if (inPlace && a.name === 'lang' && a.value.toLowerCase() !== 'css')
+					error('Styles in <noscript> and <template> stay as written: use CSS.', a.start);
 				if (a.kind !== 'empty' && a.kind !== 'quoted')
 					error('Runtime interpolation in scripts and styles is unsupported.', a.start);
 				if (a.name === 'is:inline' && a.kind !== 'empty')
@@ -179,8 +208,19 @@ export class Assets {
 			const type = n.name === 'style' ? 'css' : 'js';
 			if (type === 'css') {
 				const global = n.attributes.some((a) => a.name === 'is:global');
+				const language = n.attributes.find((a) => a.name === 'lang')?.value.toLowerCase();
+				if (language === 'scss' || language === 'sass')
+					content = await compileSass(text, {
+						file: filename,
+						language,
+						root: ctx.options.root ?? process.cwd(),
+						inputs,
+						warn: (await projectPlugins(ctx, n.start)).warn,
+					});
+				else if (language && !/^(?:css|postcss|pcss)$/.test(language))
+					throw new Error(`Styles take CSS, "scss" or "sass", not "${language}".`);
 				const css = await this.process(
-					text,
+					content,
 					n.start,
 					global ? undefined : (root) => scopeStyles(root, ctx),
 				);
@@ -192,11 +232,20 @@ export class Assets {
 			}
 			content =
 				type === 'css'
-					? minifyCSS(await bundleCSS(content, dirname(filename), inputs), filename + '.css')
-					: await bundleScript(content, filename, inputs);
+					? minifyCSS(
+							await bundleCSS(content, dirname(filename), inputs, {
+								root: ctx.options.root ?? process.cwd(),
+								warn: (await projectPlugins(ctx, n.start)).warn,
+							}),
+							filename + '.css',
+						)
+					: await bundleScript(content, filename, inputs, ctx.options.root ?? process.cwd());
 			ctx.result.assets.push({ type, content, filename: `${hash(content)}.${type}` });
 		} catch (e) {
-			error(`Asset: ${(e as Error).message}`, n.start);
+			error(
+				`Asset: ${(e as Error).message}`,
+				e instanceof SassError ? n.openingEnd + e.offset : n.start,
+			);
 		} finally {
 			addInputs(ctx, inputs);
 		}
@@ -230,7 +279,12 @@ function scopeStyles(css: Root, ctx: CompileContext) {
 			selectors.each((sel: any) => {
 				let compound: any[] = [];
 				const finish = () => {
+					// Those of the whole page are rarely the component's own elements, as in Astro.
+					const isPage = compound.some((node) =>
+						node.type === 'tag' ? /^(?:html|body)$/i.test(node.value) : node.value === ':root',
+					);
 					if (
+						!isPage &&
 						!compound.some((node) => node.type === 'nesting') &&
 						compound.some((node) => node.type !== 'pseudo' || node.value !== ':global')
 					) {

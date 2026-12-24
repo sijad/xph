@@ -18,6 +18,8 @@ pub mod kind {
     pub const STYLE: u8 = 5;
     /// On `<set>` and `<animate>`, values for another attribute, which may be a URL.
     pub const ANIMATION: u8 = 6;
+    /// `true` is the attribute without a value, and other values are text: `download`.
+    pub const OPTIONAL: u8 = 7;
 }
 
 const VOID: [&str; 14] = [
@@ -139,12 +141,12 @@ pub fn number_text(value: f64) -> String {
     text
 }
 
-fn is_attribute_name(name: &str, extra: &[char]) -> bool {
+/// Names as written in HTML, including Alpine's, such as `@click.prevent`.
+fn is_attribute_name(name: &str) -> bool {
     let mut chars = name.chars();
-    matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
-        && chars.all(|c| {
-            c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-' || extra.contains(&c)
-        })
+    matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || matches!(c, '_' | '@' | ':'))
+        && chars
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-' | ':' | '@' | '%'))
 }
 
 /// Classify a validated, lowercase attribute name.
@@ -157,8 +159,14 @@ pub fn attribute_kind(lower: &str) -> u8 {
         kind::URL_LIST
     } else if ANIMATION_VALUES.contains(&lower) {
         kind::ANIMATION
-    } else if lower.starts_with("aria-") || lower.starts_with("data-") {
+    } else if ["aria-", "data-", "x-", "@", ":"]
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+        || matches!(lower, "contenteditable" | "draggable" | "spellcheck")
+    {
         kind::ARIA_DATA
+    } else if lower == "download" {
+        kind::OPTIONAL
     } else if BOOLEAN_ATTRIBUTES.contains(&lower) {
         kind::BOOLEAN
     } else {
@@ -299,6 +307,7 @@ fn attribute_value(
             return Ok(());
         }
         (_, ValueRef::Bool(false)) => return Ok(()),
+        (kind::OPTIONAL, ValueRef::Bool(true)) => String::new(),
         (_, ValueRef::Bool(true)) => "true".to_owned(),
         (_, ValueRef::Str(text)) => escape(text),
         (_, value) => scalar_text(value),
@@ -524,7 +533,7 @@ impl Out {
         value: &(impl Value + ?Sized),
     ) -> Result<()> {
         let lower = name.to_ascii_lowercase();
-        if !is_attribute_name(name, &[':']) || lower.starts_with("on") || lower == "srcdoc" {
+        if !is_attribute_name(name) || lower.starts_with("on") || lower == "srcdoc" {
             return Err(Error::new(format!("Unsupported HTML attribute: {name}")));
         }
         attribute_value(
@@ -541,7 +550,7 @@ impl Out {
     pub fn attributes(&mut self, props: &Props, tag: &str) -> Result<()> {
         for (name, value) in props {
             let lower = name.to_ascii_lowercase();
-            if !is_attribute_name(name, &[]) || lower.starts_with("on") || name == "slot" {
+            if !is_attribute_name(name) || lower.starts_with("on") || name == "slot" {
                 return Err(Error::new("Unsupported spread attribute"));
             }
             if lower == "srcdoc" {
@@ -656,9 +665,12 @@ mod tests {
         out.attr("title", kind::TEXT, "div", &None::<String>)
             .unwrap();
         out.attr("width", kind::TEXT, "img", &2.5).unwrap();
+        out.attribute("draggable", "a", &false).unwrap();
+        out.attribute("download", "a", &true).unwrap();
+        out.attribute("@click.once", "a", "b").unwrap();
         assert_eq!(
             out.as_str(),
-            r#" disabled aria-hidden="true" title="a&quot;b" width="2.5""#
+            r#" disabled aria-hidden="true" title="a&quot;b" width="2.5" draggable="false" download="" @click.once="b""#
         );
     }
 

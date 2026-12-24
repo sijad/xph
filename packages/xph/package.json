@@ -1,6 +1,6 @@
 {
 	"name": "xph",
-	"version": "0.2.4",
+	"version": "0.2.5",
 	"description": "A fast, typesafe template engine for JavaScript, PHP, Rust and Go, built for both humans and LLMs",
 	"homepage": "https://xph.js.org/",
 	"license": "MIT",
@@ -58,6 +58,7 @@
 		"postcss": "^8.5.35",
 		"postcss-import": "^17.0.1",
 		"postcss-load-config": "^6.0.1",
+		"postcss-modules": "^9.1.4",
 		"postcss-selector-parser": "^7.2.1",
 		"rolldown": "^1.5.1",
 		"typescript": "^7.1.2"
@@ -71,6 +72,8 @@
 		"prettier-plugin-astro": ">=0.12.0",
 		"react": ">=18.0.0",
 		"react-dom": ">=18.0.0",
+		"sass": ">=1.70.0",
+		"sass-embedded": ">=1.70.0",
 		"svelte": ">=5.0.0",
 		"vue": ">=3.3.0"
 	},
@@ -88,6 +91,12 @@
 			"optional": true
 		},
 		"react-dom": {
+			"optional": true
+		},
+		"sass": {
+			"optional": true
+		},
+		"sass-embedded": {
 			"optional": true
 		},
 		"svelte": {

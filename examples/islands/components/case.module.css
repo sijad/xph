@@ -1,0 +1,25 @@
+.case {
+	border: 1px solid #ccc;
+	border-radius: 8px;
+	padding: 16px;
+}
+
+.header {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+}
+
+.status {
+	background: #eee;
+	border-radius: 4px;
+	padding: 2px 8px;
+}
+
+.status[data-status='mounted'] {
+	background: #c9f2d5;
+}
+
+.status[data-status='failed'] {
+	background: #fbd0d0;
+}

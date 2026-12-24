@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { loadPostCSS } from './bundle.js';
 import type { CompileOptions, CompileResult, Diagnostic, ScopedStyleStrategy } from './types.js';
 
 export const hash = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 12);
@@ -16,6 +17,8 @@ export interface CompileContext {
 	scopeAttribute: string;
 	/** `xph-<id>`, the class and where strategies' scope marker. */
 	scopeClass: string;
+	/** The project's PostCSS config, once a stylesheet needs it. */
+	postcss?: ReturnType<typeof loadPostCSS>;
 	result: CompileResult;
 	diagnostics: Diagnostic[];
 	error(message: string, start?: number, end?: number): void;

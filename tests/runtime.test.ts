@@ -242,7 +242,7 @@ echo json_encode([$output, $before, $atomic, $initial === $collection->all(), co
 it('validates dynamic element, attribute and spread names as ASCII', () => {
 	expect(
 		runtime(`
-$names = ['a', 'Z9', '_name', 'x:y', 'data-a.b_9', '', '9a', '-a', 'a b', "a\\n", "a\\0", 'é', 'onClick', 'script'];
+$names = ['a', 'Z9', '_name', 'x:y', 'data-a.b_9', '', '9a', '-a', 'a b', "a\\n", "a\\0", 'é', 'onClick', 'script', '@click.a', ':class', '@a"b', '@a>b', '@a=b'];
 $result = [];
 foreach ($names as $name) {
   $accepted = [];
@@ -262,7 +262,7 @@ echo json_encode($result);
 		[true, true, true],
 		[true, true, true],
 		[false, true, true],
-		[true, true, false],
+		[true, true, true],
 		[true, true, true],
 		[false, false, false],
 		[false, false, false],
@@ -273,5 +273,10 @@ echo json_encode($result);
 		[false, false, false],
 		[true, false, false],
 		[false, true, true],
+		[false, true, true],
+		[false, true, true],
+		[false, false, false],
+		[false, false, false],
+		[false, false, false],
 	]);
 });

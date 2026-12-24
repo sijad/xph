@@ -163,13 +163,14 @@ it('handles frontmatter CSS imports while evaluating WordPress metadata', async 
 		join(f.root, 'src/components/global.css'),
 		'@font-face { font-family: Omnes; src: url("./fonts/omnes-regular.woff2"); }',
 	);
+	await writeFile(join(f.root, 'src/components/card.module.css'), '.card { color: red }');
 	await writeFile(
 		join(f.root, 'src/components/Layout.xph'),
 		`---\nimport './global.css';\n---\n<html><body><slot /></body></html>`,
 	);
 	await writeFile(
 		join(f.root, 'src/theme/landing.xph'),
-		`---\nimport '../components/global.css';\nexport const template = { name: 'Landing Page' };\n---\n<p>Landing</p>`,
+		`---\nimport '../components/global.css';\nimport styles, { card } from '../components/card.module.css';\nconst both = styles.card + card;\nexport const template = { name: 'Landing Page' };\n---\n<p>Landing</p>`,
 	);
 	const result = await themeBuild({ root: f.root, outDir: 'theme' });
 	expect(errors(result)).toEqual([]);

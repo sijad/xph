@@ -27,6 +27,7 @@ const compiler: IslandCompiler = async ({
 	handles,
 	importFromProject,
 	watch,
+	compileStyle,
 }) => {
 	const vue: typeof VueCompiler = await importFromProject('vue/compiler-sfc');
 	// Vue reads imported prop types with the TypeScript compiler API, which TypeScript 7 lacks.
@@ -53,7 +54,10 @@ const compiler: IslandCompiler = async ({
 	};
 	const styles = new Map<string, string[]>();
 
-	function compile(source: string, filename: string): { code: string; lang: string } {
+	async function compile(
+		source: string,
+		filename: string,
+	): Promise<{ code: string; lang: string }> {
 		const { descriptor, errors } = vue.parse(source, { filename, sourceMap: false });
 		const check = (list: (string | Error)[]) => {
 			if (list.length)
@@ -72,7 +76,6 @@ const compiler: IslandCompiler = async ({
 		for (const block of [script, scriptSetup])
 			if (/^[jt]sx$/.test(block?.lang ?? '')) unsupported(`<script lang="${block!.lang}">`);
 		for (const style of descriptor.styles) {
-			if (style.lang && style.lang !== 'css') unsupported(`<style lang="${style.lang}">`);
 			if (style.module) unsupported('<style module>');
 		}
 
@@ -128,11 +131,14 @@ const compiler: IslandCompiler = async ({
 				`import { hot as __xph_hot } from ${JSON.stringify(REFRESH)};\n${code}\n` +
 				`__xph_component.__file = ${JSON.stringify(path)};\n` +
 				`__xph_hot(__xph_component, "${id}", "${sha(compiledScript)}${IMPORTS}", "${sha(template?.content ?? '')}");`;
+		const sheets = await Promise.all(
+			descriptor.styles.map((style) => compileStyle(style.content, filename, style.lang)),
+		);
 		styles.set(
 			filename,
-			descriptor.styles.map((style) => {
+			descriptor.styles.map((style, i) => {
 				const compiled = vue.compileStyle({
-					source: style.content,
+					source: sheets[i],
 					filename,
 					id: `data-v-${id}`,
 					scoped: style.scoped,
@@ -179,9 +185,9 @@ const compiler: IslandCompiler = async ({
 				const style = STYLE.exec(id);
 				if (style) return { code: styles.get(style[1])![Number(style[2])], moduleType: 'js' };
 			},
-			transform(source, id) {
+			async transform(source, id) {
 				if (!handles(id)) return;
-				const { code, lang } = compile(source, id);
+				const { code, lang } = await compile(source, id);
 				return { code, moduleType: lang as 'js' | 'ts' };
 			},
 			renderChunk(code, chunk) {

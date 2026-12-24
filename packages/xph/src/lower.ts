@@ -1,4 +1,5 @@
 import * as ts from './ts.js';
+import { ATTRIBUTE_NAME, isBooleanAttribute } from './static-html.js';
 import { decodeHTMLAttribute } from 'entities';
 import {
 	isTemplateElement,
@@ -15,7 +16,7 @@ import {
 	type Expressions,
 } from './expressions.js';
 import { isFragment, type Frontmatter } from './frontmatter.js';
-import { expressionLength, knownExpressionLength, type ServerBlock } from './source.js';
+import { expressionLength, jsxName, knownExpressionLength, type ServerBlock } from './source.js';
 import type { Assets } from './styles.js';
 import type { CompileContext } from './context.js';
 import type { IR } from './types.js';
@@ -51,7 +52,8 @@ interface ElementInput<T> {
 	tag: () => ts.Expression;
 }
 
-const SIMPLE_NAME = /^[a-zA-Z_:][\w:.-]*$/;
+/** What precedes `:` in a directive of Astro or xph. Other names are attributes, such as `x-on:click`. */
+const DIRECTIVE = /^(?:class|client|define|is|server|set|transition):/;
 /**
  * React's names for attributes whose HTML or SVG name is spelled differently. HTML ignores them,
  * so they would fail silently. Names that differ only in case, such as `tabIndex`, work.
@@ -128,13 +130,21 @@ export function gatherExpressions(
 					a.kind === 'spread'
 						? source.indexOf('...', a.start) + 3
 						: source.indexOf('{', a.start) + 1;
-				input(a.value, start, a);
+				// Not `a.value`, whose names TSX may not parse.
+				input(source.slice(start, start + a.value.length), start, a);
 			}
 		if (n.type === 'component' && isDynamicTag(n.name)) input(n.name, n.start + 1, n);
 		else if (n.type === 'component') {
 			// Type-check component props as JSX. Keep the opening tag verbatim so every
 			// attribute keeps its source offset.
-			const opening = source.slice(n.start, n.openingEnd);
+			let opening = source.slice(n.start, n.openingEnd);
+			// Lowering reports the attributes that TSX cannot parse.
+			for (const a of n.attributes)
+				if (a.name && jsxName(a.name) !== a.name)
+					opening =
+						opening.slice(0, a.start - n.start) +
+						' '.repeat(a.end - a.start) +
+						opening.slice(a.end - n.start);
 			input(
 				opening.endsWith('/>')
 					? opening
@@ -328,6 +338,15 @@ export abstract class Lowering {
 		);
 	}
 
+	/** As the source has it: `jsxName` may have replaced characters. */
+	private attributeName(node: ts.Node): string {
+		const name = node.getText();
+		const { start, end } = this.expressions.range(node);
+		return /[$_]/.test(name) && end - start === name.length
+			? this.ctx.source.slice(start, end)
+			: name;
+	}
+
 	protected jsxElement(
 		n: ts.JsxOpeningLikeElement,
 		children: ts.NodeArray<ts.JsxChild> | ts.JsxChild[],
@@ -345,7 +364,7 @@ export abstract class Lowering {
 					at: a,
 					...expressions.range(a.expression),
 				};
-			const key = a.name.getText();
+			const key = this.attributeName(a.name);
 			if (!a.initializer)
 				return { kind: 'static', name: key, value: true, at: a, ...expressions.range(a) };
 			if (ts.isStringLiteral(a.initializer))
@@ -398,7 +417,7 @@ export abstract class Lowering {
 				!(a.kind === 'static' && typeof a.value === 'string' && a.value)
 			)
 				report('Slot names must be non-empty string literals.', a.at);
-			if (!SIMPLE_NAME.test(a.name)) {
+			if (!ATTRIBUTE_NAME.test(a.name)) {
 				report('Unsupported attribute.', a.at);
 				continue;
 			}
@@ -418,7 +437,10 @@ export abstract class Lowering {
 			}
 			const code =
 				a.kind === 'static'
-					? this.constantCode(a.value)
+					? this.constantCode(
+							// As written: an attribute without a value has an empty one.
+							a.value === true && !component && !isBooleanAttribute(a.name) ? '' : a.value,
+						)
 					: this.attributeCode(a.name, a.expression, component, n.name);
 			if (a.name === 'set:html' || a.name === 'set:text') {
 				if (component || n.name === 'slot') report(a.name + ' requires an HTML element.', a.at);
@@ -426,8 +448,10 @@ export abstract class Lowering {
 					report('Content directives cannot be combined.', a.at);
 				if (a.name === 'set:html') html = code;
 				else text = code;
-			} else if (a.name.includes(':') && a.name !== 'class:list')
+			} else if (a.name !== 'class:list' && DIRECTIVE.test(a.name))
 				report('Unsupported directive ' + a.name, a.at);
+			else if (component && /[^\w-]/.test(a.name) && a.name !== 'class:list')
+				report(`Components take props: put \`${a.name}\` on an element.`, a.at);
 			else attributes.push({ name: a.name, code, start: a.start, end: a.end });
 		}
 		const children = n.children();
@@ -748,7 +772,12 @@ export abstract class Lowering {
 			if (component) continue;
 			for (const property of t.getProperties()) {
 				const name = property.name;
-				if (!/^[a-zA-Z_][\w.-]*$/.test(name) || /^on/i.test(name) || name === 'slot')
+				if (
+					!ATTRIBUTE_NAME.test(name) ||
+					DIRECTIVE.test(name) ||
+					/^on/i.test(name) ||
+					name === 'slot'
+				)
 					return expressions.fail(node, 'Unsupported spread attribute ' + name);
 				const value = checker.getTypeOfSymbol(property);
 				if (name.toLowerCase() === 'style') {
@@ -829,16 +858,23 @@ export function validateSlots(
 	error: (message: string, start: number) => void,
 	parentComponent = false,
 	callbackParent = parentComponent,
+	/** Inside a custom element, whose shadow root has slots of its own. */
+	custom = false,
 ) {
 	for (const node of nodes) {
 		if (node.kind === 'element') {
-			if (!parentComponent && node.attributes.some((a) => a.name === 'slot'))
+			if (
+				!parentComponent &&
+				!(custom && !node.component && !node.fragment) &&
+				node.attributes.some((a) => a.name === 'slot')
+			)
 				error('Slot assignments must be direct children of an imported component.', node.start);
 			validateSlots(
 				node.children,
 				error,
 				!!node.component,
 				!!node.component || (parentComponent && !!node.fragment),
+				!node.component && (node.name.includes('-') || (custom && !!node.fragment)),
 			);
 		} else if (node.kind === 'slot-callback') {
 			if (!callbackParent)
@@ -848,9 +884,10 @@ export function validateSlots(
 				);
 			validateSlots(node.children, error);
 		} else if (node.kind === 'branch') {
-			validateSlots(node.yes, error);
-			validateSlots(node.no, error);
-		} else if (node.kind === 'loop' || node.kind === 'slot') validateSlots(node.children, error);
+			validateSlots(node.yes, error, false, false, custom);
+			validateSlots(node.no, error, false, false, custom);
+		} else if (node.kind === 'loop' || node.kind === 'slot')
+			validateSlots(node.children, error, false, false, custom);
 	}
 }
 

@@ -1,0 +1,54 @@
+---
+const Tag = "p";
+---
+
+<div id="scoped"><b>Sass</b><i>Indented</i></div>
+<p {...{ id: "merged" }} class:list={["merged", { on: true }]}>Merged</p>
+<Tag id="tag">Tag</Tag>
+<Tag {...{ id: "tag-merged" }} class:list={["merged"]}>Merged tag</Tag>
+
+<div id="shadow">
+  <template shadowrootmode="open">
+    <style>
+      b {
+        color: rgb(6, 6, 6);
+      }
+    </style>
+    <b>Shadow</b>
+  </template>
+</div>
+<noscript>
+  <style>
+    #outside {
+      color: red;
+    }
+  </style>
+</noscript>
+
+<style>
+  :root {
+    --from-component: 7px;
+  }
+  body p {
+    color: rgb(7, 7, 7);
+  }
+  .merged {
+    padding-left: 6px;
+  }
+</style>
+<style lang="scss">
+  @use "./tokens";
+
+  #scoped {
+    b {
+      color: tokens.$ink;
+      padding-left: tokens.$gap;
+    }
+  }
+</style>
+<style lang="sass">
+  $color: rgb(4, 4, 4)
+
+  i
+    color: $color
+</style>

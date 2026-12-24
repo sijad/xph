@@ -65,14 +65,19 @@ async function swapStyles(next) {
   const current = [...document.querySelectorAll(selector)];
   const wanted = [...next.querySelectorAll(selector)].map(url);
   const old = current.filter((link) => !wanted.includes(url(link)));
-  const anchor = old[0];
   const loads = [];
-  const insert = (href, before) => {
+  // Order decides which rules win: each goes where it was, or else right after the one before it.
+  let last;
+  const isNext = (link) => !last || last.compareDocumentPosition(link) & 4; // following
+  const insert = (href, existing) => {
     const link = document.createElement('link');
     link.rel = 'stylesheet';
     link.href = href;
-    if (before) before.before(link);
+    if (existing && isNext(existing)) existing.before(link);
+    else if (last) last.after(link);
+    else if (current.length) current[0].before(link);
     else document.head.append(link);
+    last = link;
     loads.push(new Promise((resolve, reject) => {
       link.onload = resolve;
       link.onerror = reject;
@@ -80,13 +85,13 @@ async function swapStyles(next) {
   };
   for (const href of wanted) {
     const existing = current.find((link) => url(link) === href);
-    if (!existing) insert(href, anchor);
+    if (!existing) insert(href);
     else if (new URL(href).origin === location.origin) {
       const fresh = new URL(href);
       fresh.searchParams.set('xph-dev', Date.now());
       insert(fresh.href, existing);
       old.push(existing);
-    }
+    } else if (isNext(existing)) last = existing;
   }
   await Promise.all(loads);
   for (const link of old) link.remove();

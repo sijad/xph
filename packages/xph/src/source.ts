@@ -50,6 +50,16 @@ export function byteOffset(source: string, bytes: number) {
 	}
 	return offset;
 }
+/**
+ * An attribute name in the same length that TSX can parse, since `@click.prevent` is no JSX name.
+ * Lowering reads the name from the source.
+ */
+export const jsxName = (name: string) =>
+	/^[\w-]+(?::[\w-]+)?$/.test(name)
+		? name
+		: name.replace(/[^\w-]/g, (c) => (c === ':' || c === '%' ? '_' : '$'));
+/** Attributes that TSX cannot parse, where nothing has been parsed yet. */
+const ALPINE = /(?<=\s)(?:@[\w:.@%-]+(?=[\s=/>])|(?::|x-)[\w:.@%-]+(?==["'`{]))/g;
 const EXPRESSION_PREFIX = 'const __ = (';
 const scanner = ts.createScanner(true, ts.LanguageVariant.JSX);
 /** Lengths by text. A component is parsed more than once, and again after each edit elsewhere in it. */
@@ -97,6 +107,21 @@ function measure(text: string, lengthOf: (window: string) => number | undefined)
 		if (scanner.scan() === ts.SyntaxKind.CloseBraceToken) return length;
 	}
 }
+export interface FrontmatterSpan {
+	/** The text between the fences, from `start` to `codeEnd`. */
+	code: string;
+	start: number;
+	codeEnd: number;
+	/** Where the template starts. */
+	end: number;
+}
+/** A component's frontmatter, which only a byte order mark and whitespace can precede. */
+export function findFrontmatter(source: string): FrontmatterSpan | undefined {
+	const match = /^(\s*---[^\S\r\n]*\r?\n)([\s\S]*?)^---(?:[^\S\r\n]*(?:\r?\n|$))?/m.exec(source);
+	if (match?.index !== 0) return;
+	const start = match[1].length;
+	return { code: match[2], start, codeEnd: start + match[2].length, end: match[0].length };
+}
 export interface ServerBlock {
 	code: string;
 	start: number;
@@ -115,8 +140,9 @@ export function extractServerScript(
 	const blocks: ServerBlock[] = [],
 		diagnostics: Diagnostic[] = [];
 	let masked = source;
+	const measured = source.replace(ALPINE, jsxName);
 	// Scan HTML tags, skipping frontmatter, comments, quoted attributes and raw text bodies.
-	let i = source.startsWith('---') ? source.indexOf('\n---', 3) + 4 : 0;
+	let i = findFrontmatter(source)?.end ?? 0;
 	while (i < source.length) {
 		if (source.startsWith('<!--', i)) {
 			const end = source.indexOf('-->', i + 4);
@@ -124,7 +150,7 @@ export function extractServerScript(
 			continue;
 		}
 		if (source[i] === '{') {
-			const length = expressionLength(source.slice(i + 1));
+			const length = expressionLength(measured.slice(i + 1));
 			if (length !== undefined) {
 				i += 1 + Math.max(1, length);
 				if (source[i] === '}') i++;

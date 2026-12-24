@@ -15,6 +15,7 @@ import {
 import { formatComponent, FormattingSyntaxError, projectFormatOptions } from './format.js';
 import { DiagnosticsWorker, type DiagnosticsRequest } from './diagnostics.js';
 import { StylesheetLanguageService } from './css.js';
+import { queryCSSModule, type ScriptRegion } from './css-modules.js';
 import { ScriptLanguageService } from './scripts.js';
 import {
 	cssPropertyDeclarations,
@@ -30,6 +31,7 @@ import {
 	position,
 	offsetAt as sourceOffset,
 	extractServerScript,
+	findFrontmatter,
 	componentImports,
 	type ComponentBinding,
 	type CompileResult,
@@ -85,7 +87,7 @@ function moveDiagnostics(items: any[], before: string, after: string) {
 
 /** Files that the analysis of components and their server blocks depends on. */
 const WATCHED_FILES =
-	'**/{*.xph,*.php,*.rs,*.go,*.ts,*.mts,*.cts,*.tsx,*.js,*.mjs,*.cjs,go.mod,go.sum,Cargo.toml,Cargo.lock,tsconfig.json}';
+	'**/{*.xph,*.css,*.scss,*.sass,*.php,*.rs,*.go,*.ts,*.mts,*.cts,*.tsx,*.js,*.mjs,*.cjs,go.mod,go.sum,Cargo.toml,Cargo.lock,tsconfig.json}';
 
 /** The project's config file, to load again when it changes. */
 export interface ConfigSource {
@@ -629,7 +631,7 @@ export class LanguageServer {
 					// diagnostics see (such as a regenerated acf.generated.php) all affect open documents.
 					if (
 						params.changes.some((change: { uri: string }) =>
-							/\.(?:xph|php|[cm]?[jt]sx?)$/.test(change.uri),
+							/\.(?:xph|php|css|scss|sass|[cm]?[jt]sx?)$/.test(change.uri),
 						)
 					)
 						for (const uri of this.documents.keys()) this.schedule(uri);
@@ -789,6 +791,25 @@ export class LanguageServer {
 				html.html,
 				html.node,
 			);
+		const front = findFrontmatter(doc.text);
+		const frontmatter = front && { start: front.start, end: front.codeEnd };
+		let script: ScriptRegion | false | undefined;
+		if (html?.embedded === 'script')
+			script = { start: html.node.startTagEnd!, end: html.node.endTagStart ?? html.node.end };
+		else if (frontmatter && (offset <= frontmatter.end || html?.expression)) script = frontmatter;
+		if (script) {
+			const { text } = doc;
+			const answer = await queryCSSModule(
+				method,
+				text,
+				offset,
+				script,
+				fileURLToPath(uri),
+				projectRoot(this.config, this.rootUri),
+				this.unsaved(),
+			);
+			if (answer) return doc.text === text ? answer : null;
+		}
 		if (html?.embedded === 'script') {
 			const { text } = doc;
 			const response = await this.scripts.query(
@@ -909,10 +930,10 @@ export class LanguageServer {
 			if (island) return islandLocations(island);
 			if (tag?.component) return componentLocation(tag.name);
 			if (tag && !tag.tag && !tag.fragment) return nativeTagDefinition(tag.name, namespace);
-			const front = /^---[^\S\r\n]*\r?\n([\s\S]*?)^---/m.exec(doc.text);
-			if (front?.index === 0) {
-				const start = front[0].indexOf('\n') + 1;
-				const file = ts.parse('/frontmatter.ts', front[1]);
+			const front = findFrontmatter(doc.text);
+			if (front) {
+				const { start } = front;
+				const file = ts.parse('/frontmatter.ts', front.code);
 				for (const statement of file.statements) {
 					if (!ts.isImportDeclaration(statement)) continue;
 					const name = statement.importClause?.name;
@@ -971,7 +992,7 @@ export class LanguageServer {
 					ts.forEachChild(node, findReceiver);
 				};
 				findReceiver(file);
-				const frontEnd = doc.text.startsWith('---') ? doc.text.indexOf('\n---', 3) + 4 : 0;
+				const frontEnd = findFrontmatter(doc.text)?.end ?? 0;
 				if (receiver && offset > frontEnd) {
 					const type = checker.getNonNullableType(checker.getTypeAtLocation(receiver));
 					const types = ts.members(type);

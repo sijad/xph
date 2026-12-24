@@ -1,0 +1,7 @@
+@reference './tailwind.css';
+
+.base {
+	composes: root from './root.module.css';
+	@apply font-semibold;
+	color: rgb(2, 2, 2);
+}
