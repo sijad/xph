@@ -222,12 +222,17 @@ async function buildProject(
 	}
 	for (const file of sources) await visit(file);
 
-	// Styles can depend on PostCSS configuration and plugin inputs outside the component.
+	// Styles can depend on PostCSS configuration and plugin inputs outside the component. An import
+	// through an alias may not say that it is one, but what it compiled to does.
+	const hasStyles = ({ assets, inputs = [] }: CompileResult) =>
+		assets.some((asset) => asset.type === 'css') ||
+		inputs.some((input) => /\.(css|scss|sass|svg)$/.test(input));
 	const reusable = (file: string) =>
 		unchangedOf(file) &&
 		(options.sourceOnly ||
 			(!/<style\b/.test(sourceText.get(file)!) &&
-				!/\.(css|scss|sass|svg)['"]/.test(sourceText.get(file)!)));
+				!/\.(css|scss|sass|svg)['"]/.test(sourceText.get(file)!) &&
+				!hasStyles(cache!.get(file)!.result)));
 	const compileOptions = (file: string, bindings: Record<string, ComponentBinding>) => ({
 		filename: file,
 		target: config.target,

@@ -316,12 +316,17 @@ export abstract class Expressions {
 	// Rules shared by the PHP and Rust targets: each target rejects what either one
 	// cannot compile, with the same message.
 
+	/** Languages have different members on their dates and maps, so templates can read none. */
+	private checkBuiltin(n: ts.Expression, base: ts.Type) {
+		if (ts.members(base).some((part) => builtinOf(this.checker, part)))
+			this.fail(n, 'Templates can only pass a Date or Map on, to components and islands.');
+	}
+
 	/** `a.name`: only objects, dictionaries, unions, `any`/`unknown` and array `.length`. */
 	protected checkPropertyAccess(n: ts.PropertyAccessExpression) {
 		const t = this.checker.getNonNullableType(this.checker.getTypeAtLocation(n.expression));
 		if (t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return;
-		if (ts.members(t).some((part) => builtinOf(this.checker, part)))
-			this.fail(n, 'Templates can only pass a Date or Map on, to components and islands.');
+		this.checkBuiltin(n, t);
 		if (n.name.text === 'length') {
 			if (t.flags & ts.TypeFlags.StringLike)
 				this.fail(
@@ -343,8 +348,9 @@ export abstract class Expressions {
 	protected checkElementAccess(n: ts.ElementAccessExpression) {
 		if (this.is(n.expression, ts.TypeFlags.StringLike))
 			this.fail(n, 'String indexing is unsupported.');
-		if (typeof this.staticValue(n.argumentExpression)?.value === 'string') return;
 		const t = this.checker.getNonNullableType(this.checker.getTypeAtLocation(n.expression));
+		this.checkBuiltin(n, t);
+		if (typeof this.staticValue(n.argumentExpression)?.value === 'string') return;
 		if (
 			t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) ||
 			(!t.isUnionType() &&

@@ -166,3 +166,14 @@ it('keeps xph errors beside a TypeScript error elsewhere, or about unsupported s
 		await messages(`---\n${props}\n---\n{props.items.filter((item) => item.missing)}`, 'php'),
 	).toEqual(['Unsupported call: .filter().']);
 });
+
+it.each(['props.m.size', "props.m['size']", "props.m?.['size']"])(
+	'reads nothing from a Date or Map on every target: %s',
+	async (expression) => {
+		const source = `---\nexport interface Props { m: Map<string, number>; }\n---\n<p>{${expression}}</p>`;
+		for (const target of ['php', 'rust', 'go', 'js'] as const)
+			expect((await messages(source, target)).join('\n')).toContain(
+				'Templates can only pass a Date or Map on',
+			);
+	},
+);

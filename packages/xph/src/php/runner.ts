@@ -12,6 +12,15 @@ if ($autoload !== '') require $autoload;
 require $directory . '/xph.php';
 \\Xph\\enableRuntimeDiagnostics();
 $input = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR);
+foreach ($input['restored'] as $found) {
+  // Maps are arrays, as decoded.
+  if ($found['kind'] !== 'date') continue;
+  $place = &$input['props'];
+  foreach ($found['path'] as $key) $place = &$place[$key];
+  $seconds = (int) floor($found['millis'] / 1000);
+  $place = (new \\DateTimeImmutable('@' . $seconds))->modify('+' . ($found['millis'] - $seconds * 1000) . ' milliseconds');
+  unset($place);
+}
 $slots = array_map(static fn (string $html) => static fn (): string => $html, $input['slots']);
 try {
   echo \\Xph\\render($input['id'], $input['props'], $slots ?: null);
@@ -23,7 +32,7 @@ try {
 
 export const phpRunner: TargetRunner = {
 	directory: () => tmpdir(),
-	async run({ config, root, id, props, slots, outDir, signal }) {
+	async run({ config, root, id, props, restored, slots, outDir, signal }) {
 		const autoload = join(root, 'vendor', 'autoload.php');
 		const executable = phpExecutable(config);
 		// Warnings would otherwise end up inside the HTML.
@@ -35,7 +44,7 @@ export const phpRunner: TargetRunner = {
 			const { code, stdout, stderr } = await exec(executable, args, {
 				cwd: root,
 				signal,
-				input: JSON.stringify({ id, props, slots }),
+				input: JSON.stringify({ id, props, restored, slots }),
 			});
 			return code
 				? { error: stderr.trim() || stdout.trim() || `PHP exited with code ${code}.` }

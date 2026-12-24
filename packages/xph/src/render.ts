@@ -1,12 +1,12 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import { build, outDirOf } from './build.js';
-import { contractErrors, typeScriptType } from './contracts.js';
+import { contractErrors, restorations, typeScriptType } from './contracts.js';
 import { RenderError } from './js/runtime.js';
 import { MissingServerData, run } from './preview/runtime.js';
 import { previewBackend } from './preview/target.js';
 import { targetOf } from './targets.js';
-import type { CompileResult, Config, Diagnostic } from './types.js';
+import type { CompileResult, Config, Contract, Diagnostic } from './types.js';
 
 type Data = Record<string, unknown>;
 
@@ -37,13 +37,22 @@ export interface RenderResult {
 async function runNative(
 	config: Config,
 	id: string,
-	props: Data,
+	given: Data,
+	type: Contract,
 	slots: Record<string, string>,
 	signal: AbortSignal | undefined,
 ): Promise<RenderResult | { error: string }> {
 	const { runner } = targetOf(config.target);
 	const root = resolve(config.root ?? '.');
 	const projectOutDir = resolve(root, outDirOf(config));
+	const props = structuredClone(given);
+	const restored = restorations(props, type);
+	// `Date.parse` reads more than the languages do, such as a date without a time.
+	for (const { path, ...found } of restored)
+		if (found.kind === 'date') {
+			const parent = path.slice(0, -1).reduce<any>((data, key) => data[key], props);
+			parent[path.at(-1)!] = new Date(found.millis).toISOString();
+		}
 	const directory = await mkdtemp(join(runner.directory(projectOutDir), '.xph-render-'));
 	try {
 		const outDir = join(directory, basename(projectOutDir));
@@ -57,6 +66,7 @@ async function runNative(
 			root,
 			id,
 			props,
+			restored,
 			slots,
 			directory,
 			outDir,
@@ -145,7 +155,7 @@ export async function renderComponent(
 			.join(', ');
 
 	if (!given && missing().length) {
-		const result = await runNative(config, id, props, slots, signal);
+		const result = await runNative(config, id, props, components.get(id)!.props, slots, signal);
 		return 'error' in result
 			? failed(result.error, {
 					hint: `To render without running server blocks, pass the data they would return as JSON with --server, by component: ${wanted()}.`,

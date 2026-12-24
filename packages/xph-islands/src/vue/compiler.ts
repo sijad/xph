@@ -59,11 +59,18 @@ const compiler: IslandCompiler = async ({
 		source: string,
 		filename: string,
 	): Promise<{ code: string; lang: string }> {
-		// Vue itself reads the files of imported prop types, and knows no aliases.
+		// Vue itself reads the files of imported prop types, and knows no aliases. A file that only
+		// declares types cannot run, so imports that are left in the script get their package back.
+		const declared = new Map<string, string>();
 		source = source.replace(
 			/(\bfrom\s*)(["'])([^"'\n]+)\2/g,
 			(match, from: string, quote: string, specifier: string) => {
-				const path = resolveAlias(specifier, filename);
+				let path = resolveAlias(specifier, filename);
+				// Vue knows its own functions by where they come from.
+				if (path === undefined && specifier !== 'vue') {
+					path = resolveAlias(specifier, filename, true);
+					if (path !== undefined) declared.set(path, specifier);
+				}
 				return path === undefined ? match : from + quote + path + quote;
 			},
 		);
@@ -116,6 +123,12 @@ const compiler: IslandCompiler = async ({
 				);
 			}
 		else code = 'const __xph_component = {};';
+		if (declared.size)
+			code = code.replace(
+				/(\bfrom\s*)(["'])([^"'\n]+)\2/g,
+				(_, from: string, quote: string, path: string) =>
+					from + quote + (declared.get(path) ?? path) + quote,
+			);
 		const compiledScript = code;
 		if (template && !inlineTemplate) {
 			const compiled = vue.compileTemplate({
@@ -166,10 +179,6 @@ const compiler: IslandCompiler = async ({
 		};
 	}
 
-	/** `/src/app.ts` is in the project, as in Vite. */
-	const entrypoint = (path: string) =>
-		path.startsWith('/') && !path.startsWith(root + sep) ? join(root, path) : path;
-
 	return [
 		...(dev ? [shared(root, ['vue'])] : []),
 		{
@@ -193,13 +202,19 @@ const compiler: IslandCompiler = async ({
 						(await this.resolve(source, join(root, 'package.json'), { skipSelf: true })) ??
 						this.resolve(resolve(root, source), undefined, { skipSelf: true })
 					);
+				// `/src/app.ts` is in the project, as in Vite, but any absolute path works too.
+				if (importer === '\0' + APP && source.startsWith('/'))
+					return (
+						(await this.resolve(join(root, source), undefined, { skipSelf: true })) ??
+						this.resolve(source, undefined, { skipSelf: true })
+					);
 				if (STYLE.test(source)) return source;
 			},
 			load(id) {
 				if (id === '\0' + APP)
 					return options.appEntrypoint
 						? // It may have no default export, and only matter for its side effects.
-							`import * as entry from ${JSON.stringify(entrypoint(String(options.appEntrypoint)))};
+							`import * as entry from ${JSON.stringify(String(options.appEntrypoint))};
 export default 'default' in entry ? entry.default : undefined;`
 						: 'export default undefined;';
 				const style = STYLE.exec(id);

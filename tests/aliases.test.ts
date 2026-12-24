@@ -227,3 +227,80 @@ console.log(marker, logo.width);
 		await server.handle({ id: 1, method: 'shutdown', params: {} });
 	}
 });
+
+it('takes values from packages whose types an alias declares', async () => {
+	const root = await project({
+		'tsconfig.json': tsconfig({ '*': ['./types/*'], exact: ['./types/exact.d.ts'] }),
+		'types/legacy.d.ts': 'export const v: string;\nexport interface Clock { at: number }',
+		'types/exact.d.ts': 'export const w: string;',
+		'types/vue.d.ts': 'export function ref<T>(value: T): { value: T };',
+		'src/Clock.vue': `<script setup lang="ts">
+import { ref } from 'vue';
+import { v, type Clock } from 'legacy';
+defineProps<Clock>();
+const n = ref(v);
+</script>
+<template><i>{{ n }}{{ at }}</i></template>`,
+		'src/Page.xph': `---
+import { w } from 'exact';
+import Clock from './Clock.vue';
+export interface Server { text: string }
+---
+<script is:server>
+import { v } from 'legacy';
+import { w } from 'exact';
+return { text: v + w };
+</script>
+<p>{server.text}{w}</p><Clock publicClientData={{ at: 1 }} />
+<script>import { w } from 'exact'; document.title = w;</script>`,
+	});
+	// The packages, beside those of this repository.
+	await rm(join(root, 'node_modules'));
+	await mkdir(join(root, 'node_modules'));
+	for (const name of ['vue', 'typescript'])
+		await symlink(resolve('node_modules', name), join(root, 'node_modules', name), 'junction');
+	for (const [name, code] of [
+		['legacy', "export const v = 'legacy-marker';"],
+		['exact', "export const w = 'exact-marker';"],
+	]) {
+		const directory = join(root, 'node_modules', name);
+		await mkdir(directory);
+		await writeFile(
+			join(directory, 'package.json'),
+			JSON.stringify({ name, type: 'module', exports: './index.js' }),
+		);
+		await writeFile(join(directory, 'index.js'), code);
+	}
+	const config: Config = { target: 'js', root, renderers: [vue()] };
+	const result = await build(config);
+	expect(errors(result)).toEqual([]);
+	const js = await assetsOf(result, 'js');
+	for (const part of ['legacy-marker', 'exact-marker']) expect(js).toContain(part);
+	expect(js).toMatch(/props: ?\{\s*at: ?\{/);
+	const rendered = await renderComponent(config, 'Page', {});
+	expect(errors(rendered)).toEqual([]);
+	expect(rendered.html).toContain('<p>legacy-markerexact-markerexact-marker</p>');
+});
+
+it('recompiles styles imported through an alias without an extension', async () => {
+	const root = await project({
+		'tsconfig.json': tsconfig({ '#theme': ['./src/t.css'] }),
+		'src/t.css': '.a { color: red; }',
+		'src/Page.xph': "---\nimport '#theme';\n---\n<p>a</p>",
+		'src/Plain.xph': '<p>b</p>',
+	});
+	const builder = createBuilder({ target: 'js', root });
+	const first = await builder();
+	expect(await assetsOf(first, 'css')).toContain('red');
+	const postcss = join(root, 'postcss.config.cjs');
+	await writeFile(
+		postcss,
+		"module.exports = { plugins: [{ postcssPlugin: 'blue', Declaration(d) { if (d.value === 'red') d.value = 'blue'; } }] };",
+	);
+	const second = await builder({ changed: [postcss] });
+	const css = await assetsOf(second, 'css');
+	expect(css).not.toContain('red');
+	expect(css).toMatch(/blue|#00f/);
+	const plain = join(root, 'src/Plain.xph');
+	expect(second.components.get(plain)).toBe(first.components.get(plain));
+});

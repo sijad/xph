@@ -945,6 +945,46 @@ import Dir from './dir';
 		expect(errors(await build(config)).join()).toContain("'string' is not assignable");
 	});
 
+	it('sets up Vue apps from an absolute path outside the project', async () => {
+		const shared = await project({ 'setup.ts': 'document.title = "shared";' });
+		const root = await project({
+			'src/V.vue': '<template><i>vue</i></template>',
+			'src/Page.xph': "---\nimport V from './V.vue';\n---\n<V />",
+		});
+		for (const file of ['setup.ts', 'setup']) {
+			const renderers = [vue({ appEntrypoint: join(shared, file) })];
+			const { output } = await mounted({ target: 'js', root, renderers }, {}, 'document.title');
+			expect(output).toEqual([['<i>vue</i>'], 'shared']);
+		}
+	});
+
+	it('mounts a component beside its own members', async () => {
+		const root = await project({
+			'src/M.tsx': `const part = (name: string) => ({ n }: { n: number }) => <b>{name}{n}</b>;
+export const Menu = Object.assign(part('menu'), {
+	A: Object.assign(part('a'), { B: part('b'), default: Object.assign(part('d'), { C: part('c') }) }),
+});`,
+			'src/Page.xph': `---
+import { Menu } from './M';
+---
+<Menu publicClientData={{ n: 1 }} /><Menu.A.B publicClientData={{ n: 2 }} /><Menu.A publicClientData={{ n: 3 }} /><Menu.A.default.C publicClientData={{ n: 4 }} /><Menu.A.default publicClientData={{ n: 5 }} />`,
+		});
+		const config: Config = { target: 'js', root, renderers: [react()] };
+		const { output } = await mounted(config);
+		expect(output[0].map((html) => html.replace(/<.*?>/g, ''))).toEqual([
+			'menu1',
+			'b2',
+			'a3',
+			'c4',
+			'd5',
+		]);
+		await writeFile(
+			join(root, 'src/Page.xph'),
+			"---\nimport { Menu } from './M';\n---\n<Menu.A publicClientData={{ n: 1 }} /><Menu.A.B publicClientData={{ n: 'x' }} />",
+		);
+		expect(errors(await build(config)).join()).toContain("'string' is not assignable");
+	});
+
 	it('says why a tag from another module is no component', async () => {
 		const root = await project({
 			'src/A.tsx': 'export const A = () => <b>a</b>;',
@@ -1024,6 +1064,40 @@ export interface Props {
 		expect(text).toBe(
 			`{at: ${day}, list: [{on: ${day}, a"b:: ${JSON.stringify('"x": 1')}}], names: Map {number 10: "ten", number 2: "two"}, nested: Map {string a: [${day}]}, record: {1: ${day}}, item: {kind: "day", day: ${day}}, limits: [Infinity, -Infinity, null]}`,
 		);
+	});
+
+	it('leaves declared fields alone beside other keys that are dates', async () => {
+		const root = await project({
+			...files,
+			'src/Page.xph': `---
+import Show from './Show.tsx';
+type Dates = { [key: string]: Date };
+export interface Props {
+	x: { id: string } & Dates;
+	y: ({ kind: 'a'; id: string } & Dates) | { kind: 'b' };
+}
+---
+<Show publicClientData={{ x: props.x, y: props.y }} />`,
+		});
+		const date = new Date(at);
+		const { output } = await mounted(
+			{ target: 'js', root, renderers: [react()] },
+			{ x: { id: 'hello', on: date }, y: { kind: 'a', id: 'hello', on: date } },
+		);
+		expect(output[0][0].replace(/<\/?pre>/g, '').replaceAll('&quot;', '"')).toBe(
+			`{x: {id: "hello", on: Date ${at}}, y: {kind: "a", id: "hello", on: Date ${at}}}`,
+		);
+	});
+
+	it('writes years in PHP as JavaScript reads them', () => {
+		const years = [-1, 0, 9999, 10000];
+		const php = `require ${JSON.stringify(resolve('packages/xph/runtime/runtime.php'))};
+echo \\Xph\\publicJson(['a', 'd'], array_map(fn ($year) => (new DateTime('2000-01-01T00:00:00Z'))->setDate($year, 1, 1), ${JSON.stringify(years)}));`;
+		const texts: string[] = JSON.parse(
+			execFileSync('php', ['-r', php.replaceAll('\\\\', '\\')], { encoding: 'utf8' }),
+		);
+		expect(texts.map((text) => new Date(text).getUTCFullYear())).toEqual(years);
+		expect(texts.map((text) => new Date(text).toISOString())).toEqual(texts);
 	});
 
 	it('writes DateTime objects in PHP', () => {

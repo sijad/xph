@@ -215,7 +215,7 @@ export async function islandPlugins(
 				// Of several, the first: each file is compiled once.
 				handles: (file) => renderersOf(file, renderers, root)[0] === renderer,
 				importFromProject,
-				resolveAlias: (specifier, file) => moduleAlias(specifier, dirname(file)),
+				resolveAlias: (specifier, file, types) => moduleAlias(specifier, dirname(file), types),
 				watch: (file) => void inputs.add(resolve(file)),
 				async compileStyle(code, file, language) {
 					if (!language || /^(?:css|postcss|pcss)$/.test(language)) return code;

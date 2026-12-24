@@ -137,10 +137,23 @@ export const moduleFile = (path: string) =>
 		.flatMap((base) => MODULE_ENDS.map((end) => base + end))
 		.find(isExistingFile);
 
-/** An import of a module as a relative path, still without an extension, if it is an alias. */
-export function moduleAlias(specifier: string, directory: string): string | undefined {
+/** Whether a file only declares types, so that nothing can run it. */
+const isDeclaration = (path: string) => /\.d\.[cm]?ts$/.test(path);
+
+/**
+ * An import of a module as a relative path, still without an extension, if it is an alias. A file
+ * that only declares types counts with `types`: values come from the package it describes.
+ */
+export function moduleAlias(
+	specifier: string,
+	directory: string,
+	types = false,
+): string | undefined {
 	const target = aliasTargets(specifier, directory).find(
-		(path) => isExistingFile(path) || isExistingFile(path + '.d.ts') || moduleFile(path),
+		(path) =>
+			(isExistingFile(path) && (types || !isDeclaration(path))) ||
+			(types && isExistingFile(path + '.d.ts')) ||
+			moduleFile(path),
 	);
 	return target && relativePath(directory, target);
 }
@@ -161,7 +174,7 @@ export function aliasPlugin(
 			if (targets.length) for (const config of aliasesOf(directory).files) inputs.add(config);
 			for (const target of targets) {
 				const found = await this.resolve(target, file, { skipSelf: true });
-				if (found) return found;
+				if (found && !isDeclaration(found.id)) return found;
 			}
 		},
 	};

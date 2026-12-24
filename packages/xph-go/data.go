@@ -145,7 +145,7 @@ func toData(v reflect.Value) Data {
 		case t == nullType || t == undefinedType:
 			return nil
 		case t == dateType:
-			return v.Interface().(Date).UTC().Format("2006-01-02T15:04:05.000Z")
+			return dateText(v.Interface().(Date))
 		case t.Implements(unionType):
 			payload, ok := variant(v)
 			if !ok {
@@ -189,6 +189,35 @@ func toData(v reflect.Value) Data {
 		return m
 	}
 	return nil
+}
+
+// dateText writes a date as JavaScript's toISOString does: years outside 0-9999 have a sign and
+// six digits, the only form in which JavaScript reads them.
+func dateText(date Date) string {
+	date = date.UTC()
+	rest := date.Format("-01-02T15:04:05.000Z")
+	if year := date.Year(); year < 0 || year > 9999 {
+		return fmt.Sprintf("%+07d", year) + rest
+	}
+	return fmt.Sprintf("%04d", date.Year()) + rest
+}
+
+// parseDate reads RFC 3339, and the years that dateText writes with a sign.
+func parseDate(text string) (Date, error) {
+	if len(text) < 7 || (text[0] != '+' && text[0] != '-') {
+		return time.Parse(time.RFC3339, text)
+	}
+	year, err := strconv.Atoi(text[:7])
+	if err != nil {
+		return Date{}, err
+	}
+	// The calendar repeats every 400 years.
+	near := 2000 + (year%400+400)%400
+	date, err := time.Parse(time.RFC3339, strconv.Itoa(near)+text[7:])
+	if err != nil {
+		return Date{}, err
+	}
+	return date.AddDate(year-near, 0, 0), nil
 }
 
 // describe says how a value appears in "invalid type" errors.
@@ -380,7 +409,7 @@ func fromData(data Data, v reflect.Value) error {
 			if !ok {
 				return invalid(data, "a date")
 			}
-			date, err := time.Parse(time.RFC3339, text)
+			date, err := parseDate(text)
 			if err != nil {
 				return invalid(data, "a date")
 			}

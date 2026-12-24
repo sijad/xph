@@ -152,8 +152,11 @@ export type Revival =
 	| ['a' | 'm', Revival]
 	/** A `Map`, whether its keys are numbers, and what its values are. */
 	| ['M', boolean, Revival | null]
-	/** An object's fields, and its other keys. */
-	| ['r', Record<string, Revival>, Revival | null]
+	/**
+	 * An object's fields, and its other keys. A field that needs nothing is null if other keys
+	 * need something, to not be taken for one of them.
+	 */
+	| ['r', Record<string, Revival | null>, Revival | null]
 	/** Objects that a property tells apart. */
 	| ['u', string, Record<string, Revival>];
 
@@ -163,8 +166,8 @@ export function revivalOf(expressions: Expressions, data: PublicData): Revival |
 		fields: [string, Revival | undefined][],
 		extra?: Revival,
 	): Revival | undefined => {
-		const revived = fields.filter((field): field is [string, Revival] => !!field[1]);
-		return revived.length || extra ? ['r', Object.fromEntries(revived), extra ?? null] : undefined;
+		const listed = fields.filter(([, of]) => of || extra).map(([key, of]) => [key, of ?? null]);
+		return listed.length || extra ? ['r', Object.fromEntries(listed), extra ?? null] : undefined;
 	};
 	if (data.kind === 'object')
 		return record(data.entries.map((entry) => [entry.key, revivalOf(expressions, entry.value)]));
@@ -189,7 +192,13 @@ export function revivalOf(expressions: Expressions, data: PublicData): Revival |
 					rt.extra && visit(rt.extra),
 				);
 			case 'union': {
-				const variants = rt.variants.map((variant) => [variant.tag, visit(variant.rt)] as const);
+				const variants = rt.variants.map((variant) => {
+					const of = visit(variant.rt);
+					// The variant's own fields leave out the tag.
+					if (rt.tag !== undefined && of?.[0] === 'r' && of[2])
+						(of[1] as Record<string, Revival | null>)[rt.tag] = null;
+					return [variant.tag, of] as const;
+				});
 				const revived = variants.filter(([, of]) => of);
 				if (!revived.length) return;
 				if (rt.tag === undefined)

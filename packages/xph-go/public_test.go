@@ -32,6 +32,20 @@ func TestDate(t *testing.T) {
 	if err := FromData("2024-01-01T01:30:00+01:30", &back); err != nil || !back.Equal(date.Truncate(time.Second)) {
 		t.Errorf("got %v, %v", back, err)
 	}
+	for year, text := range map[int]string{
+		-1:    "-000001-02-28T00:00:00.000Z",
+		0:     "0000-02-28T00:00:00.000Z",
+		9999:  "9999-02-28T00:00:00.000Z",
+		10000: "+010000-02-28T00:00:00.000Z",
+	} {
+		date := time.Date(year, 2, 28, 0, 0, 0, 0, time.UTC)
+		if got := ToData(date); got != text {
+			t.Errorf("got %v, want %s", got, text)
+		}
+		if err := FromData(text, &back); err != nil || !back.Equal(date) {
+			t.Errorf("got %v, %v, want %v", back, err, date)
+		}
+	}
 	if err := FromData("soon", &back); err == nil {
 		t.Error("read a date that is none")
 	}

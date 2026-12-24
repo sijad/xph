@@ -224,7 +224,11 @@ function publicJson(string|array $shape, mixed $value): string {
     JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS | JSON_INVALID_UTF8_SUBSTITUTE,
   );
   if ($kind === 'd' && $value instanceof \DateTimeInterface) {
-    return $text(\DateTimeImmutable::createFromInterface($value)->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.v\Z'));
+    $date = \DateTimeImmutable::createFromInterface($value)->setTimezone(new \DateTimeZone('UTC'));
+    $year = (int) $date->format('Y');
+    // JavaScript reads other years only with a sign and six digits.
+    $year = $year < 0 || $year > 9999 ? sprintf('%s%06d', $year < 0 ? '-' : '+', abs($year)) : sprintf('%04d', $year);
+    return $text($year . $date->format('-m-d\TH:i:s.v\Z'));
   }
   if (is_string($shape) || $kind === 'e') {
     if (is_string($value)) return $text($value);

@@ -546,6 +546,7 @@ async function analyzeIsland(
 		throw new Error('Import islands separately from values that the frontmatter uses.');
 	const renderer = rendererFor(path, ctx.filename, renderers, resolve(root));
 	if (!fm.islands.size) fm.prefix += ISLAND_PROPS;
+	const members: IslandMembers = new Map();
 	for (const { name, exported } of tags) {
 		fm.islands.set(name, {
 			name: islandName(path, exported, ctx.options.scopeId ?? 'component'),
@@ -558,12 +559,39 @@ async function analyzeIsland(
 			: 'Record<string, any>';
 		// Lowering reports other attributes, with a hint.
 		const signature = `(props: __XphIslandProps<${props}> & { [name: string]: unknown }): JSX.Element;`;
-		const at = name.lastIndexOf('.');
-		if (at < 0) fm.prefix += `declare function ${name}${signature}\n`;
-		else
-			fm.prefix += `declare namespace ${name.slice(0, at)} { function __xph_member${signature} export { __xph_member as ${name.slice(at + 1)} }; }\n`;
+		const [first, ...rest] = name.split('.');
+		if (!members.has(first)) members.set(first, { members: new Map() });
+		let member = members.get(first)!;
+		for (const part of rest) {
+			if (!member.members.has(part)) member.members.set(part, { members: new Map() });
+			member = member.members.get(part)!;
+		}
+		member.signature = signature;
 	}
+	for (const [name, member] of members) fm.prefix += `declare ${declareMember(name, member)}\n`;
 	return true;
+}
+
+/** The components that a template uses of an import, by name: `Menu`, and in it `Item`. */
+type IslandMembers = Map<string, { signature?: string; members: IslandMembers }>;
+
+/**
+ * A component and its members as a function and a namespace of one name, which TypeScript merges.
+ * Members are exported by another name, as theirs may be a reserved word such as `default`.
+ */
+function declareMember(
+	name: string,
+	{ signature, members }: { signature?: string; members: IslandMembers },
+	modifier = 'declare ',
+): string {
+	const inner = [...members].map(([member, of], i) => {
+		const local = `__xph_member_${i}`;
+		return `${declareMember(local, of, '')} export { ${local} as ${member} };`;
+	});
+	return [
+		...(signature ? [`function ${name}${signature}`] : []),
+		...(inner.length ? [`namespace ${name} { ${inner.join(' ')} }`] : []),
+	].join(` ${modifier}`);
 }
 
 async function readSvg(file: string): Promise<SvgImport> {
