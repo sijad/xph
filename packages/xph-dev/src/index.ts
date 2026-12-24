@@ -1,6 +1,6 @@
-import { stat } from 'node:fs/promises';
+import { lstat, readdir, stat } from 'node:fs/promises';
 import { createServer, type ServerResponse } from 'node:http';
-import { relative, resolve, sep } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { watch } from 'chokidar';
 import { client } from './client.js';
 import { createLogger, type Logger } from './logger.js';
@@ -216,7 +216,31 @@ export async function dev(options: DevOptions): Promise<DevServer> {
 		followSymlinks: false,
 		ignored,
 	});
-	watcher.on('all', (_event, path) => queueChange(path));
+	/** Files the watcher reported before `sweep`. */
+	let reported: Set<string> | undefined = new Set();
+	watcher.on('all', (_event, path) => {
+		reported?.add(resolve(path));
+		queueChange(path);
+	});
+	/**
+	 * macOS starts to deliver changes slightly after the watcher is ready, so ones made right then go
+	 * unreported. Queue files edited since `time` that the watcher did not report.
+	 */
+	async function sweep(time: number) {
+		const visit = async (path: string): Promise<void> => {
+			if (closed || ignored(path)) return;
+			try {
+				const stats = await lstat(path);
+				if (stats.isDirectory())
+					for (const name of await readdir(path)) await visit(join(path, name));
+				else if (stats.isFile() && stats.mtimeMs > time && !reported?.has(path)) queueChange(path);
+			} catch {
+				/* Deleted meanwhile. */
+			}
+		};
+		for (const path of watched) await visit(path);
+		reported = undefined;
+	}
 	function queueChange(path: string) {
 		if (closed || ignored(path)) return;
 		changed.add(resolve(path));
@@ -234,6 +258,9 @@ export async function dev(options: DevOptions): Promise<DevServer> {
 		}, 100);
 	}
 	await new Promise<void>((done) => watcher.once('ready', done));
+	// More precise than `Date.now()`: files written just before are not edits.
+	const ready = performance.timeOrigin + performance.now();
+	setTimeout(() => void sweep(ready), 500).unref();
 	queue = run([]);
 	await queue;
 	logger.info(`watching for changes ${logger.dim('— live reload at')} ${logger.bold(url)}`);
