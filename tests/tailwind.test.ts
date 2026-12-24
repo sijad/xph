@@ -193,3 +193,69 @@ it.each<[string, Record<string, string>, string[]]>([
 		}
 	}
 });
+
+it('applies utilities in CSS modules, and loads each once', async () => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), 'xph-tailwind-modules-')));
+	try {
+		const files = {
+			'package.json': '{"type":"module"}',
+			'postcss.config.mjs': "export default { plugins: { '@tailwindcss/postcss': {} } };",
+			'src/site.css': '@import "tailwindcss" source(".");',
+			'src/base.module.css': '@reference "./site.css";\n.base { @apply font-semibold; }',
+			'src/card.module.css':
+				'@reference "./site.css";\n.card { composes: base from "./base.module.css"; @apply font-bold hover:underline; }',
+			'src/menu.module.scss': '@reference "./site.css";\n.menu { &-item { @apply p-4 md:p-8; } }',
+			'src/A.tsx':
+				"import card from './card.module.css';\nimport menu from './menu.module.scss';\nexport default () => <b className={card.card + menu['menu-item']} />;",
+			'src/Card.xph': "---\nimport card from './card.module.css';\n---\n<b class={card.card} />",
+			'src/Page.xph': `---
+import './site.css';
+import card from './card.module.css';
+import menu from './menu.module.scss';
+import A from './A.tsx';
+import Card from './Card.xph';
+---
+<p class={card.card} /><p class={menu['menu-item']} /><A /><Card />
+<script>import card from './card.module.css'; document.title = card.card;</script>`,
+		};
+		for (const [name, text] of Object.entries(files)) {
+			await mkdir(dirname(join(root, name)), { recursive: true });
+			await writeFile(join(root, name), text);
+		}
+		await mkdir(join(root, 'node_modules/@tailwindcss'), { recursive: true });
+		for (const [name, from] of [
+			['tailwindcss', 'examples/islands/node_modules'],
+			['@tailwindcss/postcss', 'examples/islands/node_modules'],
+			['react', 'node_modules'],
+			['react-dom', 'node_modules'],
+			['sass', 'node_modules'],
+		])
+			await symlink(resolve(from, name), join(root, 'node_modules', name), 'junction');
+		const result = await createBuilder({ root, renderers: [react()] })();
+		expect(result.diagnostics).toEqual([]);
+		const css = (
+			await Promise.all(
+				[
+					...new Set(
+						[...result.manifest.Page.assets, ...result.manifest.Card.assets]
+							.filter((asset) => asset.type === 'css')
+							.map((asset) => asset.url),
+					),
+				].map((url) => readFile(join(result.outDir, url), 'utf8')),
+			)
+		).join('');
+		expect(css).not.toMatch(/@apply|@reference/);
+		expect([...css.matchAll(/\._([a-z-]+)_\w{8}\{/g)].map((match) => match[1])).toEqual([
+			'base',
+			'card',
+			'menu-item',
+		]);
+		expect(css).toMatch(/_base_\w+\{[^}]*font-weight-semibold/);
+		expect(css).toMatch(/_card_\w+\{[^}]*font-weight-bold[^]*text-decoration-line:underline/);
+		expect(css).toMatch(/_menu-item_\w+\{padding:[^]*@media \(min-width:48rem\)\{padding:/);
+		// Tailwind's own rules are only in the stylesheet that imports it.
+		expect(css.split('box-sizing:border-box')).toHaveLength(2);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});

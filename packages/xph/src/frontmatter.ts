@@ -40,8 +40,8 @@ export interface Frontmatter {
 	executable: string;
 	/** Why the frontmatter must run (the first statement outside the literal tier), if it must. */
 	runtime?: string;
-	/** Imported stylesheets, in order. Those of CSS modules are already read, for their class names. */
-	cssImports: { path: string; css?: Root }[];
+	/** Imported stylesheets, in order. Those of CSS modules are already read, by file, for their class names. */
+	cssImports: { path: string; sheets?: Map<string, Root> }[];
 	/** The names bound to all the classes of a CSS module. */
 	cssModules: Set<string>;
 	svgImports: Map<string, SvgImport>;
@@ -300,9 +300,9 @@ async function analyzeCSSModule(
 	try {
 		// Only the names matter to discovery, which reads contracts.
 		if (!ctx.options.contractsOnly) {
-			const sheet = await readCSSModule(ctx, path, fm.start + n.getStart(sf));
-			classes = sheet.classes ?? {};
-			fm.cssImports.push({ path, css: sheet.css });
+			const module = await readCSSModule(ctx, path, fm.start + n.getStart(sf));
+			classes = module.classes ?? {};
+			fm.cssImports.push({ path, sheets: module.sheets });
 		}
 	} catch (e) {
 		// The classes are unknown, so that using them is no error of its own.

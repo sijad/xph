@@ -7,6 +7,7 @@ import { addInputs, hash, type CompileContext } from './context.js';
 import {
 	bundleCSS,
 	bundleCSSFile,
+	bundleCSSFiles,
 	bundleInputs,
 	cssPlugin,
 	dropRepeated,
@@ -75,7 +76,7 @@ async function projectPlugins(ctx: CompileContext, offset: number): Promise<Post
 export async function readCSSModule(ctx: CompileContext, path: string, offset: number) {
 	const inputs = new Set<string>();
 	try {
-		return await bundleCSSFile(
+		return await bundleCSSFiles(
 			resolveCSS(path, dirname(ctx.filename)),
 			inputs,
 			await projectPlugins(ctx, offset),
@@ -120,24 +121,25 @@ export class Assets {
 		try {
 			const directory = dirname(ctx.filename);
 			const plugins = await projectPlugins(ctx, fm.start);
-			const sheets: Root[] = [];
+			const joined: Root[] = [];
+			/** CSS modules, by file: one that several compose from loads before the first. */
+			const modules = new Map<string, Root>();
 			// Each by itself, as in Astro.
-			for (const { path, css } of fm.cssImports)
-				sheets.push(
-					css ??
-						(isRemote(path)
-							? remoteCSS(path)
-							: (
-									await bundleCSSFile(
-										resolveCSS(path, directory),
-										inputs,
-										plugins,
-										ctx.options.root ?? process.cwd(),
-									)
-								).css),
-				);
-			const joined = sheets.map((sheet) => joinCSS([sheet]));
-			dropRepeated(joined);
+			for (const { path, sheets } of fm.cssImports) {
+				if (isRemote(path)) joined.push(joinCSS([remoteCSS(path)]));
+				else if (!sheets) {
+					const file = resolveCSS(path, directory);
+					const root = ctx.options.root ?? process.cwd();
+					joined.push(joinCSS([(await bundleCSSFile(file, inputs, plugins, root)).css]));
+				}
+				for (const [file, css] of sheets ?? [])
+					if (!modules.has(file)) {
+						modules.set(file, joinCSS([css]));
+						joined.push(modules.get(file)!);
+					}
+			}
+			// CSS modules stay whole, to be the same file wherever they are imported.
+			dropRepeated(joined, new Set(modules.values()));
 			// Each is an asset of its own, so that a page loads one that several components import once.
 			for (const sheet of joined) {
 				if (!sheet.nodes.length) continue;

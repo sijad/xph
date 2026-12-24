@@ -31,13 +31,22 @@ async function project(files: Record<string, string>) {
 }
 const messages = (result: { diagnostics: { message: string }[] }) =>
 	result.diagnostics.map((d) => d.message);
-/** The stylesheets a page loads, in order. */
-const sheets = (result: BuildResult, page = 'Page') =>
-	Promise.all(
-		result.manifest[page].assets
-			.filter((asset) => asset.type === 'css')
-			.map((asset) => readFile(join(result.outDir, asset.url), 'utf8')),
-	);
+/** The stylesheets a page loads, in order: a component's imports, its dependencies, then the rest. */
+const sheets = (result: BuildResult, page = 'Page') => {
+	const urls = new Set<string>();
+	const visit = (id: string) => {
+		const { assets, dependencies } = result.manifest[id];
+		const add = (leading: boolean) => {
+			for (const asset of assets)
+				if (asset.type === 'css' && !!asset.leading === leading) urls.add(asset.url);
+		};
+		add(true);
+		dependencies.forEach(visit);
+		add(false);
+	};
+	visit(page);
+	return Promise.all([...urls].map((url) => readFile(join(result.outDir, url), 'utf8')));
+};
 const page = (front: string, body: string) => `---\n${front}\n---\n${body}`;
 const card = '.card { color: red } .is-on { color: blue }';
 
@@ -109,7 +118,7 @@ describe('CSS modules in components', () => {
 		const first = await run();
 		expect(messages(first)).toEqual([]);
 		expect((await sheets(first)).join('')).toMatch(
-			/^\._base_\w+\{margin:0\}\._b_\w+\{color:#00f\}\._a_\w+\{color:red\}\s*$/,
+			/^\._base_\w+\{margin:0\}\s*\._b_\w+\{color:#00f\}\._a_\w+\{color:red\}\s*$/,
 		);
 		const { html } = await renderComponent({ target: 'js', root }, 'Page', { props: {} });
 		expect(html).toMatch(/class="_a_\w+ (_b_\w+ _base_\w+|_base_\w+ _b_\w+)"/);
@@ -178,6 +187,37 @@ describe('CSS modules in the browser', () => {
 			expect(updateOf(previous, next, [file])).toBe(update);
 			previous = next;
 		}
+	});
+
+	it('loads a module once that others compose from, before them', async () => {
+		const compose = (name: string, color: string) =>
+			`.${name} { composes: base from './base.module.css'; color: ${color} }`;
+		const root = await project({
+			'src/base.module.css': ".base { composes: root from './root.module.css'; color: red }",
+			'src/root.module.css': '.root { color: black }',
+			'src/one.module.css': compose('one', 'blue'),
+			'src/two.module.css': compose('two', 'green'),
+			'src/three.module.css': compose('three', 'gold'),
+			'src/One.xph': page("import styles from './one.module.css';", '<b class={styles.one} />'),
+			'src/Two.xph': page(
+				"import one from './one.module.css';\nimport two from './two.module.css';\nimport base from './base.module.css';",
+				'<b class={two.two} /><b class={one.one} /><b class={base.base} />',
+			),
+			'src/Box.tsx':
+				"import three from './three.module.css';\nimport two from './two.module.css';\nexport default () => <b className={three.three + two.two} />;",
+			'src/Page.xph': page(
+				"import Two from './Two.xph';\nimport One from './One.xph';\nimport Box from './Box.tsx';",
+				"<Two /><One /><Box /><script>import three from './three.module.css';\ndocument.title = three.three;</script>",
+			),
+			'src/Island.xph': page("import Box from './Box.tsx';", '<Box />'),
+		});
+		const result = await build({ target: 'js', root, renderers: [react()] });
+		expect(messages(result)).toEqual([]);
+		const order = async (name: string) =>
+			[...(await sheets(result, name)).join('').matchAll(/\._([a-z]+)_\w{8}\{/g)].map((m) => m[1]);
+		expect(await order('Page')).toEqual(['root', 'base', 'one', 'two', 'three']);
+		expect(await order('One')).toEqual(['root', 'base', 'one']);
+		expect(await order('Island')).toEqual(['root', 'base', 'three', 'two']);
 	});
 
 	it('type-checks the default export of a module in a script', async () => {
