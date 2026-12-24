@@ -1,0 +1,6 @@
+---
+import styles from "./two.module.css";
+---
+
+<p id="two" class={styles.two}>Two</p>
+<p id="two-title" class={styles.title}>Two title</p>

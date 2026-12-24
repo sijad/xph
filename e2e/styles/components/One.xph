@@ -1,0 +1,6 @@
+---
+import styles from "./one.module.css";
+---
+
+<p id="one" class={styles.one}>One</p>
+<p id="one-title" class={styles.title}>One title</p>

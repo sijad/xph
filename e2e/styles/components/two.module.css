@@ -1,0 +1,16 @@
+.two {
+	composes: base from './base.module.css';
+	color: rgb(0, 200, 0);
+}
+
+.title {
+	composes: tiny from './sizes.module.scss';
+	color: rgb(0, 100, 0);
+	animation: pulse 2s infinite;
+}
+
+@keyframes pulse {
+	to {
+		opacity: 0.25;
+	}
+}

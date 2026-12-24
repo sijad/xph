@@ -1,0 +1,17 @@
+---
+import styles from "./card.module.scss";
+
+export interface Props {
+  id: string;
+  size: "small" | "large";
+  active: boolean;
+}
+---
+
+<article
+  id={props.id}
+  class:list={[styles.card, styles[props.size], { [styles.active]: props.active }]}
+>
+  <h2 class={styles["card-title"]}>Card</h2>
+  <span class="raw">Raw</span>
+</article>

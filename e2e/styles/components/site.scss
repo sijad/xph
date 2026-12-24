@@ -1,0 +1,14 @@
+@use './tokens';
+
+.page {
+	border-top: tokens.$gap solid tokens.$ink;
+}
+
+// A global class, which the CSS modules also have.
+.title {
+	color: rgb(9, 9, 9);
+}
+
+#outside {
+	margin-left: var(--from-component);
+}

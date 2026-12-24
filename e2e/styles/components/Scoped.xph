@@ -1,0 +1,41 @@
+<div id="scoped"><b>Sass</b><i>Indented</i></div>
+
+<div id="shadow">
+  <template shadowrootmode="open">
+    <style>
+      b {
+        color: rgb(6, 6, 6);
+      }
+    </style>
+    <b>Shadow</b>
+  </template>
+</div>
+<noscript>
+  <style>
+    #outside {
+      color: red;
+    }
+  </style>
+</noscript>
+
+<style>
+  :root {
+    --from-component: 7px;
+  }
+</style>
+<style lang="scss">
+  @use "./tokens";
+
+  #scoped {
+    b {
+      color: tokens.$ink;
+      padding-left: tokens.$gap;
+    }
+  }
+</style>
+<style lang="sass">
+  $color: rgb(4, 4, 4)
+
+  i
+    color: $color
+</style>

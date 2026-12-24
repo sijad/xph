@@ -1,0 +1,41 @@
+---
+import "./tailwind.css";
+import "./site.scss";
+import "./old.sass";
+import Two from "./Two.xph";
+import One from "./One.xph";
+import Card from "./Card.xph";
+import Scoped from "./Scoped.xph";
+import ReactBox from "./react/Box.tsx";
+import PreactBox from "./preact/Box.tsx";
+import VueBox from "./vue/Box.vue";
+import SvelteBox from "./svelte/Box.svelte";
+---
+
+<main class="page old">
+  <h1 id="title" class="title">Styles</h1>
+  <b id="outside">Outside</b>
+  <One />
+  <Two />
+  <Card id="small" size="small" active={false} />
+  <Card id="large" size="large" active={true} />
+  <Scoped />
+  <div id="react"><ReactBox /></div>
+  <div id="preact"><PreactBox /></div>
+  <div id="vue"><VueBox /></div>
+  <div id="svelte"><SvelteBox /></div>
+</main>
+
+<script>
+  import styles from "./one.module.css";
+  import card from "./card.module.scss";
+  const add = (id: string, name: string) => {
+    const element = document.createElement("p");
+    element.id = id;
+    element.className = name;
+    document.querySelector("main")!.append(element);
+  };
+  add("script-one", styles.one);
+  add("script-title", styles.title);
+  add("script-card", card.card);
+</script>

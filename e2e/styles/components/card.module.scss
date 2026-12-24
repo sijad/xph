@@ -1,0 +1,27 @@
+@use './tokens';
+@reference './tailwind.css';
+
+.card {
+	padding: tokens.$gap;
+
+	&-title {
+		@apply underline;
+		color: tokens.$ink;
+	}
+
+	&.active {
+		padding: tokens.$gap * 2;
+	}
+
+	:global(.raw) {
+		color: rgb(3, 3, 3);
+	}
+}
+
+.small {
+	font-size: 11px;
+}
+
+.large {
+	font-size: 22px;
+}
