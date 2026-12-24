@@ -57,17 +57,28 @@ export function resolveCSS(specifier: string, directory: string): string {
 }
 
 /**
- * Of a stylesheet imported more than once, keep the last copy: it is the one that wins the
- * cascade. `@layer`s all stay, because the first one decides the order of the layers.
+ * Of rules that stylesheets loaded one after another repeat, such as those of a file that several
+ * import, keep the last copy: it is the one that wins the cascade. An earlier copy of a `@layer`
+ * leaves its name, because the first one decides the order of the layers. The stylesheets in
+ * `whole` are left as they are.
  */
-function dropRepeated(css: Root) {
+export function dropRepeated(sheets: Root[], whole?: Set<Root>) {
 	const seen = new Set<string>();
-	for (const node of [...css.nodes].reverse()) {
-		if (node.type === 'atrule' && /^(?:layer|import|charset)$/i.test(node.name)) continue;
-		const key = `${node.source?.input.file}:${node.source?.start?.offset}:${node}`;
-		if (seen.has(key)) node.remove();
-		else seen.add(key);
-	}
+	for (const sheet of [...sheets].reverse())
+		for (const node of [...sheet.nodes].reverse()) {
+			if (node.type === 'atrule') {
+				const name = node.name.toLowerCase();
+				if (name === 'import' || name === 'charset') continue;
+				// Statements only name layers, and each `@layer {}` is a layer of its own.
+				if (name === 'layer' && (!node.nodes || !node.params)) continue;
+			}
+			const key = node.toString();
+			if (!seen.has(key)) seen.add(key);
+			else if (whole?.has(sheet)) continue;
+			else if (node.type === 'atrule' && node.name.toLowerCase() === 'layer')
+				node.replaceWith({ name: 'layer', params: node.params });
+			else node.remove();
+		}
 }
 
 /** The project's PostCSS config that applies to `directory`, or undefined when there is none. */
@@ -127,7 +138,7 @@ export async function bundleCSS(
 		read() {},
 		warn() {},
 	});
-	dropRepeated(root);
+	dropRepeated([root]);
 	return root;
 }
 
@@ -157,7 +168,7 @@ const importLayer = ({ params }: AtRule) =>
 export function joinCSS(sheets: Root[]): Root {
 	const root = postcss.root();
 	for (const sheet of sheets) root.append(sheet.clone().nodes);
-	dropRepeated(root);
+	dropRepeated([root]);
 	// Remote imports are only valid before every rule but `@layer` statements, and those only before
 	// the first import. The first mention of a layer decides its place, so the layers mentioned
 	// before the last import are declared up front, in order.
@@ -208,13 +219,23 @@ export function minifyCSS(css: Root, filename: string): string {
 	return transform({ ...printing, filename, code, minify: true }).code + '\n';
 }
 
+export interface CSSOutput {
+	/** The project's PostCSS plugins. */
+	plugins(): Promise<PostCSS>;
+	/** Minified stylesheets that pages also load without the bundle. */
+	known: Set<string>;
+	/** Receives the stylesheets of an entry, in order. */
+	emit(entry: string, stylesheets: string[]): void;
+}
+
 /**
- * Rolldown no longer bundles CSS: this plugin emits one `[entry].css` asset per entry
- * chunk holding the stylesheets that chunk reaches through its static and dynamic imports.
+ * Rolldown no longer bundles CSS: this plugin collects the stylesheets that each entry chunk
+ * reaches through its static and dynamic imports. Those that several entries share, or that pages
+ * load anyway, are stylesheets of their own, the same for each, so that a page loads them once.
  * As in Vite, the project's PostCSS plugins run on each stylesheet by itself, after its imports
  * are inlined and its framework scoped it.
  */
-export function cssPlugin(inputs: Set<string>, loadPlugins?: () => Promise<PostCSS>): Plugin {
+export function cssPlugin(inputs: Set<string>, output?: CSSOutput): Plugin {
 	const styles = new Set<string>();
 	/** Stylesheets inside other files, such as a Vue component's, by id: `Card.vue?….css`. */
 	const embedded = new Map<string, string>();
@@ -222,7 +243,7 @@ export function cssPlugin(inputs: Set<string>, loadPlugins?: () => Promise<PostC
 	let plugins: Promise<PostCSS> | undefined;
 	const process = (id: string) => {
 		const run = async () => {
-			plugins ??= loadPlugins?.() ?? Promise.resolve({ config: undefined, read() {}, warn() {} });
+			plugins ??= output?.plugins() ?? Promise.resolve({ config: undefined, read() {}, warn() {} });
 			const code = embedded.get(id);
 			if (code === undefined) return bundleCSSFile(id, inputs, await plugins);
 			// Plugins may cache by file name, so a part of a file has its own: `Card.vue?….css`.
@@ -249,6 +270,7 @@ export function cssPlugin(inputs: Set<string>, loadPlugins?: () => Promise<PostC
 			const chunks = new Map(
 				Object.values(bundle).flatMap((o) => (o.type === 'chunk' ? [[o.fileName, o]] : [])),
 			) as Map<string, OutputChunk>;
+			const entries = new Map<string, string[]>();
 			for (const chunk of chunks.values()) {
 				if (!chunk.isEntry) continue;
 				const seen = new Set<string>();
@@ -273,11 +295,60 @@ export function cssPlugin(inputs: Set<string>, loadPlugins?: () => Promise<PostC
 					}
 				};
 				visit(chunk);
-				if (!css.size) continue;
-				const root = joinCSS(await Promise.all([...css].map(process)));
-				const source = minifyCSS(root, chunk.name + '.css');
-				this.emitFile({ type: 'asset', name: chunk.name + '.css', source });
+				if (css.size) entries.set(chunk.name, [...css]);
+			}
+			const roots = new Map<string, Root>();
+			for (const id of new Set([...entries.values()].flat())) roots.set(id, await process(id));
+			if (!output) return;
+			for (const [entry, groups] of groupStyles(entries, (id) =>
+				output.known.has(minifyCSS(joinCSS([roots.get(id)!]), id)),
+			)) {
+				const sheets = groups.map(({ ids }) => joinCSS(ids.map((id) => roots.get(id)!)));
+				dropRepeated(sheets, new Set(sheets.filter((_, i) => groups[i].shared)));
+				output.emit(
+					entry,
+					sheets
+						.filter((sheet) => sheet.nodes.length)
+						.map((sheet) => minifyCSS(sheet, entry + '.css')),
+				);
 			}
 		},
 	};
+}
+
+/**
+ * Split each entry's stylesheets into those to join. Adjacent ones are joined when the same entries
+ * have them, all in that order; ones that are `known` elsewhere stay by themselves.
+ */
+function groupStyles(entries: Map<string, string[]>, isKnown: (id: string) => boolean) {
+	const users = new Map<string, string[]>();
+	for (const [entry, ids] of entries)
+		for (const id of ids) users.set(id, [...(users.get(id) ?? []), entry]);
+	const known = new Set([...users.keys()].filter(isKnown));
+	const runs = new Map<string, string[][]>();
+	for (const [entry, ids] of entries) {
+		const found: string[][] = [];
+		for (const id of ids) {
+			const last = found.at(-1);
+			const joins =
+				last &&
+				!known.has(id) &&
+				!known.has(last[0]) &&
+				users.get(last[0])!.join('\0') === users.get(id)!.join('\0');
+			if (joins) last.push(id);
+			else found.push([id]);
+		}
+		runs.set(entry, found);
+	}
+	const has = (entry: string, run: string[]) =>
+		runs.get(entry)!.some((other) => other.join('\0') === run.join('\0'));
+	return [...runs].map(([entry, found]): [string, { ids: string[]; shared: boolean }[]] => [
+		entry,
+		found.flatMap((run) => {
+			const shared = known.has(run[0]) || users.get(run[0])!.length > 1;
+			return users.get(run[0])!.every((user) => has(user, run))
+				? [{ ids: run, shared }]
+				: run.map((id) => ({ ids: [id], shared }));
+		}),
+	]);
 }

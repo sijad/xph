@@ -9,6 +9,7 @@ import {
 	bundleCSSFile,
 	bundleInputs,
 	cssPlugin,
+	dropRepeated,
 	errorInputs,
 	isRemote,
 	joinCSS,
@@ -113,14 +114,20 @@ export class Assets {
 						? remoteCSS(path)
 						: await bundleCSSFile(resolveCSS(path, directory), inputs, plugins),
 				);
-			// Minify after PostCSS so plugin output is minified too.
-			const content = minifyCSS(joinCSS(sheets), ctx.filename + '.css');
-			ctx.result.assets.push({
-				type: 'css',
-				content,
-				filename: `${hash(content)}.css`,
-				leading: true,
-			});
+			const joined = sheets.map((sheet) => joinCSS([sheet]));
+			dropRepeated(joined);
+			// Each is an asset of its own, so that a page loads one that several components import once.
+			for (const sheet of joined) {
+				if (!sheet.nodes.length) continue;
+				// Minify after PostCSS so plugin output is minified too.
+				const content = minifyCSS(sheet, ctx.filename + '.css');
+				ctx.result.assets.push({
+					type: 'css',
+					content,
+					filename: `${hash(content)}.css`,
+					leading: true,
+				});
+			}
 		} catch (e) {
 			ctx.error(`Asset: ${(e as Error).message}`, fm.start, fm.start + fm.code.length);
 		} finally {

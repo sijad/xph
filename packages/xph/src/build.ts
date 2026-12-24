@@ -5,7 +5,7 @@ import { build as bundle } from 'rolldown';
 import { compile, finish, prepare, type Prepared } from './compiler.js';
 import { SharedExpressionPrograms } from './typescript-host.js';
 import { cssPlugin, errorInputs, isFile, loadPostCSS } from './bundle.js';
-import { isDependency } from './context.js';
+import { hash as contentHash, isDependency } from './context.js';
 import { componentImports, type ComponentBinding } from './components.js';
 import { devOutput, islandPlugins, type Revisions } from './islands.js';
 import { explainAll } from './explain.js';
@@ -332,6 +332,7 @@ async function buildProject(
 		!diagnostics.some((d) => d.severity === 'error')
 	) {
 		try {
+			const stylesheets = new Map<string, string[]>();
 			const development = dev && devOutput(realRoot, options.revisions ?? {}, digest);
 			const output = await bundle({
 				input: Object.fromEntries([...entries.keys()].map((key) => [key, '\0' + key])),
@@ -356,13 +357,21 @@ async function buildProject(
 						},
 					},
 					...(await islandPlugins(config, realRoot, browserInputs, dev)),
-					cssPlugin(browserInputs, async () => ({
-						config: await loadPostCSS(realRoot),
-						// Not `browserInputs`: Tailwind also reads files of the server, for their classes.
-						read: (file) => void (isDependency(file) || inputs.push(file)),
-						warn: (message) =>
-							diagnostics.push({ source: 'xph', severity: 'warning', start: 0, end: 0, message }),
-					})),
+					cssPlugin(browserInputs, {
+						plugins: async () => ({
+							config: await loadPostCSS(realRoot),
+							// Not `browserInputs`: Tailwind also reads files of the server, for their classes.
+							read: (file) => void (isDependency(file) || inputs.push(file)),
+							warn: (message) =>
+								diagnostics.push({ source: 'xph', severity: 'warning', start: 0, end: 0, message }),
+						}),
+						known: new Set(
+							[...components.values()].flatMap(({ assets }) =>
+								assets.filter((asset) => asset.leading).map((asset) => asset.content),
+							),
+						),
+						emit: (entry, sheets) => stylesheets.set(entry, sheets),
+					}),
 					...(development ? [development.plugin] : []),
 				],
 				write: false,
@@ -392,13 +401,20 @@ async function buildProject(
 				const key = filename.match(/^(entry-\d+)-/)?.[1];
 				const file = key ? entries.get(key)!.file : entries.values().next().value!.file;
 				components.get(file)!.assets.push({
-					type: filename.endsWith('.css') ? 'css' : 'js',
+					type: 'js',
 					filename,
 					content: asset.type === 'chunk' ? asset.code : String(asset.source),
 					...(key ? {} : { imported: true }),
 					...(key && entries.get(key)!.islands ? { islands: true } : {}),
 				});
 			}
+			for (const [entry, sheets] of stylesheets)
+				for (const content of sheets) {
+					const { assets } = components.get(entries.get(entry)!.file)!;
+					const filename = `${contentHash(content)}.css`;
+					if (!assets.some((asset) => asset.filename === filename))
+						assets.push({ type: 'css', filename, content });
+				}
 		} catch (error) {
 			inputs.push(...errorInputs(error));
 			diagnostics.push({
