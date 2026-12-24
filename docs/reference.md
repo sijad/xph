@@ -670,8 +670,6 @@ A React, Preact, Vue or Svelte component in a template is an island: the server
 sends its data, and the browser loads and renders it. Install the framework and
 add its renderer: `xph/react`, `xph/preact`, `xph/vue` or `xph/svelte`.
 
-`.vue` and `.svelte` files support CSS and Sass, but not `<style module>`.
-
 If islands import stylesheets, add `"xph/client"` to `types` in `tsconfig.json`, so
 that TypeScript accepts them.
 
