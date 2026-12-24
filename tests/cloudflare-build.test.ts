@@ -314,9 +314,9 @@ describe('endpoints, middleware and handlers', () => {
 		expect(messages(await build(config))).toEqual([]);
 		const router = await readFile(join(root, 'src/router.rs'), 'utf8');
 		expect(router).toContain('#[path = "pages/api/[id].rs"]\npub mod endpoint_0;');
-		expect(router).toContain('"HEAD" => endpoint_0::get(context.clone()).await,');
+		expect(router).toContain('"HEAD" => reply(endpoint_0::get(context.clone()).await),');
 		expect(router).toContain('method_not_allowed("GET, HEAD, POST")');
-		expect(router).toContain('middleware::on_request(context.clone(), next).await');
+		expect(router).toContain('reply(middleware::on_request(context.clone(), next).await)');
 	});
 });
 

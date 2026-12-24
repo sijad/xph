@@ -1,6 +1,6 @@
 /**
- * The context of the current request, for server blocks. It needs the `nodejs_als` or
- * `nodejs_compat` compatibility flag.
+ * The context of the current request, for server blocks. It needs a
+ * compatibility date of 2026-08-04 or later, or the `nodejs_als` compatibility flag.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Context } from './runtime.js';

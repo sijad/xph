@@ -76,13 +76,27 @@ async function withFixtures(name: string): Promise<string> {
 	const fixture = name.slice('cloudflare-'.length);
 	await cp(join(repo, 'tests/fixtures/cloudflare', fixture), root, { recursive: true });
 	const lib = join(root, 'src/lib.rs');
-	if (fixture === 'rust')
+	if (fixture === 'rust') {
+		// Common crates, with the features they need to run on Workers.
+		const manifest = join(root, 'Cargo.toml');
+		await writeFile(
+			manifest,
+			(await readFile(manifest, 'utf8')).replace(
+				'worker = "0.9"',
+				`worker = { version = "0.9", features = ["http"] }
+anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["json"] }
+chrono = { version = "0.4", default-features = false, features = ["alloc"] }
+tower-service = "0.3"
+uuid = "1"`,
+			),
+		);
 		await writeFile(
 			lib,
 			(await readFile(lib, 'utf8')) +
 				'\n#[event(scheduled)]\nasync fn scheduled(event: worker::ScheduledEvent, _env: Env, _ctx: worker::ScheduleContext) {\n    worker::console_log!("scheduled {}", event.cron());\n}\n',
 		);
-	else await promisify(execFile)('npx', ['--yes', 'wrangler@4', 'types'], { cwd: root });
+	} else await promisify(execFile)('npx', ['--yes', 'wrangler@4', 'types'], { cwd: root });
 	return root;
 }
 
@@ -225,6 +239,23 @@ describe.skipIf(!enabled).each([
 		expect((await get(stylesheet)).headers.get('cache-control')).toBe(
 			'public, max-age=31536000, immutable',
 		);
+
+		if (template === 'cloudflare-rust') {
+			// Handlers with the error types and responses of other crates.
+			expect((await get('/api/anyhow?id=7')).body).toBe(
+				'00000000-0000-0000-0000-000000000007 1970-01-01T00:00:00+00:00',
+			);
+			expect((await get('/api/anyhow?id=10')).status).toBe(404);
+			expect((await get('/api/anyhow?id=x')).status).toBe(500);
+			const user = await get('/axum/users/4');
+			expect([user.status, user.body, user.headers.get('content-type')]).toEqual([
+				200,
+				'5',
+				'application/json',
+			]);
+			expect((await get('/axum/echo', { method: 'POST', body: 'sent' })).body).toBe('sent');
+			expect((await get('/axum/echo')).status).toBe(405);
+		}
 
 		// Work that continues after the response, with the context of its request.
 		for (const q of ['1', '2'])

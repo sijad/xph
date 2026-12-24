@@ -63,7 +63,7 @@ const handlersIn = (source: string) =>
 
 /** The arm that answers with an endpoint, whose module is `endpoint_<index>`. */
 function endpointArm(handlers: Set<string>, index: number): string {
-	const call = (name: string) => `endpoint_${index}::${name}(context.clone()).await`;
+	const call = (name: string) => `reply(endpoint_${index}::${name}(context.clone()).await)`;
 	const arms = METHODS.filter((name) => handlers.has(name)).map(
 		(name) => `            "${name.toUpperCase()}" => ${call(name)},`,
 	);
@@ -138,7 +138,7 @@ use std::future::Future;
 use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::task::Poll;
-use worker::{Env, Headers, Request, Response};
+use worker::{Env, Headers, IntoResponse, Request, Response, Url};
 
 ${modules}
 thread_local! {
@@ -185,6 +185,18 @@ pub fn wait_until(work: impl Future<Output = ()> + 'static) {
 /// What endpoints and middleware return: \`Result\` is \`Result<Response>\`. \`?\` works on any error.
 pub type Result<T = Response> = std::result::Result<T, ::xph::ServerError>;
 
+/// The result of a handler, which can have another error type, such as anyhow's, and return a
+/// response of the http crate, such as axum's.
+fn reply<R: IntoResponse + 'static, E: Into<::xph::ServerError>>(result: std::result::Result<R, E>) -> Result {
+    let mut response = Some(result.map_err(Into::into)?);
+    // Converting a \`Response\` would lose its \`EncodeBody\`.
+    if let Some(response) = (&mut response as &mut dyn Any).downcast_mut::<Option<Response>>() {
+        return Ok(response.take().expect("the response was just set"));
+    }
+    let response = response.expect("the response was just set");
+    Ok(Response::from(response.into_raw().map_err(Into::into)?))
+}
+
 /// The request being answered. Clones are the same context.
 #[derive(Clone)]
 pub struct Context(Rc<Inner>);
@@ -224,6 +236,14 @@ impl Context {
     /// The path that routes are matched with, decoded: \`/%61dmin\` is \`/admin\`.
     pub fn path(&self) -> &str {
         &self.0.path
+    }
+
+    /// The request's URL, with the path that routes are matched with.
+    pub fn url(&self) -> Url {
+        let mut url = Url::parse(&self.0.request.inner().url()).expect("a request has a valid URL");
+        // Setting a path removes these characters.
+        url.set_path(&self.0.path.replace('\\t', "%09").replace('\\n', "%0A").replace('\\r', "%0D"));
+        url
     }
 
     /// The route that matched, such as \`/blog/[slug]\`; \`None\` when none did.
@@ -500,7 +520,7 @@ pub async fn handle(request: Request, env: Env) -> worker::Result<Response> {
         let next = Next { context: context.clone(), route };
 ${
 	middleware
-		? `        let result = middleware::on_request(context.clone(), next).await;
+		? `        let result = reply(middleware::on_request(context.clone(), next).await);
         settle(result, &context).await`
 		: '        next.run().await'
 }

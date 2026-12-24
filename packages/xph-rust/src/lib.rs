@@ -62,8 +62,21 @@ pub use value::{
 pub struct Error {
     message: String,
     components: Vec<&'static str>,
-    code: Option<&'static str>,
+    code: Option<Code>,
 }
+
+/// An error's code, as its source: errors that wrap an [`Error`], such as anyhow's, may show
+/// only what it wraps.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Code(&'static str);
+
+impl fmt::Display for Code {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for Code {}
 
 impl Error {
     pub fn new(message: impl Into<String>) -> Self {
@@ -74,12 +87,29 @@ impl Error {
         }
     }
 
-    /// The error a server block returned. An [`Error`] is kept as it is; any other becomes
-    /// one with its message.
+    /// The error a server block returned. An [`Error`] is kept as it is. Any other, such as
+    /// anyhow's, becomes one with its message and those of its sources, and keeps the code of
+    /// an [`Error`] among them.
     pub fn from_server(error: Box<dyn std::error::Error + 'static>) -> Self {
         match error.downcast::<Error>() {
             Ok(error) => *error,
-            Err(error) => Self::new(error.to_string()),
+            Err(error) => {
+                let mut result = Self::new(error.to_string());
+                let mut source = error.source();
+                while let Some(error) = source {
+                    if let Some(code) = error.downcast_ref::<Code>() {
+                        result.code = Some(*code);
+                        break;
+                    }
+                    // Some errors include their source in their own message.
+                    let message = error.to_string();
+                    if !result.message.contains(&message) {
+                        result.message.push_str(&format!(": {message}"));
+                    }
+                    source = error.source();
+                }
+                result
+            }
         }
     }
 
@@ -87,12 +117,12 @@ impl Error {
     /// that answers the request.
     #[must_use]
     pub fn with_code(mut self, code: &'static str) -> Self {
-        self.code = Some(code);
+        self.code = Some(Code(code));
         self
     }
 
     pub fn code(&self) -> Option<&'static str> {
-        self.code
+        self.code.map(|code| code.0)
     }
 
     /// The message and the component chain, such as `Missing value (in Child.xph < Page.xph)`.
@@ -136,7 +166,11 @@ impl fmt::Display for Error {
     }
 }
 
-impl std::error::Error for Error {}
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.code.as_ref().map(|code| code as _)
+    }
+}
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -597,5 +631,37 @@ impl<'m> Renderer<'m> {
             }
         }
         tags
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anyhow::Context;
+
+    fn from<E: Into<ServerError>>(error: E) -> Error {
+        Error::from_server(error.into())
+    }
+
+    #[test]
+    fn keeps_the_code_through_other_error_types() {
+        let missing = || Error::new("No such post").with_code("not_found");
+        assert_eq!(from(missing()), missing());
+        assert_eq!(from(anyhow::Error::from(missing())), missing());
+        let wrapped = from(Err::<(), _>(missing()).context("loading").unwrap_err());
+        assert_eq!(wrapped.code(), Some("not_found"));
+        assert_eq!(wrapped.message(), "loading: No such post");
+    }
+
+    #[test]
+    fn keeps_the_messages_of_sources() {
+        let error = "x".parse::<i32>().context("reading the id").unwrap_err();
+        let error = from(error);
+        assert_eq!(error.code(), None);
+        assert_eq!(
+            error.message(),
+            "reading the id: invalid digit found in string"
+        );
+        assert_eq!(from("text").message(), "text");
     }
 }

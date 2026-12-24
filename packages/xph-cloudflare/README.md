@@ -196,6 +196,25 @@ pub async fn post(context: Context) -> Result {
 }
 ```
 
+In Rust, a handler can have another error type, such as `anyhow::Result<Response>`, and return a
+response of the `http` crate, such as axum's. With `features = ["http"]` on the `worker` crate, an
+axum app can answer every path under `/api`, as `src/pages/api/[...path].rs`:
+
+```rust
+use crate::router::Context;
+use axum::{Json, Router, response::Response, routing::get};
+use tower_service::Service;
+use worker::HttpRequest;
+
+pub async fn all(context: Context) -> anyhow::Result<Response> {
+    let mut app = Router::new().route("/api/health", get(|| async { Json("ok") }));
+    let request: HttpRequest = context.request().try_into()?;
+    Ok(app.call(request).await?)
+}
+```
+
+Turn off axum's default features, which don't build for Workers.
+
 Forms that other sites post get a 403, as in Astro. To accept them, such as from a sign-in
 provider, an endpoint has `export const checkOrigin = false;`, or in Rust
 `pub const CHECK_ORIGIN: bool = false;`. JSON requests are not checked.
