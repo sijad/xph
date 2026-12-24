@@ -28,6 +28,9 @@ export type Contract =
 	| { kind: 'number' | 'boolean' | 'null' }
 	| { kind: 'literal'; value: string | number | boolean }
 	| { kind: 'array'; element: Contract }
+	/** JavaScript's `Date`, and `Map` with keys of one type. */
+	| { kind: 'date' }
+	| { kind: 'map'; key: 'string' | 'number'; value: Contract }
 	| { kind: 'function'; parameters: { name: string; type: Contract }[]; returns: Contract }
 	| {
 			kind: 'object';
@@ -122,6 +125,8 @@ export interface IslandCompilerContext {
 	handles(file: string): boolean;
 	/** Import a package that the project installed, such as the framework's compiler. */
 	importFromProject(specifier: string): Promise<any>;
+	/** What an import in a file means as a relative path, if it uses a path alias of the project. */
+	resolveAlias(specifier: string, file: string): string | undefined;
 	/** Rebuild when this file changes, in `xph dev`. Modules of the bundle need no call. */
 	watch(file: string): void;
 	/** The CSS of a `<style>` in a file, whose `lang` says whether it is Sass. */

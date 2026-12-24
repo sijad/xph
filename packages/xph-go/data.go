@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Conversions between generated types and Data. Rendering converts values through them
@@ -143,6 +144,8 @@ func toData(v reflect.Value) Data {
 		switch {
 		case t == nullType || t == undefinedType:
 			return nil
+		case t == dateType:
+			return v.Interface().(Date).UTC().Format("2006-01-02T15:04:05.000Z")
 		case t.Implements(unionType):
 			payload, ok := variant(v)
 			if !ok {
@@ -372,6 +375,17 @@ func fromData(data Data, v reflect.Value) error {
 				return invalid(data, "unit")
 			}
 			return nil
+		case t == dateType:
+			text, ok := data.(string)
+			if !ok {
+				return invalid(data, "a date")
+			}
+			date, err := time.Parse(time.RFC3339, text)
+			if err != nil {
+				return invalid(data, "a date")
+			}
+			v.Set(reflect.ValueOf(date))
+			return nil
 		case t.Implements(unionType):
 			return unionFromData(data, v)
 		}
@@ -461,20 +475,26 @@ func unionFromData(data Data, v reflect.Value) error {
 // which JSON cannot represent, encode as null.
 func EncodeJSON(value any) ([]byte, error) {
 	var buffer bytes.Buffer
-	if err := writeJSON(&buffer, ToData(value)); err != nil {
+	if err := writeJSON(&buffer, ToData(value), false); err != nil {
 		return nil, err
 	}
 	return buffer.Bytes(), nil
 }
 
-func writeJSON(w *bytes.Buffer, data Data) error {
+// writeJSON writes data as JSON. With infinity, ±Inf is ±1e999, which JavaScript reads as
+// Infinity and other readers may reject.
+func writeJSON(w *bytes.Buffer, data Data, infinity bool) error {
 	switch v := data.(type) {
 	case nil:
 		w.WriteString("null")
 	case bool:
 		w.WriteString(strconv.FormatBool(v))
 	case float64:
-		if math.IsNaN(v) || math.IsInf(v, 0) {
+		if infinity && math.IsInf(v, 1) {
+			w.WriteString("1e999")
+		} else if infinity && math.IsInf(v, -1) {
+			w.WriteString("-1e999")
+		} else if math.IsNaN(v) || math.IsInf(v, 0) {
 			w.WriteString("null")
 		} else {
 			// As JavaScript prints it: 1000000, not 1e+06.
@@ -488,7 +508,7 @@ func writeJSON(w *bytes.Buffer, data Data) error {
 			if i > 0 {
 				w.WriteByte(',')
 			}
-			if err := writeJSON(w, item); err != nil {
+			if err := writeJSON(w, item, infinity); err != nil {
 				return err
 			}
 		}
@@ -501,7 +521,7 @@ func writeJSON(w *bytes.Buffer, data Data) error {
 			}
 			writeString(w, pair.Key)
 			w.WriteByte(':')
-			if err := writeJSON(w, pair.Value); err != nil {
+			if err := writeJSON(w, pair.Value, infinity); err != nil {
 				return err
 			}
 		}
@@ -620,11 +640,11 @@ func PublicObject(fields ...PublicField) Data {
 
 // PublicJSON is the JSON text of an island's data.
 func PublicJSON(data Data) string {
-	text, err := EncodeJSON(data)
-	if err != nil {
+	var buffer bytes.Buffer
+	if err := writeJSON(&buffer, ToData(data), true); err != nil {
 		panic(NewError(err.Error()))
 	}
-	return plainJSON(string(text))
+	return plainJSON(buffer.String())
 }
 
 // plainJSON writes the characters that encoding/json escapes and JavaScript does not.

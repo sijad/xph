@@ -47,6 +47,49 @@ function when(
 	load();
 }
 
+/** Load a module. A request can fail for a moment, so try once more, as Astro does. */
+const retried = async <T>(load: () => Promise<T>): Promise<T> => {
+	try {
+		return await load();
+	} catch (error) {
+		// Such as an error that the module itself throws.
+		if (!(error instanceof TypeError)) throw error;
+		await new Promise((resolve) => setTimeout(resolve, 1000));
+		return load();
+	}
+};
+
+/** What JSON lacks, as `revivalOf` in xph describes it. */
+type Revival = any;
+
+/** Restore dates and maps in parsed data whose keys have a prefix, which it removes. */
+function revive(value: any, type: Revival): any {
+	if (typeof value !== 'object' || value === null)
+		return type === 'd' && value !== null ? new Date(value) : value;
+	if (Array.isArray(value)) return value.map((item) => revive(item, type?.[1]));
+	if (type?.[0] === 'u') type = type[2][value['_' + type[1]]];
+	const [kind, first, last] = type ?? [];
+	const entries = Object.entries(value).map(([prefixed, item]): [any, any] => {
+		const key = prefixed.slice(1);
+		if (kind === 'M') return [first ? Number(key) : key, revive(item, last)];
+		const of = kind === 'm' ? first : kind === 'r' && Object.hasOwn(first, key) ? first[key] : last;
+		return [key, revive(item, of)];
+	});
+	return kind === 'M' ? new Map(entries) : Object.fromEntries(entries);
+}
+
+/** An island's data, from its element. */
+function propsOf(element: Element) {
+	const json = element.getAttribute('props') ?? '{}';
+	const types = element.getAttribute('types');
+	if (!types) return JSON.parse(json);
+	// Objects put keys that are numbers first, but a Map keeps the server's order.
+	const prefixed = json.replace(/"(?:[^"\\]+|\\.)*"(:?)/g, (text, colon) =>
+		colon ? '"_' + text.slice(1) : text,
+	);
+	return revive(JSON.parse(prefixed), JSON.parse(types));
+}
+
 class XphIsland extends HTMLElement {
 	static known = new Map<string, IslandModules>();
 	/** Islands on the page whose script has not run yet. */
@@ -93,8 +136,8 @@ class XphIsland extends HTMLElement {
 				// Looked up only now: a rebuild may have replaced them while the island waited.
 				const modules = XphIsland.known.get(name)!;
 				const [component, { default: mount, refresh }] = await Promise.all([
-					modules.component(),
-					modules.renderer(),
+					retried(modules.component),
+					retried(modules.renderer),
 				]);
 				if (stopped || (current?.component === component && current?.mount === mount)) return;
 				// The framework may update what is on the page, and keep its state.
@@ -105,7 +148,7 @@ class XphIsland extends HTMLElement {
 				unmount?.();
 				unmount = undefined;
 				this.style.display = 'contents';
-				unmount = await mount(this, component, JSON.parse(this.getAttribute('props') ?? '{}'));
+				unmount = await mount(this, component, propsOf(this));
 				if (stopped) unmount();
 			} catch (error) {
 				this.fail(error);

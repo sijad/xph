@@ -14,3 +14,12 @@ declare module '*.module.sass' {
 	export default classes;
 }
 declare module '*.sass' {}
+declare module '*.svg' {
+	const image: {
+		readonly src: string;
+		readonly width: number;
+		readonly height: number;
+		readonly format: 'svg';
+	};
+	export default image;
+}

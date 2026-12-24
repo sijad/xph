@@ -101,3 +101,50 @@ console.log(globalThis.loads);`;
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+/** Build one component next to other files. */
+async function buildPage(page: string, files: Record<string, string> = {}) {
+	const root = await mkdtemp(join(tmpdir(), 'xph-script-'));
+	try {
+		await mkdir(join(root, 'src'));
+		await writeFile(join(root, 'package.json'), '{"type":"module"}');
+		for (const [name, content] of Object.entries({ ...files, 'Page.xph': page }))
+			await writeFile(join(root, 'src', name), content);
+		const result = await createBuilder({ root })();
+		return {
+			errors: result.diagnostics.filter((d) => d.severity === 'error').map((d) => d.message),
+			result: [...result.components.values()][0],
+		};
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+}
+
+it('bundles the file that a script names in src', async () => {
+	const files = { 'one.ts': "const text: string = 'one-marker';\nconsole.log(text);" };
+	const { errors, result } = await buildPage('<script src="./one.ts"></script>', files);
+	expect(errors).toEqual([]);
+	expect(result.assets.map((asset) => asset.content).join()).toContain('one-marker');
+	expect((await buildPage('<script src="./two.ts"></script>', files)).errors).toEqual([
+		'Cannot find ./two.ts.',
+	]);
+	expect((await buildPage('<script src="./one.ts">run()</script>', files)).errors).toEqual([
+		'A script with src cannot have code of its own.',
+	]);
+	for (const src of ['https://example.com/a.js', '//example.com/a.js', '/a.js'])
+		expect((await buildPage(`<script src="${src}"></script>`)).errors.join()).toContain(
+			'Add is:inline to keep the URL as written.',
+		);
+});
+
+it('leaves scripts of data in place', async () => {
+	const data =
+		'<script type="application/ld+json">{ "@context": "https://schema.org", "a": 1 }</script>';
+	const { errors, result } = await buildPage(`<p>x</p>${data}`);
+	expect(errors).toEqual([]);
+	expect(result.assets).toEqual([]);
+	expect(JSON.stringify(result.ir)).toContain(JSON.stringify(data).slice(1, -1));
+	expect(
+		(await buildPage('<script type="application/ld+json" set:html={"{}"}></script>')).errors.join(),
+	).toContain('Runtime interpolation in scripts and styles is unsupported.');
+});

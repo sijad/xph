@@ -1,6 +1,7 @@
 import * as ts from './ts.js';
-import { resolve } from 'node:path';
-import { expressionOptions, type SharedExpressionPrograms } from './typescript-host.js';
+import { builtinOf } from './builtins.js';
+import { dirname, resolve } from 'node:path';
+import { expressionOptionsIn, type SharedExpressionPrograms } from './typescript-host.js';
 import type { Diagnostic, Mapping } from './types.js';
 /** Thrown after its diagnostic has been recorded, so callers abort without reporting twice. */
 export class ReportedError extends Error {}
@@ -188,7 +189,7 @@ export abstract class Expressions {
 			if (!program) void this.file;
 			return (program ??=
 				shared?.program(name) ??
-				(own = ts.createProgram(new Map([[name, this.code]]), expressionOptions)));
+				(own = ts.createProgram(new Map([[name, this.code]]), expressionOptionsIn(dirname(name)))));
 		};
 		this.files = () => {
 			if (!own) return program ? shared!.files(name) : [];
@@ -319,6 +320,8 @@ export abstract class Expressions {
 	protected checkPropertyAccess(n: ts.PropertyAccessExpression) {
 		const t = this.checker.getNonNullableType(this.checker.getTypeAtLocation(n.expression));
 		if (t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return;
+		if (ts.members(t).some((part) => builtinOf(this.checker, part)))
+			this.fail(n, 'Templates can only pass a Date or Map on, to components and islands.');
 		if (n.name.text === 'length') {
 			if (t.flags & ts.TypeFlags.StringLike)
 				this.fail(

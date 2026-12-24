@@ -1,7 +1,9 @@
-import { dirname } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { build } from 'rolldown';
 import type { Root } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
+import { aliasPlugin, isExistingFile, withoutAlias } from './aliases.js';
+import { svgPlugin } from './images.js';
 import { checkBrowser } from './typescript.js';
 import { addInputs, hash, type CompileContext } from './context.js';
 import {
@@ -34,6 +36,7 @@ async function bundleScript(code: string, filename: string, inputs: Set<string>,
 			platform: 'browser',
 			logLevel: 'silent',
 			plugins: [
+				aliasPlugin(inputs, (importer) => (importer === entry ? filename : undefined)),
 				{
 					name: 'xph-script',
 					resolveId(source, importer) {
@@ -42,6 +45,7 @@ async function bundleScript(code: string, filename: string, inputs: Set<string>,
 					},
 					load: (id) => (id === entry ? { code, moduleType: 'ts' } : undefined),
 				},
+				svgPlugin(true),
 				cssPlugin(inputs, root),
 			],
 			write: false,
@@ -87,9 +91,17 @@ export async function readCSSModule(ctx: CompileContext, path: string, offset: n
 	}
 }
 
+/** The `type`s of scripts that run. Others, such as `application/ld+json`, hold data. */
+const PROGRAM = /^(?:module|(?:text|application)\/(?:x-)?(?:java|ecma|type)script)?$/i;
+
+const isData = (n: TemplateNode) =>
+	isTemplateElement(n) &&
+	n.name === 'script' &&
+	n.attributes.some((a) => a.name === 'type' && a.kind === 'quoted' && !PROGRAM.test(a.value));
+
 /** Collects a component's `<style>`/`<script>` assets; inline ones stay in the template as text. */
 export class Assets {
-	/** `is:inline` elements and their source text, emitted verbatim by lowering. */
+	/** `is:inline` elements, scripts of data, and their source text, emitted verbatim by lowering. */
 	readonly inline = new Map<TemplateNode, string>();
 	constructor(private ctx: CompileContext) {}
 
@@ -169,7 +181,11 @@ export class Assets {
 		const { source, filename, error } = ctx;
 		// As in Astro, styles stay in a <noscript>, which only applies without scripts, and in a
 		// <template>, whose shadow root the page's stylesheets do not reach.
-		if ((inPlace && n.name === 'style') || n.attributes.some((a) => a.name === 'is:inline')) {
+		if (
+			(inPlace && n.name === 'style') ||
+			isData(n) ||
+			n.attributes.some((a) => a.name === 'is:inline')
+		) {
 			for (const a of n.attributes) {
 				if (inPlace && a.name === 'lang' && a.value.toLowerCase() !== 'css')
 					error('Styles in <noscript> and <template> stay as written: use CSS.', a.start);
@@ -187,13 +203,29 @@ export class Assets {
 			this.inline.set(n, value);
 			return;
 		}
-		const text = n.children.map((c) => ('value' in c ? c.value : '')).join('');
-		if (n.name === 'script')
+		let text = n.children.map((c) => ('value' in c ? c.value : '')).join('');
+		const src =
+			n.name === 'script'
+				? n.attributes.find((a) => a.name === 'src' && a.kind === 'quoted')
+				: undefined;
+		if (src) {
+			const path = withoutAlias(src.value, dirname(filename));
+			if (/^(?:\/|[a-z][a-z\d+.-]*:)/i.test(path) || !path)
+				error(
+					'A script\'s src is a file of the project, such as "./menu.ts". Add is:inline to keep the URL as written.',
+					src.start,
+				);
+			else if (path.startsWith('.') && !isExistingFile(resolve(dirname(filename), path)))
+				error(`Cannot find ${src.value}.`, src.start);
+			else if (text.trim()) error('A script with src cannot have code of its own.', n.start);
+			text = `import ${JSON.stringify(path)};`;
+		}
+		if (n.name === 'script' && !src)
 			ctx.diagnostics.push(
 				...checkBrowser(text, filename + '.browser.ts', source.indexOf('>', n.start) + 1),
 			);
 		for (const a of n.attributes)
-			if (a.name !== 'lang' && a.name !== 'is:global')
+			if (a.name !== 'lang' && a.name !== 'is:global' && a !== src)
 				error('Unsupported asset attribute ' + a.name, a.start);
 		if (
 			n.attributes.some((a) => a.kind === 'expression') ||

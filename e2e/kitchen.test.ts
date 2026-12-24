@@ -242,3 +242,34 @@ it('keeps the fallback and reports an error when a script cannot load', async ()
 		await page.close();
 	}
 });
+
+it('tries again when a script cannot load at first', async () => {
+	const page = await browser!.newPage({ viewport: { width: 1100, height: 600 } });
+	page.setDefaultTimeout(5000);
+	try {
+		let isDown = true;
+		let failed = 0;
+		const upFront = new Set<string>();
+		await page.route('**/*.js', async (route) => {
+			const url = route.request().url();
+			if (isDown && !/\/entry-[^/]*$/.test(url) && !upFront.has(url)) {
+				failed++;
+				return route.abort();
+			}
+			const response = await route.fetch();
+			for (const [, path] of (await response.text()).matchAll(
+				/\b(?:from|import)\s*["']([^"']+)["']/g,
+			))
+				upFront.add(new URL(path, url).href);
+			await route.fulfill({ response });
+		});
+		await page.goto(url);
+		for (let i = 0; i < 50 && !failed; i++) await page.waitForTimeout(10);
+		isDown = false;
+		expect(failed).toBeGreaterThan(0);
+		for (const id of ['react', 'preact', 'vue', 'svelte', 'media'])
+			await page.locator(`#${id} .island :is(button, output)`).first().waitFor();
+	} finally {
+		await page.close();
+	}
+});

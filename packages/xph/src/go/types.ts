@@ -124,6 +124,8 @@ export class GoTypes {
 				return 'xph.Null';
 			case 'json':
 				return 'xph.Data';
+			case 'date':
+				return 'xph.Date';
 			case 'scalar':
 				return 'xph.Scalar';
 			case 'option':
@@ -177,6 +179,7 @@ export class GoTypes {
 			bool: 'Bool',
 			scalar: 'Scalar',
 			json: 'Json',
+			date: 'Date',
 		};
 		return rt.variants.map((variant) => {
 			const base =

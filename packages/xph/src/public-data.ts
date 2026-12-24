@@ -84,15 +84,16 @@ function unsupported(rt: RT): string | undefined {
  * and PHP read it; see `publicJSON` in `js/runtime.ts`.
  */
 export type Shape =
-	/** A string, number, boolean, any of those, or null. */
+	/** A string, number, boolean, any of those, null, or a `Date`. */
 	| 's'
 	| 'n'
 	| 'b'
 	| 'v'
 	| 'z'
+	| 'd'
 	/** One of these strings. */
 	| ['e', string[]]
-	/** A value or null, a list, and a dictionary. */
+	/** A value or null, a list, and a dictionary, which may be a `Map`. */
 	| ['o' | 'a' | 'm', Shape]
 	/** An object's fields, whether each is left out when missing, and the type of other keys. */
 	| ['r', [key: string, shape: Shape, omit: boolean][], Shape | null]
@@ -117,6 +118,8 @@ function typeShape(rt: RT): Shape {
 			return 'v';
 		case 'unit':
 			return 'z';
+		case 'date':
+			return 'd';
 		case 'enum':
 			return ['e', rt.values];
 		case 'option':
@@ -136,4 +139,67 @@ function typeShape(rt: RT): Shape {
 		default:
 			throw new Error('Unsupported island data: ' + rt.k);
 	}
+}
+
+/**
+ * Where data has what JSON lacks, for the browser to restore it; see `revive` in
+ * `xph-islands/src/runtime.ts`.
+ */
+export type Revival =
+	/** A `Date`, from its text. */
+	| 'd'
+	/** A list and a dictionary of them. */
+	| ['a' | 'm', Revival]
+	/** A `Map`, whether its keys are numbers, and what its values are. */
+	| ['M', boolean, Revival | null]
+	/** An object's fields, and its other keys. */
+	| ['r', Record<string, Revival>, Revival | null]
+	/** Objects that a property tells apart. */
+	| ['u', string, Record<string, Revival>];
+
+/** What the browser must restore in public data, if anything. */
+export function revivalOf(expressions: Expressions, data: PublicData): Revival | undefined {
+	const record = (
+		fields: [string, Revival | undefined][],
+		extra?: Revival,
+	): Revival | undefined => {
+		const revived = fields.filter((field): field is [string, Revival] => !!field[1]);
+		return revived.length || extra ? ['r', Object.fromEntries(revived), extra ?? null] : undefined;
+	};
+	if (data.kind === 'object')
+		return record(data.entries.map((entry) => [entry.key, revivalOf(expressions, entry.value)]));
+	const visit = (rt: RT): Revival | undefined => {
+		switch (rt.k) {
+			case 'date':
+				return 'd';
+			case 'option':
+				return visit(rt.of);
+			case 'vec': {
+				const of = visit(rt.of);
+				return of && ['a', of];
+			}
+			case 'map': {
+				const of = visit(rt.of);
+				if (rt.key) return ['M', rt.key === 'number', of ?? null];
+				return of && ['m', of];
+			}
+			case 'struct':
+				return record(
+					rt.fields.map((field) => [field.json, visit(field.rt)]),
+					rt.extra && visit(rt.extra),
+				);
+			case 'union': {
+				const variants = rt.variants.map((variant) => [variant.tag, visit(variant.rt)] as const);
+				const revived = variants.filter(([, of]) => of);
+				if (!revived.length) return;
+				if (rt.tag === undefined)
+					return expressions.fail(
+						data.node,
+						'Islands cannot tell a Date or Map apart from the other types of a union. Give each object of the union a property with a different literal type.',
+					);
+				return ['u', rt.tag, Object.fromEntries(revived)];
+			}
+		}
+	};
+	return visit(data.rt);
 }

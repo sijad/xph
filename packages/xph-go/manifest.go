@@ -73,6 +73,7 @@ type File struct {
 var contentTypes = map[string]string{
 	".css": "text/css; charset=utf-8",
 	".js":  "text/javascript; charset=utf-8",
+	".svg": "image/svg+xml",
 }
 
 // File returns an embedded asset file by name, such as the last segment of an asset URL.

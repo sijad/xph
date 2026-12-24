@@ -212,6 +212,7 @@ export interface Props { block: Text | Image }
 `,
 	'Islands.xph': `---
 import Chart from './Chart.island.js';
+import Dates from './Dates.xph';
 interface User { name: string; age?: number; email: string | null }
 export interface Props {
   user: User;
@@ -224,6 +225,10 @@ export interface Props {
   nick?: string;
   note: string | null;
   zero: number;
+  at: Date;
+  until?: Date;
+  days: Map<string, { on: Date }>;
+  names: Map<number, string>;
 }
 const label = 'A "label" & <b>';
 ---
@@ -233,6 +238,14 @@ const label = 'A "label" & <b>';
 <Chart client:media="(min-width: 1px)" publicClientData={{ id: props.id, size: props.size, nick: props.nick, note: props.note, label, nan: props.zero / props.zero, inf: 1 / props.zero, negative: -props.zero, on: props.zero === 0, nested: { nick: props.nick, first: props.rows[0]?.label }, none: [], lists: [[]], groups: [{ items: [] }], rest: props.zero > 0 ? [] : props.rows }} />
 <Chart client:idle publicClientData={props.user} />
 <Chart client:only />
+{props.until && <Dates at={props.at} until={props.until} days={props.days} names={props.names} />}
+<Dates at={props.at} until={props.until} days={props.days} names={props.names} />
+`,
+	'Dates.xph': `---
+import Chart from './Chart.island.js';
+export interface Props { at: Date; until?: Date; days: ReadonlyMap<string, { on: Date }>; names: Map<number, string> }
+---
+<Chart publicClientData={{ at: props.at, until: props.until, days: props.days, names: props.names, inf: [1 / 0, -1 / 0] }} />
 `,
 	'Countdown.xph': `---
 export interface Props { count: number }
@@ -415,6 +428,10 @@ export const cases: [string, Record<string, unknown>][] = [
 			size: 'small',
 			note: null,
 			zero: 0,
+			// Data from JSON: dates as text, and maps as objects.
+			at: '2024-01-02T03:04:05.006Z',
+			days: {},
+			names: {},
 		},
 	],
 	[
@@ -430,6 +447,10 @@ export const cases: [string, Record<string, unknown>][] = [
 			nick: 'N',
 			note: 'n',
 			zero: 0,
+			at: '1969-12-31T23:59:59.999Z',
+			until: '2024-02-29T00:00:00.000Z',
+			days: { b: { on: '2024-01-02T03:04:05.006Z' }, a: { on: '2024-01-02T03:04:05.006Z' } },
+			names: { 1: 'one', 2: 'two' },
 		},
 	],
 	['Empty', {}],

@@ -1,2 +1,2 @@
 export * from './ts.js';
-export { expressionOptions } from './typescript-host.js';
+export { expressionOptions, expressionOptionsIn } from './typescript-host.js';

@@ -23,6 +23,7 @@
 #[cfg(feature = "build")]
 pub mod build;
 mod data;
+mod date;
 mod html;
 mod value;
 
@@ -33,6 +34,7 @@ use std::future::Future;
 pub use data::{Data, FromData, ToData};
 #[doc(hidden)]
 pub use data::{de, invalid, json, public_object, unknown_variant};
+pub use date::Date;
 pub use html::{
     Out, Props, class_list, class_props, element_name, escape, escape_into, is_void, kind, merge,
     number_text, object, props, safe_url, scoped_class_props, style, style_string,

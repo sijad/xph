@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
-import { relative, resolve, sep } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type * as VueCompiler from 'vue/compiler-sfc';
 import type { IslandCompiler } from 'xph';
@@ -26,6 +26,7 @@ const compiler: IslandCompiler = async ({
 	options,
 	handles,
 	importFromProject,
+	resolveAlias,
 	watch,
 	compileStyle,
 }) => {
@@ -58,6 +59,14 @@ const compiler: IslandCompiler = async ({
 		source: string,
 		filename: string,
 	): Promise<{ code: string; lang: string }> {
+		// Vue itself reads the files of imported prop types, and knows no aliases.
+		source = source.replace(
+			/(\bfrom\s*)(["'])([^"'\n]+)\2/g,
+			(match, from: string, quote: string, specifier: string) => {
+				const path = resolveAlias(specifier, filename);
+				return path === undefined ? match : from + quote + path + quote;
+			},
+		);
 		const { descriptor, errors } = vue.parse(source, { filename, sourceMap: false });
 		const check = (list: (string | Error)[]) => {
 			if (list.length)
@@ -102,7 +111,7 @@ const compiler: IslandCompiler = async ({
 			} catch (error) {
 				if (!/TypeScript is required as a peer dep/.test((error as Error).message)) throw error;
 				throw new Error(
-					'Vue can read prop types from a package or a path alias only with TypeScript 6 or older installed. Import them from a relative path, or declare them in the component.',
+					'Vue can read prop types from a package only with TypeScript 6 or older installed. Import them from a relative path, or declare them in the component.',
 					{ cause: error },
 				);
 			}
@@ -157,6 +166,10 @@ const compiler: IslandCompiler = async ({
 		};
 	}
 
+	/** `/src/app.ts` is in the project, as in Vite. */
+	const entrypoint = (path: string) =>
+		path.startsWith('/') && !path.startsWith(root + sep) ? join(root, path) : path;
+
 	return [
 		...(dev ? [shared(root, ['vue'])] : []),
 		{
@@ -173,14 +186,21 @@ const compiler: IslandCompiler = async ({
 					},
 				},
 			}),
-			resolveId(source) {
+			async resolveId(source, importer) {
 				if (source === APP) return '\0' + APP;
+				if (importer === '\0' + APP && !isAbsolute(source))
+					return (
+						(await this.resolve(source, join(root, 'package.json'), { skipSelf: true })) ??
+						this.resolve(resolve(root, source), undefined, { skipSelf: true })
+					);
 				if (STYLE.test(source)) return source;
 			},
 			load(id) {
 				if (id === '\0' + APP)
 					return options.appEntrypoint
-						? `export { default } from ${JSON.stringify(resolve(root, String(options.appEntrypoint)))};`
+						? // It may have no default export, and only matter for its side effects.
+							`import * as entry from ${JSON.stringify(entrypoint(String(options.appEntrypoint)))};
+export default 'default' in entry ? entry.default : undefined;`
 						: 'export default undefined;';
 				const style = STYLE.exec(id);
 				if (style) return { code: styles.get(style[1])![Number(style[2])], moduleType: 'js' };

@@ -1,3 +1,4 @@
+import { dirname } from 'node:path';
 import * as ts from '../ts.js';
 import type { CompileContext } from '../context.js';
 import type { MarkupHelper } from '../lower.js';
@@ -7,6 +8,7 @@ import type { IR } from '../types.js';
 import { jsLiteral, type JsExpressions } from './expressions.js';
 import { attributeProps, type JsLowering } from './lower.js';
 import { splitImports } from './server-block.js';
+import { moduleAlias } from '../aliases.js';
 
 type Element = Extract<IR, { kind: 'element' }>;
 type Range = { start?: number; end?: number };
@@ -60,7 +62,7 @@ export function emitModule(
 		filename: ctx.filename,
 		render,
 		uses: [...uses],
-		...(block ? { server: { ...emitServer(source, block), block } } : {}),
+		...(block ? { server: { ...emitServer(ctx, block), block } } : {}),
 	};
 }
 
@@ -86,8 +88,13 @@ function onOneLine(declaration: string): string {
  * The server block as JavaScript. The TypeScript it is transpiled from has the block at its own
  * line and column in the component file, so the source map TypeScript writes maps to that file.
  */
-function emitServer(source: string, block: ServerBlock): { code: string; map: string } {
-	const { imports, body } = splitImports(block.code, (path) => RELATIVE + path);
+function emitServer(ctx: CompileContext, block: ServerBlock): { code: string; map: string } {
+	const { source } = ctx;
+	const directory = dirname(ctx.filename);
+	const { imports, body } = splitImports(block.code, (specifier) => {
+		const path = /^\.\.?(?:\/|$)/.test(specifier) ? specifier : moduleAlias(specifier, directory);
+		return path === undefined ? specifier : RELATIVE + path;
+	});
 	const at = position(source, block.contentStart);
 	const start = `async function ${SERVER_FUNCTION}(props) {`;
 	const { outputText, sourceMapText } = ts

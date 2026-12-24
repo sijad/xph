@@ -1,13 +1,14 @@
+import { dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ts } from 'xph';
 import type { Node } from 'vscode-html-languageservice';
 import { TypeScriptServer } from './typescript.js';
 
 /** How `xph check` type-checks browser scripts; see `checkBrowser` in xph. */
-const options: ts.CompilerOptions = {
-	...ts.expressionOptions,
+const optionsOf = (file: string): ts.CompilerOptions => ({
+	...ts.expressionOptionsIn(dirname(file)),
 	lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'],
-};
+});
 
 /** Whether a `<script>` holds a program, and not data such as JSON. */
 function isProgram(source: string, node: Node) {
@@ -42,7 +43,7 @@ export class ScriptLanguageService {
 			source.slice(0, start).replace(/[^\r\n]/g, ' ') + source.slice(start, end) + '\nexport {};\n';
 		const file = `${fileURLToPath(uri)}.script.ts`;
 		this.files.set(uri, file);
-		await this.typescript.use(new Map([[file, code]]), options);
+		await this.typescript.use(new Map([[file, code]]), optionsOf(file));
 		this.typescript.edit(unsaved);
 		const response = await this.typescript.request(method, file, { position });
 		if (!response) return null;

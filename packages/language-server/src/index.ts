@@ -22,7 +22,7 @@ import {
 	declarationsOf,
 	spanOf,
 	TypeScriptServer,
-	virtualOptions,
+	optionsOf,
 } from './typescript.js';
 import {
 	compile,
@@ -39,7 +39,13 @@ import {
 	type IR,
 	explain,
 } from 'xph';
-import { islandDataProperty, islandFile, islandImports, type IslandImport } from './islands.js';
+import {
+	islandDataProperty,
+	islandFile,
+	islandImports,
+	islandOf,
+	type IslandImport,
+} from './islands.js';
 type Document = {
 	text: string;
 	version: number;
@@ -98,9 +104,13 @@ export interface ConfigSource {
 /** The types of a component's template. */
 function typeProgram(uri: string, result: CompileResult, unsaved: Map<string, string>) {
 	const filename = ts.typescriptName(fileURLToPath(uri) + '.tsx');
-	const program = ts.createProgram(new Map([[filename, result.virtual.code]]), virtualOptions, {
-		unsaved,
-	});
+	const program = ts.createProgram(
+		new Map([[filename, result.virtual.code]]),
+		optionsOf(filename),
+		{
+			unsaved,
+		},
+	);
 	return { program, file: program.sourceFile(filename)! };
 }
 
@@ -870,11 +880,11 @@ export class LanguageServer {
 			const at = exported ? code.indexOf(`<${component}${exported}>`) : -1;
 			if (at >= 0) {
 				const { program } = typeProgram(uri, result, this.unsaved());
-				await typescript.use(new Map([[filename, code]]), virtualOptions);
+				await typescript.use(new Map([[filename, code]]), optionsOf(filename));
 				typescript.edit(this.unsaved());
 				typescript.refresh(program.imported);
 				const found = await typescript.request(method, filename, {
-					position: position(code, at + 1 + component.length),
+					position: position(code, at + 1 + component.length + exported!.lastIndexOf('.') + 1),
 				});
 				const locations = [found ?? []].flat().map(({ uri, range }: any) => ({ uri, range }));
 				if (locations.length) return locations;
@@ -884,7 +894,7 @@ export class LanguageServer {
 			return file ? [{ uri: pathToFileURL(file).href, range: { start, end: start } }] : null;
 		};
 		if (method === 'textDocument/definition') {
-			const islands = islandImports(doc.text, this.config);
+			const islands = islandImports(fileURLToPath(uri), doc.text, this.config);
 			const contains = (start: number, end: number) => offset >= start && offset <= end;
 			let namespace = 'html';
 			let island: IslandImport | undefined;
@@ -901,7 +911,7 @@ export class LanguageServer {
 						const opening = node.start + 1;
 						// An island is an `<xph-island>`, which the source calls by the component's name.
 						const name =
-							(node.name === 'xph-island' && /^[\w$]+/.exec(doc.text.slice(opening))?.[0]) ||
+							(node.name === 'xph-island' && /^[\w$.]+/.exec(doc.text.slice(opening))?.[0]) ||
 							node.name;
 						const closing = doc.text.lastIndexOf('</' + name, node.end);
 						if (
@@ -909,7 +919,7 @@ export class LanguageServer {
 							(closing >= node.start && contains(closing + 2, closing + 2 + name.length))
 						) {
 							namespace = currentNamespace;
-							island = islands.find((island) => island.name === name);
+							island = islandOf(name, islands);
 							return node;
 						}
 					}
@@ -968,7 +978,7 @@ export class LanguageServer {
 		const { program, file } = typeProgram(uri, result, this.unsaved());
 		const { checker } = program;
 		const ask = async () => {
-			await typescript.use(new Map([[filename, code]]), virtualOptions);
+			await typescript.use(new Map([[filename, code]]), optionsOf(filename));
 			typescript.edit(this.unsaved());
 			typescript.refresh(program.imported);
 			return typescript.request(method, filename, { position: position(code, pos) });

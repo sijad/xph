@@ -850,3 +850,206 @@ it('keeps the files of frameworks in development, and gives undone edits new one
 	expect((await build(config, { dev: true })).build).toBe(first.build);
 	expect((await build(config)).build).not.toBe(first.build);
 }, 30_000);
+
+/** The islands of a page after its scripts ran in Node with a DOM, and what `log` returns there. */
+async function mounted(config: Config, props: Record<string, unknown> = {}, log = 'null') {
+	const result = await build(config);
+	expect(errors(result)).toEqual([]);
+	const { default: page } = await import(
+		pathToFileURL(join(result.outDir, 'components/Page.js')).href
+	);
+	const html: string = await page.render(props);
+	const scripts = result.manifest.Page.assets.filter((asset) => asset.type === 'js');
+	await writeFile(
+		join(config.root!, 'page.mjs'),
+		`import { Window } from ${JSON.stringify(pathToFileURL(resolve('node_modules/happy-dom/lib/index.js')).href)};
+const window = new Window({ url: 'http://localhost/' });
+for (const name of Object.getOwnPropertyNames(window))
+	if (!(name in globalThis)) Object.defineProperty(globalThis, name, { value: window[name], configurable: true, writable: true });
+Object.assign(globalThis, { window, document: window.document, Event: window.Event, CustomEvent: window.CustomEvent });
+Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true });
+document.body.innerHTML = ${JSON.stringify(html)};
+${scripts.map(({ url }) => `await import(${JSON.stringify(pathToFileURL(join(result.outDir, url)).href)});`).join('\n')}
+const islands = () => [...document.querySelectorAll('xph-island')].map((island) => island.innerHTML);
+for (let i = 0; i < 300 && islands().some((html) => !html); i++) await new Promise((r) => setTimeout(r, 10));
+process.stdout.write(JSON.stringify([islands(), ${log}]));
+process.exit();`,
+	);
+	const output = execFileSync(process.execPath, ['page.mjs'], {
+		cwd: config.root,
+		encoding: 'utf8',
+	});
+	return { html, output: JSON.parse(output) as [string[], unknown] };
+}
+
+describe('islands as Astro runs them', () => {
+	it('gives each Preact and Vue island ids of its own', async () => {
+		const root = await project({
+			'src/P.jsx':
+				"import { useId } from 'preact/hooks';\nexport default () => <i>{useId()} {useId()}</i>;",
+			'src/V.vue':
+				"<script setup>import { useId } from 'vue'; const id = useId();</script><template><i>{{ id }}</i></template>",
+			'src/Page.xph':
+				"---\nimport P from './P.jsx';\nimport V from './V.vue';\n---\n<P /><P /><V /><V />",
+		});
+		const { output } = await mounted({ target: 'js', root, renderers: [preact(), vue()] });
+		const ids = output[0].flatMap((html) => html.replace(/<.*?>/g, '').split(' '));
+		expect(ids).toHaveLength(6);
+		expect(new Set(ids).size).toBe(6);
+	});
+
+	it('sets up Vue apps from a module without a default export', async () => {
+		const root = await project({
+			'src/V.vue': '<template><i>vue</i></template>',
+			'src/app.ts': 'document.title = "set up";',
+			'src/Page.xph': "---\nimport V from './V.vue';\n---\n<V />",
+		});
+		for (const appEntrypoint of ['/src/app.ts', './src/app.ts', 'src/app']) {
+			const { output } = await mounted(
+				{ target: 'js', root, renderers: [vue({ appEntrypoint })] },
+				{},
+				'document.title',
+			);
+			expect(output).toEqual([['<i>vue</i>'], 'set up']);
+		}
+	});
+
+	it('mounts components imported without an extension, and members of objects', async () => {
+		const root = await project({
+			'src/A.tsx':
+				'export default ({ n }: { n: number }) => <b>{n}</b>;\nexport const Named = () => <b>named</b>;\nexport const menu = { Item: ({ n }: { n: number }) => <b>item {n}</b> };',
+			'src/dir/index.tsx': 'export default () => <b>index</b>;',
+			'src/Page.xph': `---
+import A from './A';
+import * as All from './A.tsx';
+import { menu } from './A.tsx';
+import Dir from './dir';
+---
+<A publicClientData={{ n: 1 }} /><All.default publicClientData={{ n: 2 }} /><All.Named /><menu.Item publicClientData={{ n: 3 }} /><Dir />
+{[1].map((n) => <All.menu.Item publicClientData={{ n }} />)}`,
+		});
+		const config: Config = { target: 'js', root, renderers: [react()] };
+		const { output } = await mounted(config);
+		expect(output[0].map((html) => html.replace(/<.*?>/g, ''))).toEqual([
+			'1',
+			'2',
+			'named',
+			'item 3',
+			'index',
+			'item 1',
+		]);
+		await writeFile(
+			join(root, 'src/Page.xph'),
+			"---\nimport { menu } from './A.tsx';\n---\n<menu.Item publicClientData={{ n: 'x' }} />",
+		);
+		expect(errors(await build(config)).join()).toContain("'string' is not assignable");
+	});
+
+	it('says why a tag from another module is no component', async () => {
+		const root = await project({
+			'src/A.tsx': 'export const A = () => <b>a</b>;',
+			'src/all.ts': "export { A } from './A';",
+			'src/Page.xph': "---\nimport { A } from './all';\n---\n<A />",
+		});
+		expect(errors(await build({ target: 'js', root, renderers: [react()] })).join()).toContain(
+			'<A> is not a component: "./all" is not a file that a renderer handles.',
+		);
+	});
+
+	it('gives islands and scripts the place and size of SVG files', async () => {
+		const root = await project({
+			'src/logo.svg': '<svg viewBox="0 0 24 12" width="48"><path /></svg>',
+			'src/A.tsx':
+				"import logo from './logo.svg';\nexport default () => <img src={logo.src} width={logo.width} height={logo.height} alt={logo.format} />;",
+			'src/Page.xph':
+				"---\nimport A from './A.tsx';\n---\n<A /><script>import logo from './logo.svg'; const { src, width }: { src: string; width: number } = logo; document.title = src + width;</script>",
+		});
+		const { output } = await mounted(
+			{ target: 'js', root, renderers: [react()] },
+			{},
+			'document.title',
+		);
+		expect(output[0][0]).toMatch(/ src="[^"]+logo-[^"/]+\.svg"/);
+		for (const part of ['width="48"', 'height="24"', 'alt="svg"'])
+			expect(output[0][0]).toContain(part);
+		const file = String(output[1]).replace(/48$/, '');
+		expect(await readFile(fileURLToPath(file), 'utf8')).toContain('viewBox="0 0 24 12"');
+	});
+});
+
+describe('dates, maps and infinity in island data', () => {
+	const files = {
+		'src/Show.tsx': `const show = (value: unknown): string =>
+	value instanceof Date ? 'Date ' + value.toISOString()
+	: value instanceof Map ? 'Map {' + [...value].map(([k, v]) => typeof k + ' ' + k + ': ' + show(v)).join(', ') + '}'
+	: Array.isArray(value) ? '[' + value.map(show).join(', ') + ']'
+	: typeof value === 'object' && value ? '{' + Object.entries(value).map(([k, v]) => k + ': ' + show(v)).join(', ') + '}'
+	: JSON.stringify(value) === 'null' ? String(value) : JSON.stringify(value);
+export default (props: Record<string, any>) => <pre>{show(props)}</pre>;`,
+		'src/Page.xph': `---
+import Show from './Show.tsx';
+export interface Props {
+	at: Date; none?: Date; list: { on: Date; 'a"b:': string }[];
+	names: Map<number, string>; nested: ReadonlyMap<string, Date[]>; record: Record<string, Date>;
+	item: { kind: 'day'; day: Date } | { kind: 'text'; text: string };
+	n: number;
+}
+---
+<Show publicClientData={{ at: props.at, none: props.none, list: props.list, names: props.names, nested: props.nested, record: props.record, item: props.item, limits: [1 / props.n, -1 / props.n, props.n / props.n] }} />`,
+	};
+	const at = '2024-01-02T03:04:05.006Z';
+
+	it('restores them in the browser', async () => {
+		const root = await project(files);
+		const date = new Date(at);
+		const { html, output } = await mounted(
+			{ target: 'js', root, renderers: [react()] },
+			{
+				at: date,
+				list: [{ on: date, 'a"b:': '"x": 1', secret: 'SECRET' }],
+				// A plain object would put 2 before 10.
+				names: new Map([
+					[10, 'ten'],
+					[2, 'two'],
+				]),
+				nested: new Map([['a', [date]]]),
+				record: { 1: date },
+				item: { kind: 'day', day: date },
+				n: 0,
+			},
+		);
+		expect(html).not.toContain('SECRET');
+		const text = output[0][0].replace(/<\/?pre>/g, '').replaceAll('&quot;', '"');
+		const day = `Date ${at}`;
+		expect(text).toBe(
+			`{at: ${day}, list: [{on: ${day}, a"b:: ${JSON.stringify('"x": 1')}}], names: Map {number 10: "ten", number 2: "two"}, nested: Map {string a: [${day}]}, record: {1: ${day}}, item: {kind: "day", day: ${day}}, limits: [Infinity, -Infinity, null]}`,
+		);
+	});
+
+	it('writes DateTime objects in PHP', () => {
+		const php = `require ${JSON.stringify(resolve('packages/xph/runtime/runtime.php'))};
+echo \\Xph\\publicJson(['a', 'd'], [new DateTime('2024-01-01T01:30:00.0059+01:30'), new DateTimeImmutable('@0'), '${at}']);`;
+		expect(execFileSync('php', ['-r', php.replaceAll('\\\\', '\\')], { encoding: 'utf8' })).toBe(
+			`["2024-01-01T00:00:00.005Z","1970-01-01T00:00:00.000Z","${at}"]`,
+		);
+	});
+
+	it('rejects what it cannot restore, and other uses in templates', async () => {
+		const report = (template: string) =>
+			messages(template, {}, 'date: Date; either: Date | string; map: Map<string, string>;');
+		expect((await report('<Clock publicClientData={{ a: props.either }} />')).join()).toContain(
+			'Islands cannot tell a Date or Map apart from the other types of a union.',
+		);
+		expect((await report('<Clock publicClientData={props.map} />')).join()).toContain(
+			'publicClientData requires an object.',
+		);
+		expect((await report('{props.date}')).join()).toContain('Only scalar values can be rendered');
+		expect((await report('{props.map.size}')).join()).toContain(
+			'Templates can only pass a Date or Map on',
+		);
+		expect((await report('<p {...props.map} />')).join()).toContain(
+			'Spread attributes require an object.',
+		);
+		expect((await report('<p class:list={props.map} />')).join()).toContain('class:list takes');
+	});
+});
