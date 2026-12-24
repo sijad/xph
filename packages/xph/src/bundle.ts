@@ -8,6 +8,7 @@ import postcssModules from 'postcss-modules';
 import loadPostcssConfig from 'postcss-load-config';
 import type { OutputChunk, Plugin, RolldownOutput } from 'rolldown';
 import { ResolverFactory } from 'rolldown/experimental';
+import { compileSass, SassError, sassLanguage } from './sass.js';
 
 /** A module id that names no file: Rolldown's virtual `\0` ids and `<xph-...>` placeholders. */
 const virtual = (id: string) => id.startsWith('\0') || id.includes('<xph-');
@@ -144,8 +145,11 @@ export async function bundleCSS(
 	return root;
 }
 
-/** Whether a stylesheet is a CSS module, whose class names are its own. */
-export const isCSSModule = (path: string) => path.endsWith('.module.css');
+/** Whether a file is a CSS module, whose class names are its own. */
+export const isCSSModule = (path: string) => /\.module\.(?:css|scss|sass)$/.test(path);
+
+/** Whether a file is a stylesheet: CSS, or Sass that compiles to it. */
+export const isStylesheet = (path: string) => /\.(?:css|scss|sass)$/.test(path);
 
 export interface Stylesheet {
 	css: Root;
@@ -166,7 +170,18 @@ export async function bundleCSSFile(
 ): Promise<Stylesheet> {
 	const first: AcceptedPlugin[] = [inlineImports(inputs)];
 	let classes: Stylesheet['classes'];
-	const code = await readCSS(file, inputs);
+	let code = await readCSS(file, inputs);
+	const language = sassLanguage(file);
+	if (language)
+		try {
+			code = await compileSass(code, { file, language, root, inputs, warn: plugins.warn });
+		} catch (error) {
+			if (!(error instanceof SassError)) throw error;
+			const lines = code.slice(0, error.offset).split('\n');
+			throw new Error(`${file}:${lines.length}:${lines.at(-1)!.length + 1}: ${error.message}`, {
+				cause: error,
+			});
+		}
 	if (isCSSModule(file)) {
 		// Also the files that `composes` reads: symlinks must not change a name.
 		const paths = new Map<string, string>();
@@ -187,6 +202,9 @@ export async function bundleCSSFile(
 						.digest('hex')
 						.slice(0, 8)}`,
 				resolve: (specifier, importer) => {
+					// The plugin reads the file itself, as CSS.
+					if (sassLanguage(specifier.replace(/["']$/, '')))
+						throw new Error(`\`composes\` takes classes of CSS files only, not of ${specifier}.`);
 					const path = resolveCSS(specifier, dirname(importer));
 					inputs.add(path);
 					return locate(path);
@@ -317,7 +335,7 @@ export function cssPlugin(inputs: Set<string>, root: string, output?: CSSOutput)
 	return {
 		name: 'xph-css',
 		async load(id) {
-			if (!id.endsWith('.css') || virtual(id) || id.includes('?')) return;
+			if (!isStylesheet(id) || virtual(id) || id.includes('?')) return;
 			inputs.add(id);
 			styles.add(id);
 			const code = isCSSModule(id) ? classesModule((await process(id)).classes ?? {}) : '';

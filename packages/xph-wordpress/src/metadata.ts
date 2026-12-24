@@ -36,7 +36,7 @@ async function run(source: string, filename: string, templateOnly: boolean): Pro
 				resolveId(specifier, importer) {
 					if (specifier === entry) return entry;
 					// Components, SVGs and stylesheets mean nothing to metadata.
-					if (/\.(xph|svg|css)$/.test(specifier)) return stub + specifier;
+					if (/\.(xph|svg|css|scss|sass)$/.test(specifier)) return stub + specifier;
 					if (importer === entry) return this.resolve(specifier, filename, { skipSelf: true });
 				},
 				load(id) {

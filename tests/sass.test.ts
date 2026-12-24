@@ -1,0 +1,149 @@
+import { afterAll, describe, expect, it } from 'vitest';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import {
+	build,
+	compile,
+	createBuilder,
+	updateOf,
+	type BuildResult,
+} from '../packages/xph/src/index.js';
+import react from '../packages/xph-islands/src/react.js';
+import svelte from '../packages/xph-islands/src/svelte.js';
+import vue from '../packages/xph-islands/src/vue.js';
+
+const roots: string[] = [];
+afterAll(() => Promise.all(roots.map((root) => rm(root, { recursive: true, force: true }))));
+
+async function project(files: Record<string, string>) {
+	const root = await realpath(await mkdtemp(join(tmpdir(), 'xph-sass-')));
+	roots.push(root);
+	await mkdir(join(root, 'node_modules'));
+	for (const name of ['sass', 'react', 'react-dom', 'vue', 'svelte', 'typescript'])
+		await symlink(resolve('node_modules', name), join(root, 'node_modules', name), 'junction');
+	for (const [file, content] of Object.entries({
+		'package.json': '{"type":"module"}',
+		...files,
+	})) {
+		await mkdir(dirname(join(root, file)), { recursive: true });
+		await writeFile(join(root, file), content);
+	}
+	return root;
+}
+const messages = (result: { diagnostics: { message: string }[] }) =>
+	result.diagnostics.map((d) => d.message);
+const sheets = async (result: BuildResult, page = 'Page') =>
+	(
+		await Promise.all(
+			result.manifest[page].assets
+				.filter((asset) => asset.type === 'css')
+				.map((asset) => readFile(join(result.outDir, asset.url), 'utf8')),
+		)
+	).join('');
+
+describe('Sass', () => {
+	it('compiles style blocks, imports, partials and packages', async () => {
+		const root = await project({
+			'node_modules/theme/package.json': '{"name":"theme","sass":"./index.scss"}',
+			'node_modules/theme/index.scss': '$brand: teal;',
+			'node_modules/theme/parts/_box.scss': '@mixin box { margin: 1px }',
+			'src/_vars.scss': '$color: red;',
+			'src/site.scss':
+				"@use 'theme';\n@use 'theme/parts/box';\n// A comment.\nbody { color: theme.$brand; .in & { @include box.box } }",
+			'src/old.sass': '.old\n  color: gold',
+			'src/Page.xph': `---
+import './site.scss';
+import './old.sass';
+---
+<p>x</p>
+<style lang="scss">
+	@use './vars';
+	p { &:hover { color: vars.$color } :global(b) { margin: 0 } }
+</style>
+<style lang="sass" is:global>
+	$size: 2px
+	i
+		padding: $size
+</style>`,
+		});
+		const run = createBuilder({ target: 'js', root });
+		const first = await run();
+		expect(messages(first)).toEqual([]);
+		const css = await sheets(first);
+		expect(css).toContain('body{color:teal}.in body{margin:1px}');
+		expect(css).toContain('.old{color:gold}');
+		expect(css).toMatch(/p\[data-xph-\w+\]:hover\{color:red\}p\[data-xph-\w+\] b\{margin:0\}/);
+		expect(css).toContain('i{padding:2px}');
+
+		const partial = join(root, 'src/_vars.scss');
+		expect(first.inputs).toContain(partial);
+		expect(first.inputs.filter((file) => file.includes('node_modules'))).toEqual([]);
+		await writeFile(partial, '$color: blue;');
+		const second = await run({ changed: [partial] });
+		expect(await sheets(second)).toContain(':hover{color:#00f}');
+		expect(updateOf(first, second, [partial])).toBe('styles');
+	});
+
+	it('gives the classes of Sass modules to components, scripts and islands', async () => {
+		const root = await project({
+			'src/card.module.scss': '.card { &-title { color: red } &.on { color: blue } }',
+			'src/Box.tsx':
+				"import styles from './card.module.scss';\nexport default () => <b className={styles.on}>box</b>;",
+			'src/Tag.vue':
+				'<template><i class="tag">x</i></template><style scoped lang="scss">$c: red; .tag { &:hover { color: $c } }</style>',
+			'src/Meter.svelte':
+				'<u class="meter">x</u><style lang="sass">\n\t.meter\n\t\t&:hover\n\t\t\tcolor: red\n</style>',
+			'src/Page.xph': `---
+import styles from './card.module.scss';
+import Box from './Box.tsx';
+import Tag from './Tag.vue';
+import Meter from './Meter.svelte';
+---
+<p class={styles['card-title']} /><Box /><Tag /><Meter />
+<script>import styles from './card.module.scss';
+document.title = styles.card;</script>`,
+		});
+		const result = await build({
+			target: 'js',
+			root,
+			renderers: [react(), vue(), svelte()],
+		});
+		expect(messages(result)).toEqual([]);
+		const css = await sheets(result);
+		expect(css).toMatch(/\.tag\[data-v-\w+\]:hover,\.meter\.svelte-\w+:hover\{color:red\}/);
+		const [title] = /_card-title_\w{8}/.exec(css)!;
+		expect(css.split(title)).toHaveLength(2);
+		const { js } = result.components.get(join(root, 'src/Page.xph'))!;
+		expect(JSON.stringify(js)).toContain(title);
+	});
+
+	it('reports errors where they are', async () => {
+		const root = await project({ 'bad.scss': '$a: 1;\n.a { b: $none }' });
+		const check = async (source: string) => {
+			const result = await compile(source, {
+				target: 'js',
+				root,
+				filename: join(root, 'Page.xph'),
+			});
+			return result.diagnostics.map((d) => [d.message, source.slice(d.start).slice(0, 5)]);
+		};
+		for (const [lang, code] of [
+			['scss', '\n\tp {\n\t\tcolor: $nope;\n\t}\n'],
+			['sass', '\n\tp\n\t\tcolor: $nope\n'],
+		])
+			expect(await check(`<p>é</p>\n<style lang="${lang}">${code}</style>`)).toEqual([
+				['Asset: Undefined variable.', '$nope'],
+			]);
+		const file = join(root, 'bad.scss');
+		expect(await check("---\nimport './bad.scss';\n---\n<p />")).toEqual([
+			[`Asset: ${file}:2:9: Undefined variable.`, expect.any(String)],
+		]);
+		expect(await check('<p />\n<style lang="scss">@use "./bad";</style>')).toEqual([
+			[`Asset: ${file}:2:9: Undefined variable.`, '<styl'],
+		]);
+		expect(await check('<p />\n<style lang="less">p {}</style>')).toEqual([
+			['Asset: Styles take CSS, "scss" or "sass", not "less".', '<styl'],
+		]);
+	});
+});

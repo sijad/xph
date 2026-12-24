@@ -124,6 +124,8 @@ export interface IslandCompilerContext {
 	importFromProject(specifier: string): Promise<any>;
 	/** Rebuild when this file changes, in `xph dev`. Modules of the bundle need no call. */
 	watch(file: string): void;
+	/** The CSS of a `<style>` in a file, whose `lang` says whether it is Sass. */
+	compileStyle(code: string, file: string, language?: string): Promise<string>;
 }
 /** Returns the Rolldown plugins that compile a framework's components. */
 export type IslandCompiler = (context: IslandCompilerContext) => Plugin[] | Promise<Plugin[]>;

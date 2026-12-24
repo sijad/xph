@@ -3,7 +3,8 @@ import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:p
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { OutputOptions, Plugin } from 'rolldown';
 import { ResolverFactory } from 'rolldown/experimental';
-import { isCSSModule } from './bundle.js';
+import { isCSSModule, isStylesheet } from './bundle.js';
+import { compileSass } from './sass.js';
 import type { Config, IslandCompiler, Renderer } from './types.js';
 
 /*
@@ -143,6 +144,7 @@ export async function islandPlugins(
 	config: Config,
 	root: string,
 	inputs: Set<string>,
+	warn: (message: string) => void,
 	dev = false,
 ): Promise<Plugin[]> {
 	const renderers = config.renderers ?? [];
@@ -185,6 +187,16 @@ export async function islandPlugins(
 				handles: (file) => renderersOf(file, renderers, root)[0] === renderer,
 				importFromProject,
 				watch: (file) => void inputs.add(resolve(file)),
+				async compileStyle(code, file, language) {
+					if (!language || /^(?:css|postcss|pcss)$/.test(language)) return code;
+					if (language !== 'scss' && language !== 'sass')
+						throw new Error(`Styles take CSS, "scss" or "sass", not "${language}".`);
+					try {
+						return await compileSass(code, { file, language, root, inputs, warn });
+					} catch (error) {
+						throw new Error(`Sass: ${(error as Error).message}`, { cause: error });
+					}
+				},
 			})),
 		);
 	}
@@ -268,7 +280,7 @@ export function devOutput(root: string, revisions: Revisions, digest: Map<string
 		},
 	};
 	const chunkOf = (id: string) => {
-		if (id.startsWith('\0') || id.includes('?') || (id.endsWith('.css') && !isCSSModule(id)))
+		if (id.startsWith('\0') || id.includes('?') || (isStylesheet(id) && !isCSSModule(id)))
 			return null;
 		const dependency = /^.*[/\\]node_modules[/\\]((?:@[^/\\]+[/\\])?[^/\\]+)/.exec(id);
 		// xph's own modules load at different times.

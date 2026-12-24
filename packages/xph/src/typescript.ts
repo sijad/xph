@@ -15,8 +15,13 @@ export function checkBrowser(code: string, filename: string, offset: number): Di
 			[
 				clientTypes,
 				// The first of two patterns that match wins.
-				`declare module '*.module.css' { const classes: { readonly [name: string]: string }; export default classes; }
-declare module '*.css' {}`,
+				['css', 'scss', 'sass']
+					.map(
+						(extension) =>
+							`declare module '*.module.${extension}' { const classes: { readonly [name: string]: string }; export default classes; }
+declare module '*.${extension}' {}\n`,
+					)
+					.join(''),
 			],
 		]),
 		{

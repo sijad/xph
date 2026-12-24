@@ -93,7 +93,7 @@ export function updateOf(
 	if (!before || !changed.length) return 'reload';
 	const browserOnly = new Set(after.browserInputs);
 	// The server may read any other file as it renders, which the compiled output does not show.
-	if (!changed.every((file) => /\.(?:xph|css)$/.test(file) || browserOnly.has(file)))
+	if (!changed.every((file) => /\.(?:xph|css|scss|sass)$/.test(file) || browserOnly.has(file)))
 		return 'reload';
 	if (stylesOnly(before, after)) return 'styles';
 	// A script's name covers all it imports. Other scripts than the islands' cannot run twice, and
@@ -224,7 +224,8 @@ async function buildProject(
 	const reusable = (file: string) =>
 		unchangedOf(file) &&
 		(options.sourceOnly ||
-			(!/<style\b/.test(sourceText.get(file)!) && !/\.(css|svg)['"]/.test(sourceText.get(file)!)));
+			(!/<style\b/.test(sourceText.get(file)!) &&
+				!/\.(css|scss|sass|svg)['"]/.test(sourceText.get(file)!)));
 	const compileOptions = (file: string, bindings: Record<string, ComponentBinding>) => ({
 		filename: file,
 		target: config.target,
@@ -333,6 +334,8 @@ async function buildProject(
 	) {
 		try {
 			const stylesheets = new Map<string, string[]>();
+			const warn = (message: string) =>
+				void diagnostics.push({ source: 'xph', severity: 'warning', start: 0, end: 0, message });
 			const development = dev && devOutput(realRoot, options.revisions ?? {}, digest);
 			const output = await bundle({
 				input: Object.fromEntries([...entries.keys()].map((key) => [key, '\0' + key])),
@@ -356,14 +359,13 @@ async function buildProject(
 							for (const id of this.getModuleIds()) if (isFile(id)) browserInputs.add(id);
 						},
 					},
-					...(await islandPlugins(config, realRoot, browserInputs, dev)),
+					...(await islandPlugins(config, realRoot, browserInputs, warn, dev)),
 					cssPlugin(browserInputs, realRoot, {
 						plugins: async () => ({
 							config: await loadPostCSS(realRoot),
 							// Not `browserInputs`: Tailwind also reads files of the server, for their classes.
 							read: (file) => void (isDependency(file) || inputs.push(file)),
-							warn: (message) =>
-								diagnostics.push({ source: 'xph', severity: 'warning', start: 0, end: 0, message }),
+							warn,
 						}),
 						known: new Set(
 							[...components.values()].flatMap(({ assets }) =>

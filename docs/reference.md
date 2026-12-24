@@ -546,10 +546,27 @@ To let a parent's scoped styles match an element in a child component, spread
 `{...props}` onto that element. With `scopedStyleStrategy: 'class'` or `'where'`,
 `class={props.class}` is enough.
 
+### Sass
+
+Install `sass` or `sass-embedded` in your project. Then `<style lang="scss">` and
+`<style lang="sass">` work, as well as imports of `.scss` and `.sass` files, in components,
+browser scripts and islands.
+
+```astro
+---
+import './site.scss';
+---
+<style lang="scss">
+	@use './colors';
+	h1 { color: colors.$brand; }
+</style>
+```
+
 ### CSS Modules
 
-Import a `.module.css` file to use its classes by name, in components, browser scripts and
-islands. A class that the file does not have is an error in a component.
+Import a `.module.css`, `.module.scss` or `.module.sass` file to use its classes by name, in
+components, browser scripts and islands. A class that the file does not have is an error in a
+component.
 
 ```astro
 ---
@@ -559,7 +576,8 @@ export interface Props { size: 'small' | 'large'; active: boolean }
 <div class={styles[props.size]} class:list={{ [styles.active]: props.active }} />
 ```
 
-`composes`, `:global(...)` and `:local(...)` work as in Astro.
+`composes`, `:global(...)` and `:local(...)` work as in Astro, but `composes` cannot take
+classes of Sass files.
 
 ### PostCSS
 
@@ -657,10 +675,10 @@ A React, Preact, Vue or Svelte component in a template is an island: the server
 sends its data, and the browser loads and renders it. Install the framework and
 add its renderer: `xph/react`, `xph/preact`, `xph/vue` or `xph/svelte`.
 
-`.vue` and `.svelte` files support plain CSS, without Sass or `<style module>`. They can import
+`.vue` and `.svelte` files support CSS and Sass, without `<style module>`. They can import
 `.module.css` files.
 
-If islands import `.css` files, add `"xph/client"` to `types` in `tsconfig.json`, so
+If islands import stylesheets, add `"xph/client"` to `types` in `tsconfig.json`, so
 that TypeScript accepts them.
 
 ```ts

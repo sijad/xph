@@ -15,7 +15,7 @@ import { contractResolver } from './resolved-contracts.js';
 import { literalValue, serializable } from './literal.js';
 import type { CompileContext } from './context.js';
 import type { Expressions } from './expressions.js';
-import { isCSSModule, isRemote } from './bundle.js';
+import { isCSSModule, isRemote, isStylesheet } from './bundle.js';
 import { readCSSModule } from './styles.js';
 import { ISLAND_FILE, islandName, rendererFor, type Island } from './islands.js';
 import type { Contract, Mapping } from './types.js';
@@ -245,7 +245,7 @@ async function analyzeImport(
 			throw new Error('SVG imports require a default binding.');
 		fm.svgImports.set(name, await readSvg(resolve(dirname(ctx.filename), path)));
 		fm.prefix += `declare function ${name}(props: { [name: string]: unknown }): JSX.Element;\n`;
-	} else if (path.endsWith('.css')) {
+	} else if (isStylesheet(path)) {
 		if (isCSSModule(path) && !isRemote(path)) return analyzeCSSModule(ctx, fm, n, sf, path);
 		if (clause)
 			throw new Error(

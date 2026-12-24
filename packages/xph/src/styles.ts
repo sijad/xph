@@ -20,6 +20,7 @@ import {
 	runPostCSS,
 	type PostCSS,
 } from './bundle.js';
+import { compileSass, SassError } from './sass.js';
 import { isTemplateElement, templateChildren, type TemplateNode } from './astro.js';
 import type { Frontmatter } from './frontmatter.js';
 
@@ -126,7 +127,14 @@ export class Assets {
 					css ??
 						(isRemote(path)
 							? remoteCSS(path)
-							: (await bundleCSSFile(resolveCSS(path, directory), inputs, plugins, directory)).css),
+							: (
+									await bundleCSSFile(
+										resolveCSS(path, directory),
+										inputs,
+										plugins,
+										ctx.options.root ?? process.cwd(),
+									)
+								).css),
 				);
 			const joined = sheets.map((sheet) => joinCSS([sheet]));
 			dropRepeated(joined);
@@ -193,8 +201,19 @@ export class Assets {
 			const type = n.name === 'style' ? 'css' : 'js';
 			if (type === 'css') {
 				const global = n.attributes.some((a) => a.name === 'is:global');
+				const language = n.attributes.find((a) => a.name === 'lang')?.value.toLowerCase();
+				if (language === 'scss' || language === 'sass')
+					content = await compileSass(text, {
+						file: filename,
+						language,
+						root: ctx.options.root ?? process.cwd(),
+						inputs,
+						warn: (await projectPlugins(ctx, n.start)).warn,
+					});
+				else if (language && !/^(?:css|postcss|pcss)$/.test(language))
+					throw new Error(`Styles take CSS, "scss" or "sass", not "${language}".`);
 				const css = await this.process(
-					text,
+					content,
 					n.start,
 					global ? undefined : (root) => scopeStyles(root, ctx),
 				);
@@ -210,7 +229,10 @@ export class Assets {
 					: await bundleScript(content, filename, inputs, ctx.options.root ?? process.cwd());
 			ctx.result.assets.push({ type, content, filename: `${hash(content)}.${type}` });
 		} catch (e) {
-			error(`Asset: ${(e as Error).message}`, n.start);
+			error(
+				`Asset: ${(e as Error).message}`,
+				e instanceof SassError ? n.openingEnd + e.offset : n.start,
+			);
 		} finally {
 			addInputs(ctx, inputs);
 		}

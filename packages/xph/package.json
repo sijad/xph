@@ -72,6 +72,8 @@
 		"prettier-plugin-astro": ">=0.12.0",
 		"react": ">=18.0.0",
 		"react-dom": ">=18.0.0",
+		"sass": ">=1.70.0",
+		"sass-embedded": ">=1.70.0",
 		"svelte": ">=5.0.0",
 		"vue": ">=3.3.0"
 	},
@@ -89,6 +91,12 @@
 			"optional": true
 		},
 		"react-dom": {
+			"optional": true
+		},
+		"sass": {
+			"optional": true
+		},
+		"sass-embedded": {
 			"optional": true
 		},
 		"svelte": {

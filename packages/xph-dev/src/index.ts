@@ -37,7 +37,7 @@ export interface DevOptions {
 	 * Build once, then after each batch of changes. Throw to report a failure and keep the last good output.
 	 * Return 'styles' when only stylesheets changed, 'islands' when the code of islands did too, or
 	 * 'reload' when the page did; by default only a batch
-	 * of .css files updates styles in place. Return `{ update, build }` to tag the build: pages wait
+	 * of stylesheets updates styles in place. Return `{ update, build }` to tag the build: pages wait
 	 * until the server renders them with the client URL tagged so, for servers that serve a build
 	 * only after a restart.
 	 */
@@ -174,7 +174,8 @@ export async function dev(options: DevOptions): Promise<DevServer> {
 			const { update: chosen, build = null } =
 				typeof outcome === 'object' ? outcome : { update: outcome || undefined };
 			const update =
-				chosen ?? (changed.every((file) => file.endsWith('.css')) ? 'styles' : 'reload');
+				chosen ??
+				(changed.every((file) => /\.(?:css|scss|sass)$/.test(file)) ? 'styles' : 'reload');
 			track(read, true);
 			if (closed) return;
 			// After a failure, the build has to say that the page need not reload.
