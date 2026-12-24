@@ -1,6 +1,6 @@
 @reference "../tailwind.css";
 
-.react-counter {
+.counter {
 	@apply font-semibold;
 	color: rgb(8, 126, 164);
 }

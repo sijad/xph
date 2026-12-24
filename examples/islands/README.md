@@ -1,7 +1,7 @@
 # Islands kitchen sink
 
 Every island feature on one page, with Tailwind CSS in the template and in the islands.
-Each card says what to expect.
+`Case.xph` and the React counter use CSS Modules. Each card says what to expect.
 
 From the repository root, run `pnpm build` once. Then, in this directory:
 

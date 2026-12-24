@@ -114,6 +114,15 @@ it('updates and styles every framework', async () => {
 	await page.locator('#shared button:text-is("Shared 1")').nth(1).waitFor();
 });
 
+it('styles a template with a CSS module', async () => {
+	const background = (id: string) =>
+		page
+			.locator(`#${id} [data-status]`)
+			.evaluate((element) => getComputedStyle(element).backgroundColor);
+	expect(await background('react')).toBe('rgb(201, 242, 213)');
+	expect(await background('broken')).toBe('rgb(251, 208, 208)');
+});
+
 it('styles templates and every framework with Tailwind', async () => {
 	const style = (selector: string, property: string) =>
 		page

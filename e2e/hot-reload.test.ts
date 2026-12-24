@@ -270,7 +270,7 @@ it.each([
 });
 
 it.each([
-	['react', 'react/counter.css', 'styles'],
+	['react', 'react/counter.module.css', 'styles'],
 	['vue', 'vue/Counter.vue', 'styles'],
 	['svelte', 'svelte/Counter.svelte', 'styles'],
 ])('updates `@apply` in the styles of a %s island', async (id, file, update) => {
@@ -286,6 +286,16 @@ it.each([
 	await expect.poll(weight, { timeout: 5000 }).toBe('600');
 	expect(await page.locator(`#${id} button`).innerText()).toBe(text);
 	expect(updates).toEqual([update, update]);
+	expect(await isKept()).toBe(true);
+});
+
+it('updates the CSS module of a template', async () => {
+	const radius = () => page.locator('#react').evaluate((e) => getComputedStyle(e).borderRadius);
+	expect(await radius()).toBe('8px');
+	updates.length = 0;
+	await edit('case.module.css', (source) => source.replace('8px', '9px'));
+	await expect.poll(radius, { timeout: 5000 }).toBe('9px');
+	expect(updates).toEqual(['styles']);
 	expect(await isKept()).toBe(true);
 });
 

@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import './counter.css';
+import styles from './counter.module.css';
 
 export default function Counter({ count }: { count: number }) {
 	const [n, set] = useState(count);
 	return (
-		<button className="react-counter rounded-md border px-3 py-1" onClick={() => set(n + 1)}>
+		<button className={`${styles.counter} rounded-md border px-3 py-1`} onClick={() => set(n + 1)}>
 			React {n}
 		</button>
 	);
