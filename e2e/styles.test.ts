@@ -115,7 +115,8 @@ fn main() {
 let browser: Browser;
 beforeAll(async () => {
 	browser = await chromium.launch({ channel: 'chrome' });
-});
+	// Chrome can take over 10 seconds to start in CI, beside the other tests' browsers and builds.
+}, 60_000);
 afterAll(() => browser?.close());
 
 describe.each(
