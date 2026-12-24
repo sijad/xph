@@ -36,6 +36,7 @@ import {
 	type IR,
 	explain,
 } from 'xph';
+import { islandDataProperty, islandFile, islandImports, type IslandImport } from './islands.js';
 type Document = {
 	text: string;
 	version: number;
@@ -823,9 +824,31 @@ export class LanguageServer {
 					}
 				: null;
 		};
+		/** Where an island is defined: its export if TypeScript reads the file, else the file. */
+		const islandLocations = async ({ path, exported }: IslandImport) => {
+			const { code } = result.virtual;
+			const component = `typeof import(${JSON.stringify(path)}).`;
+			const at = exported ? code.indexOf(`<${component}${exported}>`) : -1;
+			if (at >= 0) {
+				const { program } = typeProgram(uri, result, this.unsaved());
+				await typescript.use(new Map([[filename, code]]), virtualOptions);
+				typescript.edit(this.unsaved());
+				typescript.refresh(program.imported);
+				const found = await typescript.request(method, filename, {
+					position: position(code, at + 1 + component.length),
+				});
+				const locations = [found ?? []].flat().map(({ uri, range }: any) => ({ uri, range }));
+				if (locations.length) return locations;
+			}
+			const file = islandFile(fileURLToPath(uri), path);
+			const start = { line: 0, character: 0 };
+			return file ? [{ uri: pathToFileURL(file).href, range: { start, end: start } }] : null;
+		};
 		if (method === 'textDocument/definition') {
+			const islands = islandImports(doc.text, this.config);
 			const contains = (start: number, end: number) => offset >= start && offset <= end;
 			let namespace = 'html';
+			let island: IslandImport | undefined;
 			const findTag = (
 				nodes: IR[],
 				parentNamespace = 'html',
@@ -837,12 +860,17 @@ export class LanguageServer {
 							: parentNamespace;
 					if (node.kind === 'element') {
 						const opening = node.start + 1;
-						const closing = doc.text.lastIndexOf('</' + node.name, node.end);
+						// An island is an `<xph-island>`, which the source calls by the component's name.
+						const name =
+							(node.name === 'xph-island' && /^[\w$]+/.exec(doc.text.slice(opening))?.[0]) ||
+							node.name;
+						const closing = doc.text.lastIndexOf('</' + name, node.end);
 						if (
-							contains(opening, opening + node.name.length) ||
-							(closing >= node.start && contains(closing + 2, closing + 2 + node.name.length))
+							contains(opening, opening + name.length) ||
+							(closing >= node.start && contains(closing + 2, closing + 2 + name.length))
 						) {
 							namespace = currentNamespace;
+							island = islands.find((island) => island.name === name);
 							return node;
 						}
 					}
@@ -860,6 +888,7 @@ export class LanguageServer {
 				}
 			};
 			const tag = findTag(result.ir);
+			if (island) return islandLocations(island);
 			if (tag?.component) return componentLocation(tag.name);
 			if (tag && !tag.tag && !tag.fragment) return nativeTagDefinition(tag.name, namespace);
 			const front = /^---[^\S\r\n]*\r?\n([\s\S]*?)^---/m.exec(doc.text);
@@ -880,6 +909,15 @@ export class LanguageServer {
 					)
 						return componentLocation(name.text);
 				}
+			}
+			// Imports that the virtual file has, such as those of helpers and types, are TypeScript's.
+			if (!result.virtual.mappings.some((m) => contains(m.sourceStart, m.sourceEnd))) {
+				const imported = islands.find(({ spans }) =>
+					spans.some(([start, end]) => contains(start, end)),
+				);
+				if (imported) return islandLocations(imported);
+				const path = islands.find(({ specifier: [start, end] }) => contains(start, end));
+				if (path) return islandLocations({ ...path, exported: undefined });
 			}
 		}
 		const mapping = result.virtual.mappings.find(
@@ -983,6 +1021,23 @@ export class LanguageServer {
 							};
 						});
 				}
+				// The file has the data twice: by itself, and in the element, which knows its type.
+				const data = result.virtual.mappings
+					.filter((m) => offset >= m.sourceStart && offset <= m.sourceEnd)
+					.map((m) => m.generatedStart + offset - m.sourceStart)
+					.map((at) => islandDataProperty(file, checker, at))
+					.find((nodes) => nodes.length);
+				if (data)
+					return data.map((node) => {
+						const source = node.getSourceFile();
+						return {
+							uri: pathToFileURL(source.fileName).href,
+							range: {
+								start: position(source.text, node.getStart(source)),
+								end: position(source.text, node.end),
+							},
+						};
+					});
 				let attribute: ts.JsxAttribute | undefined;
 				const findAttribute = (node: ts.Node) => {
 					if (ts.isJsxAttribute(node) && pos >= node.name.getStart(file) && pos <= node.name.end)

@@ -2,8 +2,8 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LanguageServer } from '../packages/language-server/src/index.js';
 import {
 	build,
@@ -350,6 +350,84 @@ describe('island errors', () => {
 		expect((await published('B.xph', page('{ count: "1" }'))).join()).toContain("'string'");
 	}, 30_000);
 });
+
+it('goes to the definition of islands, their imports and their data', async () => {
+	const files: Record<string, string> = {
+		'src/types.ts': 'export interface Props { count: number; user?: { name: string } }',
+		'src/Counter.tsx': `import type { Props } from './types.ts';
+export const Other = ({ count }: Props) => <i>{count}</i>;
+export default function Counter({ count }: Props) { return <b>{count}</b>; }`,
+		'src/helper.tsx': "export const helper = () => 'text';",
+		'src/Clock.vue': '<template><i>clock</i></template>',
+		'src/Lonely.tsx': 'export default () => <i>unused</i>;',
+	};
+	const root = await project(files);
+	const text = `---
+import Counter, { Other as Renamed } from './Counter.tsx';
+import Clock from './Clock.vue';
+import Lonely from './Lonely.tsx';
+import Missing from './Missing.vue';
+import { helper } from './helper.tsx';
+---
+<Counter client:load publicClientData={{ count: 1, user: { name: 'Ann' } }}><p slot="fallback">x</p></Counter>
+{props && <Renamed publicClientData={{ count: 2 }} />}
+<Clock publicClientData={{ start: 1 }}></Clock>
+<p>{helper()}</p>`;
+	const server = new LanguageServer(() => {}, {
+		target: 'js',
+		root,
+		renderers: [react(), vue()],
+	} as Config);
+	const uri = pathToFileURL(join(root, 'src/Page.xph')).href;
+	server.documents.set(uri, { text, version: 1 });
+	/** The file and text that the definition of `marker`, at its `|`, leads to. */
+	const definition = async (marker: string) => {
+		const at = text.indexOf(marker.replace('|', ''));
+		expect(at, marker).toBeGreaterThan(-1);
+		const before = text.slice(0, at + marker.indexOf('|')).split('\n');
+		const found: any = await server.query('textDocument/definition', {
+			textDocument: { uri },
+			position: { line: before.length - 1, character: before.at(-1)!.length },
+		});
+		return (
+			found &&
+			[found].flat().map(({ uri, range }: any) => {
+				const file = relative(root, fileURLToPath(uri)).replaceAll('\\', '/');
+				const line = (files[file] ?? text).split('\n')[range.start.line];
+				return `${file}:${range.start.line}:${line.slice(range.start.character, range.end.character)}`;
+			})
+		);
+	};
+	try {
+		for (const [marker, expected] of [
+			['<Coun|ter', 'src/Counter.tsx:2:Counter'],
+			['</Coun|ter', 'src/Counter.tsx:2:Counter'],
+			['import Coun|ter', 'src/Counter.tsx:2:Counter'],
+			["'./Coun|ter", 'src/Counter.tsx:0:'],
+			['Other as Ren|amed', 'src/Counter.tsx:1:Other'],
+			['<Ren|amed', 'src/Counter.tsx:1:Other'],
+			['<Clo|ck', 'src/Clock.vue:0:'],
+			['</Clo|ck', 'src/Clock.vue:0:'],
+			['import Clo|ck', 'src/Clock.vue:0:'],
+			['import Lon|ely', 'src/Lonely.tsx:0:'],
+			['co|unt: 1', 'src/types.ts:0:count'],
+			['co|unt: 2', 'src/types.ts:0:count'],
+			['na|me:', 'src/types.ts:0:name'],
+			['{hel|per()', 'src/helper.tsx:0:helper'],
+			['import { hel|per', 'src/helper.tsx:0:helper'],
+		])
+			expect(await definition(marker), marker).toEqual([expected]);
+		expect(await definition('import Miss|ing')).toBeNull();
+		expect(await definition('client:lo|ad')).toBeNull();
+		// Also in a file that is open, but not saved.
+		const counter = pathToFileURL(join(root, 'src/Counter.tsx')).href;
+		files['src/Counter.tsx'] = `\n\n${files['src/Counter.tsx']}`;
+		server.documents.set(counter, { text: files['src/Counter.tsx'], version: 2 });
+		expect(await definition('<Coun|ter')).toEqual(['src/Counter.tsx:4:Counter']);
+	} finally {
+		await server.handle({ id: 1, method: 'shutdown', params: {} });
+	}
+}, 30_000);
 
 describe('island files', () => {
 	const page = (imports: string, template: string) => `---\n${imports}\n---\n${template}`;
