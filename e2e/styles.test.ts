@@ -12,6 +12,13 @@ import { copyProject } from './development.js';
 import { animatedTo, checkStyles, islands, mounted, renderers } from './styles.js';
 
 type Target = 'js' | 'php' | 'go' | 'rust';
+/** Each with what it adds to the elements of a component. */
+const strategies = {
+	attribute: / data-xph-\w+/,
+	where: / class="[^"]*xph-\w+"/,
+	class: / class="[^"]*xph-\w+"/,
+};
+type Strategy = keyof typeof strategies;
 type Rendered = { styles: string; body: string; scripts: string };
 
 const env = {
@@ -111,7 +118,14 @@ beforeAll(async () => {
 });
 afterAll(() => browser?.close());
 
-describe.each(Object.keys(targets) as Target[])('styles rendered by %s', (target) => {
+describe.each(
+	(Object.keys(targets) as Target[]).flatMap((target) =>
+		(Object.keys(strategies) as Strategy[]).map((strategy): [Target, Strategy] => [
+			target,
+			strategy,
+		]),
+	),
+)('styles rendered by %s, scoped by %s', (target, scopedStyleStrategy) => {
 	const { outDir, files, run: command, installed } = targets[target];
 	describe.skipIf(!installed)('in the browser', () => {
 		let root: string;
@@ -123,13 +137,24 @@ describe.each(Object.keys(targets) as Target[])('styles rendered by %s', (target
 
 		beforeAll(async () => {
 			root = await copyProject(resolve('e2e/styles'));
-			const config = { target, root, srcDir: 'components', outDir, assetBase: '/assets/' };
+			const config = {
+				target,
+				root,
+				srcDir: 'components',
+				outDir,
+				assetBase: '/assets/',
+				scopedStyleStrategy,
+			};
 			result = await build({ ...config, renderers } as Config);
 			expect(result.diagnostics).toEqual([]);
 			await mkdir(join(root, 'src'), { recursive: true });
 			for (const [name, text] of Object.entries(files)) await writeFile(join(root, name), text);
 			rendered = JSON.parse(run(root, ...command)) as Rendered;
 			const { styles, body, scripts } = rendered;
+			for (const id of ['scoped', 'merged', 'tag', 'tag-merged'])
+				expect(new RegExp(`<\\w+[^>]* id="${id}"[^>]*>`).exec(body)?.[0]).toMatch(
+					strategies[scopedStyleStrategy],
+				);
 			const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="icon" href="data:,">${styles}</head><body>${body}${scripts}</body></html>`;
 			server = createServer(async (request, response) => {
 				if (request.url === '/') {

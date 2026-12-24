@@ -34,6 +34,9 @@ const expected: Record<string, Record<string, string>> = {
 	// Scoped `<style lang>` blocks leave the same elements elsewhere alone.
 	'#scoped b': { color: ink, paddingLeft: '5px' },
 	'#scoped i': { color: 'rgb(4, 4, 4)' },
+	'#merged': { color: 'rgb(7, 7, 7)', paddingLeft: '6px' },
+	'#tag': { color: 'rgb(7, 7, 7)', paddingLeft: '0px' },
+	'#tag-merged': { color: 'rgb(7, 7, 7)', paddingLeft: '6px' },
 	// `:root` in a component is the page's, and <noscript> styles do not apply.
 	'#outside': { paddingLeft: '0px', marginLeft: '7px', color: 'rgb(0, 0, 0)' },
 	'#shadow b': { color: 'rgb(6, 6, 6)' },
