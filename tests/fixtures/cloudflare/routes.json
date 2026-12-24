@@ -339,6 +339,65 @@
 					}
 				}
 			]
+		},
+		{
+			"name": "Endpoints",
+			"pages": [
+				"index.xph",
+				"data.json.ts",
+				"api/[id].ts",
+				"og/[slug].png.ts",
+				".well-known/app.json.ts",
+				"[...rest].xph"
+			],
+			"order": [
+				"/.well-known/app.json",
+				"/api/[id]",
+				"/data.json",
+				"/og/[slug].png",
+				"/",
+				"/[...rest]"
+			],
+			"requests": [
+				{
+					"path": "/data.json",
+					"route": "/data.json",
+					"params": {}
+				},
+				{
+					"path": "/data.json/",
+					"route": "/[...rest]",
+					"params": {
+						"rest": "data.json"
+					}
+				},
+				{
+					"path": "/api/1/",
+					"route": "/api/[id]",
+					"params": {
+						"id": "1"
+					}
+				},
+				{
+					"path": "/og/a.b.png",
+					"route": "/og/[slug].png",
+					"params": {
+						"slug": "a.b"
+					}
+				},
+				{
+					"path": "/og/a.png/",
+					"route": "/[...rest]",
+					"params": {
+						"rest": "og/a.png"
+					}
+				},
+				{
+					"path": "/.well-known/app.json",
+					"route": "/.well-known/app.json",
+					"params": {}
+				}
+			]
 		}
 	]
 }

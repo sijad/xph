@@ -4,7 +4,7 @@
  * Rust template needs Rust from rustup; its build installs worker-build.
  */
 import { afterAll, describe, expect, it } from 'vitest';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import {
 	chmod,
 	cp,
@@ -18,13 +18,16 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 
 const enabled = !!process.env.XPH_CLOUDFLARE_E2E;
 const repo = resolve(import.meta.dirname, '..');
 const roots: string[] = [];
 const servers: ChildProcess[] = [];
 afterAll(async () => {
-	for (const server of servers) if (server.pid) process.kill(-server.pid, 'SIGTERM');
+	// One that failed has already exited, which must not keep the others running.
+	for (const { pid, exitCode } of servers)
+		if (pid && exitCode === null) process.kill(-pid, 'SIGTERM');
 	await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
 });
 
@@ -67,6 +70,22 @@ async function fromTemplate(name: string): Promise<string> {
 	return root;
 }
 
+/** The template with the routes, middleware and handlers of `fixtures/cloudflare`. */
+async function withFixtures(name: string): Promise<string> {
+	const root = await fromTemplate(name);
+	const fixture = name.slice('cloudflare-'.length);
+	await cp(join(repo, 'tests/fixtures/cloudflare', fixture), root, { recursive: true });
+	const lib = join(root, 'src/lib.rs');
+	if (fixture === 'rust')
+		await writeFile(
+			lib,
+			(await readFile(lib, 'utf8')) +
+				'\n#[event(scheduled)]\nasync fn scheduled(event: worker::ScheduledEvent, _env: Env, _ctx: worker::ScheduleContext) {\n    worker::console_log!("scheduled {}", event.cron());\n}\n',
+		);
+	else await promisify(execFile)('npx', ['--yes', 'wrangler@4', 'types'], { cwd: root });
+	return root;
+}
+
 async function dev(root: string, port: number): Promise<string> {
 	const server = spawn(
 		'npx',
@@ -104,7 +123,7 @@ describe.skipIf(!enabled).each([
 	['cloudflare-rust', 8792],
 ])('%s in wrangler dev', (template, port) => {
 	it('serves every kind of route', async () => {
-		const base = await dev(await fromTemplate(template), port);
+		const base = await dev(await withFixtures(template), port);
 		const home = await (await fetch(base + '/')).text();
 		expect(home).toContain('<h1>xph on Cloudflare Workers</h1>');
 		expect(home).toMatch(/<link rel="stylesheet" href="\/assets\/\w+\.css"><\/head>/);
@@ -118,5 +137,66 @@ describe.skipIf(!enabled).each([
 		expect(await status(base + '/blog/%FF')).toBe(400);
 		const redirect = await fetch(base + '/blog//?a=1', { redirect: 'manual' });
 		expect([redirect.status, redirect.headers.get('location')]).toEqual([301, '/blog/?a=1']);
+
+		const get = async (path: string, init: RequestInit = {}) => {
+			const response = await fetch(base + path, { redirect: 'manual', ...init });
+			const { status, headers } = response;
+			return { status, headers, body: await response.text() };
+		};
+		// Endpoints, with what the request sent and what middleware added.
+		const headers = { cookie: 'a=b; user=J%C3%B6', 'x-test': 'yes' };
+		const echo = await get('/api/echo?q=a+b%26', { headers });
+		expect(JSON.parse(echo.body)).toEqual({ q: 'a b&', user: 'Jö', cookie: 'b', header: 'yes' });
+		expect(echo.headers.get('x-middleware')).toBe('200');
+		expect(await get('/api/echo', { method: 'POST', body: 'sent' })).toMatchObject({
+			status: 201,
+			body: 'sent',
+		});
+		const head = await get('/api/echo', { method: 'HEAD' });
+		expect([head.status, head.body]).toEqual([200, '']);
+		const put = await get('/api/echo', { method: 'PUT' });
+		expect([put.status, put.headers.get('allow')]).toEqual([405, 'GET, HEAD, POST']);
+		expect((await get('/api/other', { method: 'DELETE' })).body).toBe('DELETE other');
+		expect(JSON.parse((await get('/.well-known/app.json')).body)).toEqual({ app: true });
+		expect((await get('/.well-known/app.json/')).status).toBe(404);
+		const missing = await get('/api/echo?missing');
+		expect(missing.status).toBe(404);
+		expect(missing.body).toContain('<h1>Not found</h1>');
+
+		// Pages.
+		const post405 = await get('/', { method: 'POST' });
+		expect([post405.status, post405.headers.get('allow')]).toEqual([405, 'GET, HEAD']);
+		expect((await get('/no/such/page', { method: 'POST' })).status).toBe(404);
+		const page = await get('/request?q=1', { headers });
+		expect(page.status).toBe(203);
+		expect(page.body).toContain('<p>1:Jö</p>');
+		expect(page.headers.get('content-security-policy')).toBe("frame-ancestors 'none'");
+		expect(page.headers.get('content-type')).toBe('text/html; charset=utf-8');
+		const old = await get('/old');
+		expect([old.status, old.headers.get('location')]).toEqual([301, '/new?a=1']);
+		const bounce = await get('/bounce');
+		expect([bounce.status, bounce.headers.get('x-bounce'), bounce.body]).toEqual([
+			401,
+			'1',
+			'bounce',
+		]);
+		const fail = await get('/fail');
+		expect(fail.status).toBe(500);
+		expect(fail.body).toContain('500: Render failed for component pages/fail.xph');
+
+		// Requests answered at the same time keep their own context.
+		const waits = [300, 100, 200, 0];
+		const pages = await Promise.all(waits.map((ms) => get(`/request?wait=${ms}&q=${ms}`)));
+		pages.forEach(({ body }, i) => expect(body).toContain(`<p>${waits[i]}:</p>`));
+
+		// Middleware that answers by itself.
+		const login = await get('/private');
+		expect([login.status, login.headers.get('location')]).toEqual([302, '/login']);
+		expect((await get('/hidden')).body).toContain('<h1>Not found</h1>');
+		const broken = await get('/broken');
+		expect(broken.status).toBe(500);
+		expect(broken.body).toContain('500: Internal server error');
+
+		expect((await get('/cdn-cgi/handler/scheduled?cron=*+*+*+*+*')).body).toBe('ok');
 	}, 600_000);
 });

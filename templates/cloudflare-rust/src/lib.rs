@@ -1,4 +1,4 @@
-//! The Worker: every request goes to the page its path routes to (src/pages).
+//! The Worker: every request goes to the page or endpoint its path routes to (src/pages).
 
 // Written by `npx xph-cloudflare build`: the router and the compiled components.
 #[path = "../dist/server/router.rs"]

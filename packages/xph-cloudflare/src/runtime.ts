@@ -4,6 +4,8 @@
  * the routes in order, with `/404` and `/500` going to their pages first.
  */
 
+import { scope } from './scope.js';
+
 /** What a compiled xph component module exports, as far as the router needs it. */
 interface Component {
 	id: string;
@@ -15,17 +17,52 @@ interface Renderer {
 	scripts(): string;
 }
 
+/**
+ * What middleware hands to the routes after it. Declare its fields in `src/env.d.ts`, with
+ * `declare module 'xph-cloudflare/runtime' { interface Locals { … } }`.
+ */
+export interface Locals {}
+
+/** The request being answered. Endpoints and middleware receive it; server blocks call `context()`. */
+export interface Context {
+	readonly request: Request;
+	readonly url: URL;
+	/** The route's parameters; a rest parameter that matched no segments is undefined. */
+	readonly params: Record<string, string | undefined>;
+	readonly locals: Locals;
+	/** The status and headers of the page being rendered. Endpoints return their own `Response`. */
+	readonly response: { status?: number; readonly headers: Headers };
+	/** The value of a cookie the request sent. */
+	cookie(name: string): string | undefined;
+}
+
+/** An endpoint's handler of one method: `export const GET: APIRoute = ({ url }) => …`. */
+export type APIRoute = (context: Context) => Response | Promise<Response>;
+
+/**
+ * What `src/middleware.ts` exports as `onRequest`. `next()` answers the request with its route, or
+ * with the 404 or 500 page.
+ */
+export type MiddlewareHandler = (
+	context: Context,
+	next: () => Promise<Response>,
+) => Response | Promise<Response>;
+
 /** A route, as the build writes it into `worker.js`. */
 export interface RouteEntry {
 	route: string;
 	pattern: RegExp;
 	params: [name: string, rest: boolean][];
 	status: number;
-	page: Component;
+	/** The compiled component of a page. */
+	page?: Component;
+	/** The module of an endpoint, whose exports handle the methods they are named after. */
+	endpoint?: Record<string, unknown>;
 }
 
 export interface Router {
 	routes: RouteEntry[];
+	middleware?: MiddlewareHandler;
 	/** Creates the renderer of one response, from the build's `xph.js`. */
 	renderer: () => Renderer;
 }
@@ -40,12 +77,24 @@ export function notFound(): Error {
 	return Object.assign(new Error('Not found'), { [NOT_FOUND]: true });
 }
 
-function isNotFound(error: unknown): boolean {
+/**
+ * A redirect to a path or URL. Return it from an endpoint or middleware, or throw it, which also
+ * works in server blocks: `throw redirect('/login')`.
+ */
+export function redirect(
+	location: string | URL,
+	status: 300 | 301 | 302 | 303 | 304 | 307 | 308 = 302,
+): Response {
+	return new Response(null, { status, headers: { location: String(location) } });
+}
+
+/** The first of an error and its causes that `matches`: xph wraps what a server block throws. */
+function thrown<T>(error: unknown, matches: (e: object) => T | undefined): T | undefined {
 	for (let e = error, depth = 0; e && typeof e === 'object' && depth < 20; depth++) {
-		if ((e as Record<symbol, unknown>)[NOT_FOUND]) return true;
+		const match = matches(e);
+		if (match) return match;
 		e = (e as { cause?: unknown }).cause;
 	}
-	return false;
 }
 
 const MAX_DECODES = 10;
@@ -121,70 +170,187 @@ export function documentOf(html: string, styles: string, scripts: string): strin
 	return /^\s*<!doctype/i.test(html) ? html : '<!DOCTYPE html>\n' + html;
 }
 
+/** The value of a cookie in a `Cookie` header, decoded when it is valid percent-encoding. */
+export function cookieOf(header: string | null, name: string): string | undefined {
+	for (const pair of header?.split(';') ?? []) {
+		const at = pair.indexOf('=');
+		if (at < 0 || pair.slice(0, at).trim() !== name) continue;
+		const value = pair
+			.slice(at + 1)
+			.trim()
+			.replace(/^"(.*)"$/, '$1');
+		try {
+			return decodeURIComponent(value);
+		} catch {
+			return value;
+		}
+	}
+}
+
+class RequestContext implements Context {
+	readonly locals: Locals = {};
+	response = new PageResponse();
+
+	constructor(
+		readonly request: Request,
+		readonly url: URL,
+		readonly params: Record<string, string | undefined>,
+	) {}
+
+	/** An arrow function, so that `({ cookie }) => …` works. */
+	readonly cookie = (name: string) => cookieOf(this.request.headers.get('cookie'), name);
+}
+
+class PageResponse {
+	status?: number;
+	private changed?: Headers;
+
+	get headers(): Headers {
+		return (this.changed ??= new Headers(HTML_HEADERS));
+	}
+	/** The response's headers, without creating them for a page that sets none. */
+	get init(): HeadersInit {
+		return this.changed ?? HTML_HEADERS;
+	}
+}
+
+/** Statuses whose responses can't have a body. */
+const NO_BODY = [204, 205, 304];
+
 async function render(
 	router: Router,
-	entry: RouteEntry,
+	context: RequestContext,
+	page: Component,
 	props: Record<string, unknown>,
 	status: number,
 ): Promise<Response> {
+	// An error page starts over, without what the page that failed had set.
+	const init = (context.response = new PageResponse());
 	const response = router.renderer();
-	const html = await response.render(entry.page, props);
-	return new Response(documentOf(html, response.styles(), response.scripts()), {
-		status,
-		headers: HTML_HEADERS,
-	});
+	const html = documentOf(
+		await response.render(page, props),
+		response.styles(),
+		response.scripts(),
+	);
+	status = init.status ?? status;
+	return new Response(NO_BODY.includes(status) ? null : html, { status, headers: init.init });
 }
 
+/** What the 500 page can show. Other errors than xph's own may have details in their message. */
 function message(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
+	return hasDetails(error) ? error.message : 'Internal server error';
 }
+
+const hasDetails = (error: unknown): error is Error & { details(): string } =>
+	error instanceof Error && typeof (error as { details?: unknown }).details === 'function';
 
 function log(error: unknown) {
-	const details = (error as { details?: () => string } | null)?.details;
-	console.error(typeof details === 'function' ? details.call(error) : error);
+	console.error(hasDetails(error) ? error.details() : error);
 }
 
-async function errorPage(router: Router, status: 404 | 500, error?: unknown): Promise<Response> {
-	const entry = router.routes.find((item) => item.route === '/' + status);
-	const fallback = () =>
-		new Response(status === 404 ? 'Not found' : 'Internal server error', {
-			status,
-			headers: { 'content-type': 'text/plain; charset=utf-8' },
-		});
-	if (!entry) return fallback();
+const plain = (text: string, status: number, headers?: Record<string, string>) =>
+	new Response(text, {
+		status,
+		headers: { 'content-type': 'text/plain; charset=utf-8', ...headers },
+	});
+
+async function errorPage(
+	router: Router,
+	context: RequestContext,
+	status: 404 | 500,
+	error?: unknown,
+): Promise<Response> {
+	const page = router.routes.find((item) => item.route === '/' + status)?.page;
+	const fallback = () => plain(status === 404 ? 'Not found' : 'Internal server error', status);
+	if (!page) return fallback();
 	try {
-		return await render(router, entry, status === 500 ? { error: message(error) } : {}, status);
+		const props = status === 500 ? { error: message(error) } : {};
+		return await render(router, context, page, props, status);
 	} catch (e) {
+		const response = thrown(e, asResponse);
+		if (response) return response;
 		log(e);
 		return fallback();
 	}
 }
 
-/** Answers a request with the page its path routes to. */
-export async function handle(router: Router, request: Request): Promise<Response> {
-	const url = new URL(request.url);
-	const redirect = trailingSlashRedirect(url.pathname);
-	if (redirect !== undefined)
-		return new Response(null, {
-			status: request.method === 'GET' ? 301 : 308,
-			headers: { location: redirect + url.search },
-		});
-	const pathname = decodePathname(url.pathname);
-	if (pathname === undefined) return new Response(null, { status: 400 });
-	const match = matchRoute(router.routes, pathname);
-	if (!match) return errorPage(router, 404);
+const asResponse = (e: object) => (e instanceof Response ? e : undefined);
+
+/** The response of `answer`, or of what it throws: a `Response`, `notFound()` or a failure. */
+async function settle(
+	router: Router,
+	context: RequestContext,
+	answer: () => Response | Promise<Response>,
+): Promise<Response> {
 	try {
-		const { entry, params } = match;
-		const props = entry.status === 500 ? { ...params, error: undefined } : params;
-		return await render(router, entry, props, entry.status);
+		const response = await answer();
+		if (!(response instanceof Response))
+			throw new Error(`${context.url.pathname} was not answered with a Response.`);
+		return response;
 	} catch (error) {
-		if (isNotFound(error)) return errorPage(router, 404);
+		const response = thrown(error, asResponse);
+		if (response) return response;
+		if (thrown(error, (e) => (e as Record<symbol, unknown>)[NOT_FOUND]))
+			return errorPage(router, context, 404);
 		log(error);
-		return errorPage(router, 500, error);
+		return errorPage(router, context, 500, error);
 	}
 }
 
-/** The Worker: `export default createWorker({ routes, renderer })`. */
-export function createWorker(router: Router) {
-	return { fetch: (request: Request) => handle(router, request) };
+/** The methods an endpoint can export; `ALL` handles those it doesn't. */
+const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
+
+const methodNotAllowed = (allow: string[]) =>
+	plain('Method not allowed', 405, { allow: allow.join(', ') });
+
+function answer(
+	router: Router,
+	context: RequestContext,
+	match: Match | undefined,
+): Response | Promise<Response> {
+	if (!match) throw notFound();
+	const { entry, params } = match;
+	const { method } = context.request;
+	if (entry.page) {
+		if (entry.status === 200 && method !== 'GET' && method !== 'HEAD')
+			return methodNotAllowed(['GET', 'HEAD']);
+		const props = entry.status === 500 ? { ...params, error: undefined } : params;
+		return render(router, context, entry.page, props, entry.status);
+	}
+	const handlers = entry.endpoint as Record<string, APIRoute | undefined>;
+	const handler =
+		(METHODS.includes(method) ? handlers[method] : undefined) ??
+		handlers.ALL ??
+		(method === 'HEAD' ? handlers.GET : undefined);
+	if (handler) return handler(context);
+	return methodNotAllowed(
+		METHODS.filter((name) => handlers[name] || (name === 'HEAD' && handlers.GET)),
+	);
+}
+
+/** Answers a request with the page or endpoint its path routes to, through the middleware. */
+export async function handle(router: Router, request: Request): Promise<Response> {
+	const url = new URL(request.url);
+	const location = trailingSlashRedirect(url.pathname);
+	if (location !== undefined)
+		return redirect(location + url.search, request.method === 'GET' ? 301 : 308);
+	const pathname = decodePathname(url.pathname);
+	if (pathname === undefined) return new Response(null, { status: 400 });
+	const match = matchRoute(router.routes, pathname);
+	const context = new RequestContext(request, url, match?.params ?? {});
+	const next = () => settle(router, context, () => answer(router, context, match));
+	const { middleware } = router;
+	return scope.run(context, () =>
+		middleware ? settle(router, context, () => middleware(context, next)) : next(),
+	);
+}
+
+/**
+ * The Worker: `export default createWorker({ routes, renderer })`. `handlers` are its other ones,
+ * such as `scheduled` and `queue`.
+ */
+export function createWorker<Handlers extends object = {}>(router: Router, handlers?: Handlers) {
+	return { ...handlers, fetch: (request: Request) => handle(router, request) } as Handlers & {
+		fetch(request: Request): Promise<Response>;
+	};
 }

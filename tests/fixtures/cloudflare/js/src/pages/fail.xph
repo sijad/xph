@@ -1,0 +1,6 @@
+<script is:server>
+  import { context } from "xph-cloudflare/context";
+
+  context().response.status = 201;
+  throw new Error("secret");
+</script>

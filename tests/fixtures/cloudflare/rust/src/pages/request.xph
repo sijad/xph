@@ -1,0 +1,19 @@
+---
+export interface Server { q: string; user: string }
+---
+
+<script is:server>
+  use crate::router::{context, middleware::User};
+
+  let wait = context().query("wait").and_then(|ms| ms.parse().ok()).unwrap_or(0);
+  // Other requests are answered while this one waits.
+  worker::Delay::from(std::time::Duration::from_millis(wait)).await;
+  context().set_status(203);
+  context().response_headers().set("content-security-policy", "frame-ancestors 'none'")?;
+  Server {
+    q: context().query("q").unwrap_or_default(),
+    user: context().get::<User>().map(|user| user.0.clone()).unwrap_or_default(),
+  }
+</script>
+
+<p>{server.q}:{server.user}</p>

@@ -4,7 +4,7 @@
  * here (`packages/astro/src/core/routing/` in withastro/astro).
  */
 import { readdir } from 'node:fs/promises';
-import { join, relative, sep } from 'node:path';
+import { extname, join, relative, sep } from 'node:path';
 
 export interface RoutePart {
 	content: string;
@@ -13,9 +13,11 @@ export interface RoutePart {
 }
 
 export interface Route {
-	/** The page's source file. */
+	/** A page is a `.xph` file; an endpoint is a source file in the target's language. */
+	type: 'page' | 'endpoint';
+	/** The route's source file. */
 	file: string;
-	/** Its component id: the path in srcDir without `.xph`, such as `pages/blog/[slug]`. */
+	/** The path in srcDir without the extension, such as `pages/blog/[slug]`: a page's component id. */
 	id: string;
 	/** The route as Astro writes it, such as `/blog/[slug]`. */
 	route: string;
@@ -24,6 +26,8 @@ export interface Route {
 	params: { name: string; rest: boolean }[];
 	/** The status the page responds with: 404 and 500 for `404.xph` and `500.xph`. */
 	status: 200 | 404 | 500;
+	/** Whether the path may end in a slash. An endpoint's may not after a file extension. */
+	trailingSlash: boolean;
 	/** The source of the regular expression the route matches decoded paths with. */
 	pattern: string;
 }
@@ -81,7 +85,6 @@ export function routeOf(segments: RoutePart[][]): string {
 	);
 }
 
-/** The pattern of Astro's default `trailingSlash: 'ignore'`, matched against decoded paths. */
 /** The path text a literal part of a file name matches, as Astro reads it. */
 export function literalOf(content: string): string {
 	return content
@@ -92,7 +95,8 @@ export function literalOf(content: string): string {
 		.replace(/%5D/g, ']');
 }
 
-export function patternOf(segments: RoutePart[][]): string {
+/** The pattern of Astro's default `trailingSlash: 'ignore'`, matched against decoded paths. */
+export function patternOf(segments: RoutePart[][], trailingSlash = true): string {
 	const path = segments
 		.map((segment) => {
 			if (segment.length === 1 && segment[0].spread) return '(?:\\/(.*?))?';
@@ -108,7 +112,7 @@ export function patternOf(segments: RoutePart[][]): string {
 			);
 		})
 		.join('');
-	return `^${path || '\\/'}${segments.length ? '\\/?$' : '$'}`;
+	return `^${path || '\\/'}${segments.length && trailingSlash ? '\\/?$' : '$'}`;
 }
 
 /** Astro's `routeComparator`: the order routes are tried in. */
@@ -168,10 +172,16 @@ function collision(a: Route, b: Route): boolean {
 }
 
 /**
- * The routes of the `.xph` files in `pagesDir`, in the order they are tried. Names starting with
- * `_` or `.` are skipped, with everything in such directories. `srcDir` gives component ids.
+ * The routes of the files in `pagesDir`, in the order they are tried: `.xph` files are pages, and
+ * those with an extension in `endpoints`, such as `.ts`, are endpoints. Names starting with `_` or
+ * `.` are skipped, with everything in such directories, except for `.well-known`. `srcDir` gives
+ * component ids.
  */
-export async function scanRoutes(pagesDir: string, srcDir: string): Promise<Route[]> {
+export async function scanRoutes(
+	pagesDir: string,
+	srcDir: string,
+	endpoints: readonly string[] = [],
+): Promise<Route[]> {
 	const routes: Route[] = [];
 	const errors: RouteError[] = [];
 	const display = (path: string) => relative(srcDir, path).split(sep).join('/');
@@ -183,9 +193,13 @@ export async function scanRoutes(pagesDir: string, srcDir: string): Promise<Rout
 		for (const entry of entries) {
 			const path = join(directory, entry.name);
 			const isDir = entry.isDirectory();
-			if (!isDir && !(entry.isFile() && entry.name.endsWith('.xph'))) continue;
-			const name = isDir ? entry.name : entry.name.slice(0, -'.xph'.length);
-			if (name.startsWith('_') || entry.name.startsWith('.')) continue;
+			const extension = isDir ? '' : extname(entry.name);
+			const isPage = extension === '.xph';
+			if (!isDir && !(entry.isFile() && (isPage || endpoints.includes(extension)))) continue;
+			if (entry.name.endsWith('.d.ts')) continue;
+			const name = extension ? entry.name.slice(0, -extension.length) : entry.name;
+			if (name.startsWith('_') || (entry.name.startsWith('.') && entry.name !== '.well-known'))
+				continue;
 			let parts: RoutePart[];
 			try {
 				parts = getParts(name, display(path));
@@ -217,14 +231,24 @@ export async function scanRoutes(pagesDir: string, srcDir: string): Promise<Rout
 				continue;
 			}
 			const route = routeOf(segments);
+			const isError = route === '/404' || route === '/500';
+			if (isError && !isPage) {
+				errors.push(
+					new RouteError(`${display(path)} must be a page: ${route.slice(1)}.xph.`, path),
+				);
+				continue;
+			}
+			const trailingSlash = isPage || !/\/[^/]+\.\w+$/.test(route);
 			routes.push({
+				type: isPage ? 'page' : 'endpoint',
 				file: path,
-				id: display(path).slice(0, -'.xph'.length),
+				id: display(path).slice(0, -extension.length),
 				route,
 				segments,
 				params,
 				status: route === '/404' ? 404 : route === '/500' ? 500 : 200,
-				pattern: patternOf(segments),
+				trailingSlash,
+				pattern: patternOf(segments, trailingSlash),
 			});
 		}
 	}

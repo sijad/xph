@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { build, type Config } from '../packages/xph-cloudflare/src/build.js';
 import { rustMatcher } from '../packages/xph-cloudflare/src/rust.js';
-import { documentOf } from '../packages/xph-cloudflare/src/runtime.js';
+import { cookieOf, documentOf } from '../packages/xph-cloudflare/src/runtime.js';
 
 const roots: string[] = [];
 afterAll(() => Promise.all(roots.map((root) => rm(root, { recursive: true, force: true }))));
@@ -199,6 +199,168 @@ describe('documents', () => {
 			expect(await runRust('router::document(arg, "<S>", "<J>")', html)).toEqual(
 				cases.map(([, , document]) => document),
 			);
+		},
+		60_000,
+	);
+});
+
+describe('endpoints, middleware and handlers', () => {
+	const page = { 'src/pages/index.xph': '<p>home</p>' };
+	const tsconfig = {
+		'tsconfig.json':
+			'{ "compilerOptions": { "strict": true, "module": "nodenext", "lib": ["es2024", "dom"], "types": [] }, "include": ["src"] }',
+		'package.json': '{ "type": "module" }',
+	};
+
+	it('puts them into worker.js', async () => {
+		const { root, config } = await project({
+			...page,
+			'src/pages/api/[id].ts': 'export const GET = () => new Response("ok");',
+			'src/middleware.ts': 'export const onRequest = (_: unknown, next: () => any) => next();',
+			'src/handlers.ts': 'export class Counter {}\nexport default { scheduled() {} };',
+		});
+		expect(messages(await build(config))).toEqual([]);
+		const worker = await readFile(join(root, 'dist/server/worker.js'), 'utf8');
+		expect(worker).toContain('import * as endpoint0 from "../../src/pages/api/[id].ts";');
+		expect(worker).toContain('import { onRequest } from "../../src/middleware.ts";');
+		expect(worker).toContain('export * from "../../src/handlers.ts";');
+		expect(worker).toContain('status: 200, endpoint: endpoint0 }');
+	});
+
+	it('type-checks them', async () => {
+		const { config } = await project({
+			...page,
+			...tsconfig,
+			'src/pages/text.ts': 'export const GET = () => "text";',
+			'src/pages/own.ts':
+				'const n: number = "one";\nexport function POST() { return new Response(String(n)); }',
+			'src/pages/syntax.ts': 'export const GET = () => {',
+			'src/pages/locals.ts':
+				"import type {} from './index.js';\nexport const GET = (context: { cookie(name: string): string | undefined }) => new Response(context.cookie('a'));",
+			'src/middleware.ts': 'export const onRequest = () => 1;',
+			'src/handlers.ts': 'export default { fetch: () => new Response() };',
+		});
+		const result = await build(config, { write: false });
+		const found = result.diagnostics.map((d) => [
+			d.filename!.split('/src/')[1],
+			d.message.split('\n')[0],
+		]);
+		expect(found).toContainEqual([
+			'pages/text.ts',
+			"GET: Type '() => string' is not assignable to type 'APIRoute'.",
+		]);
+		expect(found).toContainEqual([
+			'pages/own.ts',
+			"Type 'string' is not assignable to type 'number'.",
+		]);
+		expect(found).toContainEqual(['pages/syntax.ts', "'}' expected."]);
+		expect(found).toContainEqual([
+			'middleware.ts',
+			"onRequest: Type '() => number' is not assignable to type 'MiddlewareHandler'.",
+		]);
+		expect(found).toContainEqual([
+			'handlers.ts',
+			'handlers.ts exports a fetch handler, but the router answers requests. Use an endpoint or src/middleware.ts.',
+		]);
+		const text = result.diagnostics.find((d) => d.filename!.endsWith('text.ts'))!;
+		expect([text.start, text.end]).toEqual([13, 16]);
+	});
+
+	it('accepts plain JavaScript, with and without a tsconfig.json', async () => {
+		const files = {
+			...page,
+			'src/pages/a.js': 'export const GET = (context) => new Response(context.url.pathname);',
+			'src/middleware.js': 'export function onRequest(context, next) { return next(); }',
+			'src/handlers.js': 'export default { scheduled() {} };',
+		};
+		for (const more of [{}, tsconfig]) {
+			const { config } = await project({ ...files, ...more });
+			expect(messages(await build(config, { write: false }))).toEqual([]);
+		}
+	});
+
+	it.each(['js', 'rust'] as const)('requires handlers in %s', async (target) => {
+		const files =
+			target === 'js'
+				? { 'src/pages/a.ts': 'export const get = 1;', 'src/middleware.ts': 'export {};' }
+				: {
+						'src/pages/a.rs': 'fn get() {}\n// pub async fn get()\n',
+						'src/middleware.rs': 'pub fn on_request() {}',
+					};
+		const { config } = await project({ ...page, ...files }, target);
+		const extension = target === 'js' ? 'ts' : 'rs';
+		expect(messages(await build(config, { write: false }))).toEqual(
+			target === 'js'
+				? [`pages/a.${extension} exports no handler.`, 'middleware.ts does not export onRequest.']
+				: [`pages/a.${extension} has no handler.`, 'middleware.rs has no on_request function.'],
+		);
+	});
+
+	it('puts them into router.rs', async () => {
+		const { root, config } = await project(
+			{
+				...page,
+				'src/pages/api/[id].rs':
+					'pub async fn get(cx: Context) -> Result {}\npub async fn post(cx: Context) -> Result {}',
+				'src/middleware.rs': 'pub async fn on_request(cx: Context, next: Next) -> Result {}',
+			},
+			'rust',
+		);
+		expect(messages(await build(config))).toEqual([]);
+		const router = await readFile(join(root, 'src/router.rs'), 'utf8');
+		expect(router).toContain('#[path = "pages/api/[id].rs"]\npub mod endpoint_0;');
+		expect(router).toContain('"HEAD" => endpoint_0::get(context.clone()).await,');
+		expect(router).toContain('method_not_allowed("GET, HEAD, POST")');
+		expect(router).toContain('middleware::on_request(context.clone(), next).await');
+	});
+});
+
+describe('reading requests', () => {
+	const cookies = [
+		'n=1',
+		'a=b; n="two"; n=3',
+		'n=J%C3%B6',
+		'n=%',
+		'n=%+f',
+		'nn=1',
+		'',
+		'n=a=b',
+		'n="',
+	];
+	const queries = [
+		'?n=1',
+		'?a=1&n=x+y%26&n=2',
+		'?n',
+		'?%6E=1',
+		'?nn=1',
+		'',
+		'?n=%zz%C3%B6',
+		'?&&n=%2B',
+	];
+
+	it('reads cookies', () => {
+		expect(cookies.map((header) => cookieOf(header, 'n') ?? '-')).toEqual([
+			'1',
+			'two',
+			'Jö',
+			'%',
+			'%+f',
+			'-',
+			'-',
+			'a=b',
+			'"',
+		]);
+	});
+
+	it.skipIf(!hasRustc())(
+		'does the same in Rust',
+		async () => {
+			const [cookie, query] = await Promise.all([
+				runRust('router::cookie_value(&arg, "n").unwrap_or("-".into())', cookies),
+				runRust('router::query_value(&arg, "n").unwrap_or("-".into())', queries),
+			]);
+			expect(cookie).toEqual(cookies.map((header) => cookieOf(header, 'n') ?? '-'));
+			expect(query).toEqual(queries.map((text) => new URLSearchParams(text).get('n') ?? '-'));
 		},
 		60_000,
 	);

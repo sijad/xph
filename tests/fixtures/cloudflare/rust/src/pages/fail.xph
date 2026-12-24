@@ -1,0 +1,4 @@
+<script is:server>
+  crate::router::context().set_status(201);
+  return Err("secret".into());
+</script>
