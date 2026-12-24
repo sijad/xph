@@ -4,6 +4,7 @@
  * same helpers to preview components of every target.
  */
 import type { Asset, Component, RenderError as Failure, Slots } from '../../runtime/xph.js';
+import type { Shape } from '../public-data.js';
 import { escapeHTML, staticAttribute } from '../static-html.js';
 
 type Data = Record<string, unknown>;
@@ -50,6 +51,116 @@ function classList(value: unknown): string {
 		.join(' ');
 }
 
+const isObject = (value: unknown): value is Data =>
+	typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * How many fields of a value its shape declares, at any depth, or -1 when the value does not have
+ * the shape. A union takes the alternative that declares the most, so that no field is lost to a
+ * smaller one.
+ */
+function fit(shape: Shape, value: unknown): number {
+	const when = (matches: boolean) => (matches ? 0 : -1);
+	const sum = (counts: number[]) =>
+		counts.includes(-1) ? -1 : counts.reduce((all, count) => all + count, 0);
+	if (shape === 's') return when(typeof value === 'string');
+	if (shape === 'n') return when(typeof value === 'number');
+	if (shape === 'b') return when(typeof value === 'boolean');
+	if (shape === 'v') return when(['string', 'number', 'boolean'].includes(typeof value));
+	if (shape === 'z') return when(value == null);
+	const field = (of: Shape, item: unknown) => {
+		const count = fit(of, item);
+		return count < 0 ? -1 : count + 1;
+	};
+	switch (shape[0]) {
+		case 'e':
+			return when(shape[1].includes(value as string));
+		case 'o':
+			return value == null ? 0 : fit(shape[1], value);
+		case 'a':
+			return Array.isArray(value) ? sum(value.map((item) => fit(shape[1], item))) : -1;
+		case 'm':
+			return isObject(value) ? sum(Object.values(value).map((item) => field(shape[1], item))) : -1;
+		case 'r': {
+			if (!isObject(value)) return -1;
+			const [, fields, extra] = shape;
+			const counts = fields.map(([key, of, omit]) => {
+				const has = Object.hasOwn(value, key);
+				const item = has ? value[key] : undefined;
+				if (omit && item == null) return 0;
+				return has ? field(of, item) : fit(of, item);
+			});
+			if (extra)
+				for (const [key, item] of Object.entries(value))
+					if (!fields.some((declared) => declared[0] === key)) counts.push(field(extra, item));
+			return sum(counts);
+		}
+		case 'u':
+			return Math.max(
+				-1,
+				...shape[2].map(([tag, of]) =>
+					tag === null || (isObject(value) && value[shape[1]!] === tag) ? fit(of, value) : -1,
+				),
+			);
+	}
+}
+
+/** The alternative of an untagged union that declares the most of a value; the first of equals. */
+function bestFit<T extends [unknown, Shape]>(variants: T[], value: unknown): T | undefined {
+	let found: T | undefined;
+	let most = -1;
+	for (const variant of variants) {
+		const count = fit(variant[1], value);
+		if (count > most) [found, most] = [variant, count];
+	}
+	return found;
+}
+
+/** The part of a value that its shape declares: nothing else may reach the browser. */
+function pick(shape: Shape, value: unknown): unknown {
+	const mismatch = () => new Error('Data for an island does not match its type');
+	if (value == null) return null;
+	if (typeof shape === 'string' || shape[0] === 'e') {
+		if (!['string', 'number', 'boolean'].includes(typeof value)) throw mismatch();
+		return value;
+	}
+	switch (shape[0]) {
+		case 'o':
+			return pick(shape[1], value);
+		case 'a':
+			if (!Array.isArray(value)) throw mismatch();
+			return value.map((item) => pick(shape[1], item));
+		case 'm':
+			if (!isObject(value)) throw mismatch();
+			return Object.fromEntries(
+				Object.entries(value).map(([key, item]) => [key, pick(shape[1], item)]),
+			);
+		case 'r': {
+			if (!isObject(value)) throw mismatch();
+			const [, fields, extra] = shape;
+			const entries: [string, unknown][] = [];
+			for (const [key, of, omit] of fields) {
+				const item = Object.hasOwn(value, key) ? value[key] : undefined;
+				if (item != null || !omit) entries.push([key, pick(of, item)]);
+			}
+			if (extra)
+				for (const [key, item] of Object.entries(value))
+					if (!fields.some((field) => field[0] === key)) entries.push([key, pick(extra, item)]);
+			return Object.fromEntries(entries);
+		}
+		case 'u': {
+			const [, tag, variants] = shape;
+			const found =
+				tag === null
+					? bestFit(variants, value)
+					: variants.find(([name]) => isObject(value) && value[tag] === name);
+			if (!found) throw mismatch();
+			const picked = pick(found[1], value);
+			return tag === null ? picked : { [tag]: found[0], ...(picked as Data) };
+		}
+	}
+}
+
 /** What compiled templates call as `$`, mirroring `runtime.php`. */
 export const helpers = {
 	classList,
@@ -64,6 +175,8 @@ export const helpers = {
 	},
 	/** `===`, with `null` and `undefined` both meaning "no value". */
 	equal: (a: unknown, b: unknown) => a === b || (a == null && b == null),
+	/** The JSON text of an island's data. */
+	publicJSON: (shape: Shape, value: unknown) => JSON.stringify(pick(shape, value)),
 	raw: (value: unknown) =>
 		value == null || value === false ? '' : value === true ? '1' : String(value),
 	slot: async (slots: SlotFunctions, name: string, args?: unknown[]) =>

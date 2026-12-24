@@ -203,8 +203,8 @@ This project writes UI as \`.xph\` components in \`${options.srcDir}/\`, compile
 - Request-time work goes in ${server}. Declare its shape with \`export interface Server { … }\` and read it as \`server.name\`.
 - Template expressions are a small language: property access, \`?.\`, \`??\`, arithmetic, comparisons, \`!\`/\`&&\`/\`||\`, ternaries, \`+\` and template literals for strings, and \`.map((item, index) => …)\` for lists. Other calls (\`.toUpperCase()\`, \`.filter()\`, \`.join()\`) are unsupported: compute those values in the server block, or declare a \`Server\` method.
 - Attributes use HTML names: \`class\` and \`for\`, not \`className\` and \`htmlFor\`.
-- Components render on the server only. There are no \`client:*\` directives and no React/Vue/Svelte components. Put browser behavior in a plain \`<script>\` (TypeScript, bundled) and pass it data through \`data-*\` attributes.
-- Only \`.xph\` files can be imported as components: \`import Card from './Card.xph';\`.
+- \`.xph\` components render on the server only. Put browser behavior in a plain \`<script>\` (TypeScript, bundled) and pass it data through \`data-*\` attributes.
+- React, Preact, Vue and Svelte components need their renderer in \`renderers\` in \`xph.config.ts\`. They are islands: they render only in the browser, never to HTML on the server, and take props only through \`publicClientData={{ count: props.count }}\`, which everyone can read. \`npx xph docs islands\` has the details.
 ${options.extra ? '\n' + options.extra.trim() + '\n' : ''}`;
 }
 

@@ -1,11 +1,25 @@
 import { dirname } from 'node:path';
 import { build } from 'rolldown';
-import postcss, { type Root } from 'postcss';
-import loadPostcssConfig from 'postcss-load-config';
+import type { Root } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { checkBrowser } from './typescript.js';
 import { addInputs, hash, type CompileContext } from './context.js';
-import { bundleCSS, bundleInputs, cssPlugin, errorInputs, minifyCSS } from './bundle.js';
+import {
+	bundleCSS,
+	bundleCSSFile,
+	bundleInputs,
+	cssPlugin,
+	dropRepeated,
+	errorInputs,
+	isRemote,
+	joinCSS,
+	loadPostCSS,
+	minifyCSS,
+	remoteCSS,
+	resolveCSS,
+	runPostCSS,
+	type PostCSS,
+} from './bundle.js';
 import { isTemplateElement, templateChildren, type TemplateNode } from './astro.js';
 import type { Frontmatter } from './frontmatter.js';
 
@@ -43,7 +57,7 @@ async function bundleScript(code: string, filename: string, inputs: Set<string>)
 export class Assets {
 	/** `is:inline` elements and their source text, emitted verbatim by lowering. */
 	readonly inline = new Map<TemplateNode, string>();
-	private postcssConfig?: ReturnType<typeof loadPostcssConfig>;
+	private postcssConfig?: ReturnType<typeof loadPostCSS>;
 	constructor(private ctx: CompileContext) {}
 
 	get hasCSS() {
@@ -62,70 +76,58 @@ export class Assets {
 		offset: number,
 		prepare?: (css: Root) => void,
 	): Promise<Root> {
-		const { filename, diagnostics } = this.ctx;
-		this.postcssConfig ??= loadPostcssConfig(
-			{ cwd: dirname(filename), env: process.env.NODE_ENV ?? 'production' },
-			dirname(filename),
-		);
-		let config;
-		try {
-			config = await this.postcssConfig;
-		} catch (error) {
-			if (error instanceof Error && error.message.startsWith('No PostCSS Config found in:')) {
-				const css = postcss.parse(text, { from: filename });
-				prepare?.(css);
-				return css;
-			}
-			throw error;
-		}
 		// Plugins see the scoped stylesheet, as in Astro, so a nesting plugin resolves `&` against
 		// a parent that is already scoped or global. Once listeners run in plugin order, first.
-		const plugins = prepare
-			? [{ postcssPlugin: 'xph-scope', Once: prepare }, ...config.plugins]
-			: config.plugins;
-		const processed = await postcss(plugins).process(text, {
-			...config.options,
-			from: filename,
-			map: false,
-		});
-		// Plugins report the files they read; directory dependencies such as Tailwind's
-		// content scan would cover the whole project, so they are not tracked.
-		addInputs(this.ctx, [
-			config.file,
-			...processed.messages.flatMap((m) =>
-				m.type === 'dependency' && typeof m.file === 'string' ? [m.file] : [],
-			),
-		]);
-		for (const warning of processed.warnings())
-			diagnostics.push({
-				source: 'xph',
-				severity: 'warning',
-				start: offset,
-				end: offset,
-				message: `PostCSS: ${warning.toString()}`,
-			});
-		// Component styles are single stylesheets; postcss only produces a Document for custom syntaxes.
-		return processed.root as Root;
+		const scope = prepare ? [{ postcssPlugin: 'xph-scope', Once: prepare }] : [];
+		return runPostCSS(text, this.ctx.filename, scope, await this.plugins(offset));
+	}
+
+	/** The project's PostCSS plugins, whose warnings are about the code at `offset`. */
+	private async plugins(offset: number): Promise<PostCSS> {
+		const { ctx } = this;
+		this.postcssConfig ??= loadPostCSS(dirname(ctx.filename));
+		return {
+			config: await this.postcssConfig,
+			read: (file) => addInputs(ctx, [file]),
+			warn: (message) =>
+				ctx.diagnostics.push({
+					source: 'xph',
+					severity: 'warning',
+					start: offset,
+					end: offset,
+					message,
+				}),
+		};
 	}
 
 	private async cssImports(fm: Frontmatter) {
 		const { ctx } = this;
 		const inputs = new Set<string>();
 		try {
-			const built = await bundleCSS(
-				fm.cssImports.map((path) => `@import ${JSON.stringify(path)};`).join('\n'),
-				dirname(ctx.filename),
-				inputs,
-			);
-			// Minify after PostCSS so plugin output is minified too.
-			const processed = await this.process(built.toString(), fm.start);
-			const content = minifyCSS(processed, ctx.filename + '.css');
-			ctx.result.assets.push({
-				type: 'css',
-				content,
-				filename: `${hash(content)}.css`,
-				leading: true,
-			});
+			const directory = dirname(ctx.filename);
+			const plugins = await this.plugins(fm.start);
+			const sheets: Root[] = [];
+			// Each by itself, as in Astro.
+			for (const path of fm.cssImports)
+				sheets.push(
+					isRemote(path)
+						? remoteCSS(path)
+						: await bundleCSSFile(resolveCSS(path, directory), inputs, plugins),
+				);
+			const joined = sheets.map((sheet) => joinCSS([sheet]));
+			dropRepeated(joined);
+			// Each is an asset of its own, so that a page loads one that several components import once.
+			for (const sheet of joined) {
+				if (!sheet.nodes.length) continue;
+				// Minify after PostCSS so plugin output is minified too.
+				const content = minifyCSS(sheet, ctx.filename + '.css');
+				ctx.result.assets.push({
+					type: 'css',
+					content,
+					filename: `${hash(content)}.css`,
+					leading: true,
+				});
+			}
 		} catch (e) {
 			ctx.error(`Asset: ${(e as Error).message}`, fm.start, fm.start + fm.code.length);
 		} finally {

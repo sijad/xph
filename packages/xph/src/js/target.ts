@@ -17,6 +17,7 @@ export const js: TargetBackend<JsExpressions, JsLowering> = {
 		docs: 'js',
 	},
 	serverBlock: jsServerBlock,
+	sharesScripts: true,
 	defaultOutDir: 'views',
 	createExpressions: (...args) => new JsExpressions(...args),
 	createLowering: (...args) => new JsLowering(...args),
@@ -26,7 +27,7 @@ export const js: TargetBackend<JsExpressions, JsLowering> = {
 	output: ({ js }) => (js ? (js.server?.code ?? '') + js.render : ''),
 	check: {
 		one: async (result) => checkServerBlocks([result])[0],
-		all: async (results, _config, inputs) => checkServerBlocks(results, inputs),
+		all: async (results, _config, inputs, run) => checkServerBlocks(results, inputs, run),
 		readsProject: true,
 	},
 	runner: jsRunner,

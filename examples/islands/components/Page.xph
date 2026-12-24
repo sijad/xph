@@ -1,0 +1,222 @@
+---
+import "./tailwind.css";
+import Case from "./Case.xph";
+import ReactCounter from "./react/Counter.tsx";
+import { Doubled } from "./react/Counter.tsx";
+import Broken from "./react/Broken.tsx";
+import PreactCounter from "./preact/Counter.tsx";
+import VueCounter from "./vue/Counter.vue";
+import Async from "./vue/Async.vue";
+import Label from "./vue/Label.vue";
+import Json from "./vue/Json.vue";
+import SvelteCounter from "./svelte/Counter.svelte";
+import Shared from "./svelte/Shared.svelte";
+
+export interface Props {
+  count: number;
+  user: { name: string; email: string | null; nick?: string };
+  tags: string[];
+}
+---
+
+<main>
+  <h1 class="text-3xl font-bold">Islands kitchen sink</h1>
+
+  <h2 class="text-xl font-bold">Frameworks</h2>
+  <Case id="react" title="React" expect="A blue button that counts up from 7.">
+    <ReactCounter publicClientData={{ count: props.count }} />
+  </Case>
+  <Case id="preact" title="Preact" expect="A button that counts up from 7.">
+    <PreactCounter publicClientData={{ count: props.count }} />
+  </Case>
+  <Case id="vue" title="Vue" expect="A green button that counts up from 7.">
+    <VueCounter publicClientData={{ count: props.count }} />
+  </Case>
+  <Case
+    id="svelte"
+    title="Svelte"
+    expect="An orange button that counts up from 7."
+  >
+    <SvelteCounter publicClientData={{ count: props.count }} />
+  </Case>
+  <Case
+    id="named"
+    title="Named export"
+    expect="14, from a second component of the React file."
+  >
+    <Doubled publicClientData={{ count: props.count }} />
+  </Case>
+  <Case
+    id="async"
+    title="Vue app and top-level await"
+    expect="“awaited from the app entrypoint”."
+  >
+    <Async />
+  </Case>
+  <Case
+    id="shared"
+    title="Shared Svelte state"
+    expect="Clicking either button counts on both."
+  >
+    <Shared />
+    <Shared />
+  </Case>
+
+  <h2 class="text-xl font-bold">Data</h2>
+  <Case
+    id="data"
+    title="Public data"
+    expect="JSON without the password that the server passes."
+  >
+    <Json
+      publicClientData={{
+        user: props.user,
+        tags: props.tags,
+        none: [],
+        nested: { on: true },
+      }}
+    />
+  </Case>
+  <Case
+    id="list"
+    title="Islands in a list"
+    expect="One label for each tag: a and b."
+  >
+    {props.tags.map((tag) => (
+      <Label publicClientData={{ text: tag }} />
+    ))}
+  </Case>
+
+  <h2 class="text-xl font-bold">When they load</h2>
+  <Case id="load" title="client:load" expect="Mounted right away.">
+    <Label client:load publicClientData={{ text: "load" }} />
+  </Case>
+  <Case id="only" title="client:only" expect="Mounted right away.">
+    <Label client:only="vue" publicClientData={{ text: "only" }} />
+  </Case>
+  <Case
+    id="idle"
+    title="client:idle"
+    expect="Mounted once the browser is idle."
+  >
+    <Label client:idle publicClientData={{ text: "idle" }} />
+  </Case>
+  <Case
+    id="timeout"
+    title="client:idle with a timeout"
+    expect="Mounted within half a second."
+  >
+    <Label
+      client:idle={{ timeout: 500 }}
+      publicClientData={{ text: "timeout" }}
+    />
+  </Case>
+  <Case
+    id="media"
+    title="client:media"
+    expect="Mounted once the window is 1000px wide."
+  >
+    <Label
+      client:media="(min-width: 1000px)"
+      publicClientData={{ text: "media" }}
+    >
+      <p slot="fallback">Make the window wider.</p>
+    </Label>
+  </Case>
+
+  <h2 class="text-xl font-bold">Errors</h2>
+  <Case
+    id="broken"
+    title="A component that throws"
+    expect="Failed, still showing its fallback."
+  >
+    <Broken><p slot="fallback">Fallback of a broken island</p></Broken>
+  </Case>
+  <Case
+    id="invalid"
+    title="Invalid rootMargin"
+    expect="Failed, still showing its fallback."
+  >
+    <Label
+      client:visible={{ rootMargin: "200" }}
+      publicClientData={{ text: "invalid" }}
+    >
+      <p slot="fallback">Fallback of an invalid island</p>
+    </Label>
+  </Case>
+
+  <h2 class="text-xl font-bold">When they scroll into view</h2>
+  <p>Scroll down: each of these mounts only as you reach it.</p>
+  <div class="far">
+    <Case
+      id="visible"
+      title="client:visible"
+      expect="Mounted as it scrolls into view."
+    >
+      <Label client:visible publicClientData={{ text: "visible" }}>
+        <p slot="fallback">Loading</p>
+      </Label>
+    </Case>
+  </div>
+  <div class="far">
+    <Case
+      id="empty"
+      title="No fallback"
+      expect="Mounted as it scrolls into view."
+    >
+      <Label client:visible publicClientData={{ text: "empty" }} />
+    </Case>
+  </div>
+  <div class="far">
+    <Case
+      id="hidden"
+      title="Hidden fallback"
+      expect="Mounted as it scrolls into view."
+    >
+      <Label client:visible publicClientData={{ text: "hidden" }}>
+        <p slot="fallback" hidden>Loading</p>
+      </Label>
+    </Case>
+  </div>
+  <div class="far">
+    <Case
+      id="nested"
+      title="An island as the fallback"
+      expect="Mounted as it scrolls into view."
+    >
+      <Label client:visible publicClientData={{ text: "nested" }}>
+        <Label
+          slot="fallback"
+          client:media="(min-width: 99999px)"
+          publicClientData={{ text: "inner" }}
+        />
+      </Label>
+    </Case>
+  </div>
+  <div class="far">
+    <Case
+      id="margin"
+      title="rootMargin"
+      expect="Mounted 400px before it scrolls into view."
+    >
+      <Label
+        client:visible={{ rootMargin: "400px" }}
+        publicClientData={{ text: "margin" }}
+      />
+    </Case>
+  </div>
+</main>
+
+<style>
+  main {
+    display: grid;
+    gap: 16px;
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 16px;
+    font-family: system-ui, sans-serif;
+  }
+  .far {
+    padding-top: 1500px;
+  }
+</style>

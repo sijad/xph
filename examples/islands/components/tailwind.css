@@ -1,0 +1,2 @@
+/* Tailwind looks for classes in this directory: in templates and in islands. */
+@import 'tailwindcss' source(".");

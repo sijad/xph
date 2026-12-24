@@ -10,10 +10,13 @@
 		"print": "xph build && node --enable-source-maps server.ts --print"
 	},
 	"dependencies": {
+		"react": "^19.3.1",
+		"react-dom": "^19.3.1",
 		"xph": "workspace:^"
 	},
 	"devDependencies": {
 		"@types/node": "^26.6.12",
+		"@types/react": "^19.0.0",
 		"typescript": "^7.1.2"
 	}
 }

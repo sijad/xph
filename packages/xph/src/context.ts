@@ -21,11 +21,12 @@ export interface CompileContext {
 	error(message: string, start?: number, end?: number): void;
 }
 
-const dependency = (file: string) => !file.split(/[/\\]/).includes('node_modules');
+/** Whether a file is in `node_modules`. */
+export const isDependency = (file: string) => file.split(/[/\\]/).includes('node_modules');
 
 /** Record files besides the component that compiling it read; dependencies are not tracked. */
 export function addInputs(ctx: CompileContext, files: Iterable<string>) {
 	const inputs = (ctx.result.inputs ??= []);
 	for (const file of files)
-		if (file !== ctx.filename && dependency(file) && !inputs.includes(file)) inputs.push(file);
+		if (file !== ctx.filename && !isDependency(file) && !inputs.includes(file)) inputs.push(file);
 }

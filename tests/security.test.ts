@@ -126,6 +126,12 @@ it.each([
 	'<script is:inline src={props.value}></script>',
 	'<style>{props.value}</style>',
 	'{true && <img onerror={props.value}/>}',
+	'<sCRIPT>{props.value}</sCRIPT>',
+	'<sCRIPT src={props.value}></sCRIPT>',
+	'<sTYLE is:inline title={props.value}></sTYLE>',
+	'{true && <sCRIPT>{props.value}</sCRIPT>}',
+	'{true && <sTYLE>{props.value}</sTYLE>}',
+	'<svg><set attributeName="href" to="javascript:alert(1)"/></svg>',
 ])('rejects dynamic values in executable output contexts: %s', async (template) => {
 	const result = await compile(`---\ninterface Props { value: string }\n---\n${template}`);
 	expect(result.diagnostics.some((diagnostic) => diagnostic.severity === 'error')).toBe(true);

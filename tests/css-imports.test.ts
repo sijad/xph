@@ -1,4 +1,5 @@
 import { it, expect } from 'vitest';
+import { bundleCSS, joinCSS, minifyCSS } from '../packages/xph/src/bundle.js';
 import { compile, createBuilder } from './fixtures/php.js';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -128,10 +129,73 @@ it('keeps the last copy of a repeated import, and remote imports first', async (
 			{ filename: join(root, 'Page.xph') },
 		);
 		expect(compiled.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
-		expect(compiled.assets[0].content.trim()).toBe(
-			'@import "https://example.com/font.css";@media print{@layer p{.a{color:#fff}}}.a{color:red}.a,.b{color:#000}.b{color:#00f}',
-		);
+		// `a.css` only has rules that `b.css` repeats.
+		expect(compiled.assets.map((asset) => asset.content.trim())).toEqual([
+			'@media print{@layer p{.a{color:#fff}}}',
+			'@import "https://example.com/font.css";.a{color:red}.a,.b{color:#000}.b{color:#00f}',
+		]);
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}
+});
+
+it('keeps remote stylesheets that frontmatter imports, and the order of layers', async () => {
+	const root = await mkdtemp(join(tmpdir(), 'xph-css-remote-'));
+	try {
+		await writeFile(
+			join(root, 'layers.css'),
+			'@layer reset, base; @import url("https://x.test/y.css") layer(base); @layer reset { a { color: red } }',
+		);
+		await writeFile(join(root, 'first.css'), '@layer first { a { color: blue } }');
+		const css = async (...imports: string[]) => {
+			const compiled = await compile(
+				`---\n${imports.map((path) => `import '${path}';`).join('\n')}\n---\n<p>Hello</p>`,
+				{ filename: join(root, 'Page.xph') },
+			);
+			expect(compiled.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+			return compiled.assets.map((asset) => asset.content.trim());
+		};
+		expect(await css('https://x.test/z.css', '//x.test/w.css')).toEqual([
+			'@import "https://x.test/z.css";',
+			'@import "//x.test/w.css";',
+		]);
+		expect(await css('./layers.css')).toEqual([
+			'@layer reset,base;@import "https://x.test/y.css" layer(base);@layer reset{a{color:red}}',
+		]);
+		// The same in the stylesheets of a script, which are joined. No layer comes between imports,
+		// where it would end them.
+		await writeFile(
+			join(root, 'last.css'),
+			'@layer last; @import url("https://x.test/z.css"); a { color: green }',
+		);
+		await mkdir(join(root, 'src'));
+		await writeFile(
+			join(root, 'src/Page.xph'),
+			"<p>Hello</p>\n<script>\nimport '../first.css';\nimport '../layers.css';\nimport '../last.css';\n</script>",
+		);
+		const result = await createBuilder({ root })();
+		expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+		const [joined] = result.components
+			.get(join(root, 'src/Page.xph'))!
+			.assets.filter((asset) => asset.type === 'css');
+		expect(joined.content).toMatch(
+			/^@layer first,reset,base,last;@import "https:\/\/x\.test\/y\.css" layer\(base\);@import "https:\/\/x\.test\/z\.css";/,
+		);
+		expect(joined.content).toContain('@layer first{a{color:#00f}}');
+		expect(joined.content).toContain('@layer reset{a{color:red}}');
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+it('joins stylesheets without repeating their rules, also those in layers', async () => {
+	const parse = (css: string) => bundleCSS(css, tmpdir(), new Set());
+	const joined = joinCSS([
+		await parse('@layer a { p { color: red } } @layer b { p { color: blue } } i { top: 0 }'),
+		await parse('@layer a { p { color: red } } b { top: 0 } i { top: 0 }'),
+	]);
+	// `a` is still declared before `b`, which wins.
+	expect(minifyCSS(joined, 'joined.css').trim()).toBe(
+		'@layer a{p{color:red}}@layer b{p{color:#00f}}b,i{top:0}',
+	);
 });

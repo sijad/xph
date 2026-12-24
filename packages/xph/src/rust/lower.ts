@@ -1,5 +1,6 @@
 import * as ts from '../ts.js';
 import { Lowering } from '../lower.js';
+import type { PublicData } from '../public-data.js';
 import type { IR } from '../types.js';
 import { dataLiteral } from './data.js';
 import type { RustExpressions } from './expressions.js';
@@ -32,6 +33,17 @@ export class RustLowering extends Lowering {
 		if (typeof value === 'boolean') return String(value);
 		if (value === null || value === undefined) return '::xph::Undefined';
 		return dataLiteral(value);
+	}
+
+	/** Rust values hold only what their types declare. */
+	protected override publicJSON(data: PublicData): string {
+		const value = (data: PublicData): string =>
+			data.kind === 'value'
+				? `::xph::to_data(&(${this.rx.typed(data.node).code}))`
+				: `::xph::public_object([${data.entries
+						.map((entry) => `(${rustString(entry.key)}, ${value(entry.value)}, ${entry.omit})`)
+						.join(', ')}])`;
+		return `::xph::json(&${value(data)})`;
 	}
 
 	/** Rust structs already serialize in declaration order. */

@@ -1,7 +1,9 @@
 import type { JsComponent } from './js/emit.js';
+import type { Island } from './islands.js';
 import type { GoTypeDef } from './go/types.js';
 import type { TypeDef } from './rust/types.js';
 import type { TargetBackend } from './target.js';
+import type { Plugin } from 'rolldown';
 export interface Diagnostic {
 	message: string;
 	severity: 'error' | 'warning';
@@ -41,6 +43,8 @@ export interface Asset {
 	imported?: boolean;
 	/** Frontmatter CSS import: loads before the component's dependencies, as imported. */
 	leading?: boolean;
+	/** The script that loads the component's islands. */
+	islands?: boolean;
 }
 export type ScopedStyleStrategy = 'where' | 'class' | 'attribute';
 /** The language components compile to. */
@@ -82,6 +86,61 @@ export interface GoOptions {
 	 */
 	languageServer?: LanguageServerOptions;
 }
+/**
+ * A UI framework whose components can be islands, such as `react()` from `xph/react`. It is plain
+ * data: xph loads the modules it names when it builds.
+ */
+export interface Renderer {
+	/** Its name, as in `client:only="react"`. */
+	name: string;
+	/** File extensions of its components, such as `.vue`. */
+	extensions: string[];
+	/**
+	 * Only handle files matching these globs, relative to the project root, or regular expressions.
+	 * Needed when two renderers share an extension, such as React and Preact. Files outside the
+	 * project or in `node_modules` that no renderer includes match by extension.
+	 */
+	include?: string | RegExp | (string | RegExp)[];
+	/** The module that compiles its components: its default export is an `IslandCompiler`. */
+	compiler?: string;
+	/** The browser module that mounts its components: its default export is an `IslandMount`. */
+	client: string;
+	/** The browser module in development, if another. It may also export an `IslandRefresh`, as `refresh`. */
+	devClient?: string;
+	/** Passed to the compiler. */
+	options?: Record<string, unknown>;
+	/** TypeScript can read a component's props from its file, to check `publicClientData`. */
+	typed?: boolean;
+}
+export interface IslandCompilerContext {
+	/** The project root. */
+	root: string;
+	/** Compile for development, as in `xph dev`. */
+	dev: boolean;
+	options: Record<string, unknown>;
+	/** Whether the renderer handles a file. */
+	handles(file: string): boolean;
+	/** Import a package that the project installed, such as the framework's compiler. */
+	importFromProject(specifier: string): Promise<any>;
+	/** Rebuild when this file changes, in `xph dev`. Modules of the bundle need no call. */
+	watch(file: string): void;
+}
+/** Returns the Rolldown plugins that compile a framework's components. */
+export type IslandCompiler = (context: IslandCompilerContext) => Plugin[] | Promise<Plugin[]>;
+/**
+ * Renders a component in the browser, replacing the element's content, which is the island's
+ * fallback. Returns a function that unmounts it.
+ */
+export type IslandMount = (
+	element: HTMLElement,
+	Component: any,
+	props: Record<string, unknown>,
+) => (() => void) | Promise<() => void>;
+/**
+ * Updates a component on the page to its new version after an edit, and keeps its state where it
+ * can. Returns false when the island must mount again.
+ */
+export type IslandRefresh = (before: any, after: any) => boolean;
 export interface CompileOptions {
 	/** The output language. */
 	target: Target;
@@ -104,6 +163,10 @@ export interface CompileOptions {
 	recover?: boolean;
 	scopeId?: string;
 	filename?: string;
+	/** Frameworks whose components can be islands. */
+	renderers?: Renderer[];
+	/** The project root, which renderers' `include` globs are relative to. Defaults to the working directory. */
+	root?: string;
 	components?: Record<string, { id: string; props: Contract; renderless?: boolean }>;
 	assetBase?: string;
 }
@@ -126,6 +189,8 @@ export interface CompileResult {
 	virtual: { code: string; mappings: Mapping[] };
 	assets: Asset[];
 	imports: Record<string, string>;
+	/** Components of other frameworks that the template renders. */
+	islands?: Island[];
 	/** Source span of each component import statement, keyed like `imports`. */
 	importSpans?: Record<string, { start: number; end: number }>;
 	props: Contract;
@@ -186,6 +251,8 @@ export interface Config {
 	scopedStyleStrategy?: ScopedStyleStrategy;
 	/** Discover every .xph file under this directory. Defaults to src. */
 	srcDir?: string;
+	/** Frameworks whose components can be islands, such as `react()` from `xph/react`. */
+	renderers?: Renderer[];
 	outDir?: string;
 	root?: string;
 	assetBase?: string;

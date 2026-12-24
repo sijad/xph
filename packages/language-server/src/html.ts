@@ -114,12 +114,12 @@ export function htmlContext(
 	const node = html.findNodeBefore(offset);
 	if (
 		offset >= frontEnd &&
-		node.tag === 'style' &&
+		(node.tag === 'style' || node.tag === 'script') &&
 		node.startTagEnd !== undefined &&
 		offset >= node.startTagEnd &&
 		offset <= (node.endTagStart ?? node.end)
 	)
-		return { document, html, node, tag: 'style', expression: false, embedded: 'style' as const };
+		return { document, html, node, tag: node.tag, expression: false, embedded: node.tag };
 	// A bare '<' is already a tag completion context, before a name exists.
 	const tag = /^<([\w.:-]*)/.exec(source.slice(node.start))?.[1];
 	if (offset < frontEnd || tag === undefined || offset > (node.startTagEnd ?? node.end)) return;

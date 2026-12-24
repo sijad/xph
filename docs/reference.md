@@ -5,11 +5,6 @@
 ### Frontmatter
 
 Put imports, types, constants, and helper functions between `---` fences.
-Frontmatter that only holds component, SVG (`import Icon from './icon.svg'`), and
-stylesheet imports, type imports, `interface` and `type` declarations, and `const`
-declarations of literal data is read, never run. Literal data means strings, numbers,
-booleans, `null`, and arrays or plain objects of them; `+` concatenation, `as const`,
-`satisfies T`, and references to earlier constants are allowed.
 
 ```astro
 ---
@@ -23,10 +18,10 @@ const links = [{ href: '/', label: 'Home' }];
 
 ### Build-time code
 
-Frontmatter with anything else, such as value imports from `.ts`, `.js` or packages, functions, computed
-constants, expression statements, `if`, `for`, `for…of` and `while`, runs during
-compilation in Node. Helper calls in templates also run at build time when all arguments
-are build-time values. Their results, and constants the template reads, must be
+Frontmatter runs during compilation in Node. It can import `.ts` and `.js` files
+and packages, and use `const`, functions, `if`, `for`, `for…of` and `while`.
+Helper calls in templates also run at build time, so they cannot take `props` or
+`server` values. Their results, and constants the template reads, must be
 serializable.
 
 ```astro
@@ -46,8 +41,7 @@ function upper(value: string) {
 Declare inputs with `Props` and read them through `props`.
 Contracts support primitives, arrays, records, aliases, and unions, including
 imported and generic types that resolve to supported shapes. Types are checked
-at build time. The Rust and Go targets generate typed props from them; the PHP and
-JavaScript targets do not validate values when rendering.
+at build time; the PHP and JavaScript targets do not validate values when rendering.
 
 ```astro
 ---
@@ -84,9 +78,8 @@ export interface Server {
 ### Server methods
 
 Declare top-level methods or function properties on `Server`, and return a function
-for each. Calls run when the expression renders. Parameters and return values need
-explicit types in the contract; optional/rest parameters and nested methods are
-unsupported.
+for each. Parameters and return values need explicit types in the contract;
+optional/rest parameters and nested methods are unsupported.
 
 ```astro js
 ---
@@ -374,9 +367,7 @@ const Tag = 'section';
 
 ### Components
 
-Import a `.xph` component with a default binding and pass its
-declared props. Imports must stay inside your project; circular component
-imports are rejected.
+Import a `.xph` component with a default binding and pass its declared props.
 
 ```astro
 ---
@@ -388,8 +379,7 @@ import Card from './Card.xph';
 
 ### Recursive components
 
-Use `<xph.self>` to render the current component without an
-import. Props are checked against its `Props` interface. Add a
+Use `<xph.self>` to render the current component without an import. Add a
 condition that stops recursion.
 
 ```astro
@@ -439,8 +429,7 @@ an imported component. Multiple children with the same name render in order.
 
 `xph.slots.render(name, args?)` renders a slot to an HTML string at
 request time. Missing slots return an empty string. Interpolation escapes
-the result; use `set:html` to insert its markup. Each call renders
-the slot again.
+the result; use `set:html` to insert its markup.
 
 ```astro
 <div set:html={xph.slots.render('default')} />
@@ -535,8 +524,9 @@ target the root. SVG files are inlined as they are, so use only trusted ones.
 `<style>` scopes selectors and keyframe names to the component.
 `is:global` disables scoping for the entire style block. Use `:global(...)`
 to leave only part of a selector unscoped: `article :global(h1)` scopes
-`article` while allowing it to target any descendant `h1`. CSS is bundled into
-external assets; your target's renderer writes the tags that include them.
+`article` while allowing it to target any descendant `h1`. Styles and browser
+scripts are bundled into external assets; your target's renderer writes the tags
+that include them.
 
 ```astro
 ---
@@ -559,8 +549,7 @@ To let a parent's scoped styles match an element in a child component, spread
 ### PostCSS
 
 xph uses your project's PostCSS configuration, such as `postcss.config.mjs` or the
-`postcss` field in `package.json`, searching from the component's directory upwards.
-Install the plugins you use in your project:
+`postcss` field in `package.json`. Install the plugins you use in your project:
 
 ```js
 // postcss.config.cjs
@@ -569,9 +558,20 @@ module.exports = {
 };
 ```
 
-Plugins run before scoping and minification, and skip `<style is:inline>`.
-TypeScript and YAML configurations need the loaders that `postcss-load-config`
-supports.
+The plugins also run on the CSS of islands and on imported CSS, each file by itself.
+
+### Tailwind CSS
+
+Install `tailwindcss` and `@tailwindcss/postcss`, add `'@tailwindcss/postcss': {}` to the
+PostCSS plugins, and import a stylesheet with `@import "tailwindcss";` in your layout.
+Classes work in templates and in islands. To use `@apply` in another stylesheet, a
+`<style>` or an island's CSS, add `@reference`:
+
+```css
+/* Card.vue's <style>, or a file that Card.tsx imports */
+@reference "../tailwind.css";
+.card { @apply rounded-md p-4; }
+```
 
 ### CSS scoping strategies
 
@@ -591,8 +591,7 @@ export default {
 ### Browser scripts & events
 
 Plain scripts run in the browser and support TypeScript and imports. Use event
-listeners instead of HTML event-handler attributes. Scripts are bundled into
-external assets, which your target's renderer includes.
+listeners instead of HTML event-handler attributes.
 
 ```astro
 <button id="save">Save</button>
@@ -606,9 +605,8 @@ external assets, which your target's renderer includes.
 ### Inline scripts & styles
 
 Add `is:inline` to render a script or style in place. Content and
-static attributes stay as written: inline assets skip bundling, type checking,
-CSS scoping, and deduplication. Use plain JavaScript; dynamic attributes are
-unsupported.
+static attributes stay as written: inline assets skip bundling, CSS scoping, and
+deduplication. Use plain JavaScript; dynamic attributes are unsupported.
 
 ```astro
 <script is:inline>
@@ -634,6 +632,124 @@ from the DOM. Runtime interpolation inside scripts and styles is unsupported.
 	const el = document.querySelector<HTMLElement>('#greeting');
 	if (el) el.textContent = 'Hello, ' + el.dataset.name;
 </script>
+```
+
+## Islands
+
+### Adding a framework
+
+A React, Preact, Vue or Svelte component in a template is an island: the server
+sends its data, and the browser loads and renders it. Install the framework and
+add its renderer: `xph/react`, `xph/preact`, `xph/vue` or `xph/svelte`.
+
+`.vue` and `.svelte` files support plain CSS, without Sass or CSS Modules.
+
+If islands import `.css` files, add `"xph/client"` to `types` in `tsconfig.json`, so
+that TypeScript accepts them.
+
+```ts
+// xph.config.ts
+import react from 'xph/react';
+import vue from 'xph/vue';
+
+export default {
+	target: 'js',
+	renderers: [react(), vue()],
+};
+```
+
+### Using an island
+
+The `fallback` slot shows until the island renders. Islands have no HTML from the
+server, so keep content that search engines need in the template.
+
+```astro
+---
+import Counter from './Counter.tsx';
+export interface Props { count: number }
+---
+<Counter client:visible publicClientData={{ count: props.count }}>
+	<p slot="fallback">Loading…</p>
+</Counter>
+```
+
+### Island data
+
+`publicClientData` holds the component's props, as JSON data. **Everyone who can
+open the page can read this data.** Only fields that the TypeScript type declares
+are sent. A type such as `Record<string, string>` declares every key, so all of
+them are sent.
+
+```astro
+---
+import Profile from './Profile.vue';
+export interface Props { user: { name: string } }
+---
+<Profile publicClientData={{ user: props.user, tags: [] }} />
+```
+
+### When an island loads
+
+An island loads right away, unless a directive says to wait: until the browser is
+idle, until the island scrolls into view, or until a media query matches.
+`timeout` limits the wait in milliseconds, and `rootMargin` starts loading before
+the island is visible.
+
+To handle islands that fail to load, listen for `xph:island-error` on the
+document. The error is in `event.detail.error`.
+
+```astro
+---
+import Chart from './Chart.tsx';
+---
+<Chart />
+<Chart client:idle />
+<Chart client:idle={{ timeout: 500 }} />
+<Chart client:visible />
+<Chart client:visible={{ rootMargin: '200px' }} />
+<Chart client:media="(min-width: 50em)" />
+```
+
+### Editing islands
+
+`xph dev` updates an edited island without reloading the page. React and Preact
+components and Vue templates keep their state. Svelte components and edited Vue
+scripts start over.
+
+It uses the development builds of frameworks, so run `xph build` before you deploy.
+
+```sh
+npx xph dev
+```
+
+### React and Preact together
+
+React and Preact share file extensions. To use both, say which files each handles.
+
+```ts
+// xph.config.ts
+import preact from 'xph/preact';
+import react from 'xph/react';
+
+export default {
+	target: 'js',
+	renderers: [react({ include: '**/react/*' }), preact({ include: '**/preact/*' })],
+};
+```
+
+### Setting up Vue apps
+
+`vue({ appEntrypoint: 'src/app.ts' })` names a module that sets up each island's
+Vue app, such as to install plugins.
+
+```ts
+// src/app.ts
+import type { App } from 'vue';
+import { createPinia } from 'pinia';
+
+export default (app: App) => {
+	app.use(createPinia());
+};
 ```
 
 ## Differences from Astro
@@ -704,9 +820,10 @@ export interface Server {
 
 ### Browser behavior
 
-Components render on the server only. There are no `client:*` directives,
-islands, `define:vars`, or React, Vue, and Svelte components. Write browser
-code in a plain `<script>` and pass it data through `data-*` attributes.
+`.xph` components render on the server only. Write their browser code in a plain
+`<script>` and pass it data through `data-*` attributes; there is no
+`define:vars`. React, Vue and Svelte components are [islands](#islands), which
+render only in the browser and take their props through `publicClientData`.
 
 ```astro
 <button data-count={3}>Count</button>

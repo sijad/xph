@@ -1,0 +1,49 @@
+---
+export interface Props {
+  id: string;
+  title: string;
+  /** What someone looking at the page should see. */
+  expect: string;
+}
+---
+
+<article class="case" id={props.id} data-case>
+  <header>
+    <h3>{props.title}</h3>
+    <span class="status" data-status>waiting</span>
+  </header>
+  <p>{props.expect}</p>
+  <div class="island"><slot /></div>
+</article>
+
+<style>
+  .case {
+    border: 1px solid #ccc;
+    border-radius: 8px;
+    padding: 16px;
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  h3 {
+    margin: 0;
+  }
+  .status {
+    background: #eee;
+    border-radius: 4px;
+    padding: 2px 8px;
+  }
+  .status:global([data-status="mounted"]) {
+    background: #c9f2d5;
+  }
+  .status:global([data-status="failed"]) {
+    background: #fbd0d0;
+  }
+</style>
+
+<script>
+  import { trackCases } from "./status.ts";
+  trackCases();
+</script>

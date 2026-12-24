@@ -1,0 +1,852 @@
+import { afterAll, describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { LanguageServer } from '../packages/language-server/src/index.js';
+import {
+	build,
+	createBuilder,
+	renderComponent,
+	updateOf,
+	type Config,
+} from '../packages/xph/src/index.js';
+import preact from '../packages/xph-islands/src/preact.js';
+import react from '../packages/xph-islands/src/react.js';
+import svelte from '../packages/xph-islands/src/svelte.js';
+import vue from '../packages/xph-islands/src/vue.js';
+
+const roots: string[] = [];
+afterAll(() => Promise.all(roots.map((root) => rm(root, { recursive: true, force: true }))));
+
+/** A project that can import the frameworks this repository installs. */
+async function project(files: Record<string, string>) {
+	const root = await realpath(await mkdtemp(join(tmpdir(), 'xph-islands-')));
+	roots.push(root);
+	await symlink(resolve('node_modules'), join(root, 'node_modules'), 'junction');
+	for (const [file, content] of Object.entries({
+		'package.json': '{"type":"module"}',
+		...files,
+	})) {
+		await mkdir(dirname(join(root, file)), { recursive: true });
+		await writeFile(join(root, file), content);
+	}
+	return root;
+}
+const errors = (result: { diagnostics: { severity: string; message: string }[] }) =>
+	result.diagnostics.filter((d) => d.severity === 'error').map((d) => d.message);
+
+const Counter = `import { useState } from 'react';
+export default function Counter({ count }: { count: number }) {
+	const [n, set] = useState(count);
+	return <button className="react" onClick={() => set(n + 1)}>{n}</button>;
+}`;
+
+/** The error messages of a template that can use `Counter` (React) and `Clock` (Vue). */
+async function messages(template: string, config: Partial<Config> = {}, props = '') {
+	const root = await project({
+		'src/Counter.tsx': Counter,
+		'src/Clock.vue': '<template><i>clock</i></template>',
+		'src/Page.xph': `---\nimport Counter from './Counter.tsx';\nimport Clock from './Clock.vue';\nexport interface Props { count: number; ${props} }\n---\n<Clock />\n${template}`,
+	});
+	return errors(await build({ target: 'js', root, renderers: [react(), vue()], ...config }));
+}
+
+describe('islands in the browser', () => {
+	const files = {
+		'src/react/Counter.tsx': `import './counter.css';\n${Counter}`,
+		'src/react/counter.css': '.react { color: red; }',
+		'src/Tiny.tsx': `import { useState } from 'preact/hooks';
+export const Tiny = ({ n }: { n: number }) => { const [v, set] = useState(n); return <em class="preact" onClick={() => set(v + 1)}>{v}</em>; };`,
+		'src/Clock.vue': `<script setup lang="ts">
+import { inject, ref } from 'vue';
+const props = defineProps<{ start: number }>();
+const n = ref(props.start);
+const unit = inject('unit');
+</script>
+<template><b class="vue" @click="n++">{{ n }}{{ unit }}</b></template>
+<style scoped>.vue { color: green; }</style>`,
+		'src/Plain.vue': '<template><i class="plain">plain</i></template>',
+		'src/app.ts':
+			"import type { App } from 'vue';\nexport default (app: App) => { app.provide('unit', 's'); };",
+		'src/Meter.svelte': `<script lang="ts">let { value }: { value: number } = $props(); let n = $state(value);</script>
+<u class="svelte" onclick={() => n++}>{n}</u>
+<style>.svelte { color: blue; }</style>`,
+		'src/Page.xph': `---
+import Counter from './react/Counter.tsx';
+import { Tiny } from './Tiny.tsx';
+import Clock from './Clock.vue';
+import Plain from './Plain.vue';
+import Meter from './Meter.svelte';
+export interface Props { count: number }
+---
+<Counter client:visible publicClientData={{ count: props.count }}><p slot="fallback">Loading</p></Counter>
+<Tiny client:load publicClientData={{ n: props.count }} />
+<Clock client:idle publicClientData={{ start: props.count }} />
+<Plain client:only="vue" />
+<Meter client:media="(min-width: 1px)" publicClientData={{ value: props.count }} />
+`,
+	};
+	const renderers = [
+		react({ include: '**/react/*' }),
+		preact({ include: 'src/*.tsx' }),
+		vue({ appEntrypoint: 'src/app.ts' }),
+		svelte(),
+	];
+
+	it('mounts, updates and unmounts every framework', async () => {
+		const root = await project(files);
+		const result = await build({ target: 'js', root, renderers });
+		expect(errors(result)).toEqual([]);
+		const assets = result.manifest.Page.assets;
+		const css = await readFile(
+			join(result.outDir, assets.find((a) => a.type === 'css')!.url),
+			'utf8',
+		);
+		expect(css).toMatch(/\.react\{color:red\}/);
+		expect(css).toMatch(/\.vue\[data-v-\w+\]\{color:green\}/);
+		expect(css).toMatch(/\.svelte\.svelte-\w+\{color:#00f\}/);
+
+		const { html } = await renderComponent({ target: 'js', root, renderers }, 'Page', {
+			props: { count: 7 },
+		});
+		expect(html).toContain('<p>Loading</p>');
+		// A real page loads the script; this one runs in Node with a DOM.
+		await writeFile(
+			join(root, 'page.mjs'),
+			`import { Window } from ${JSON.stringify(pathToFileURL(resolve('node_modules/happy-dom/lib/index.js')).href)};
+const window = new Window({ url: 'http://localhost/' });
+let see;
+const media = { matches: false, addEventListener: (_, run) => { media.change = run; }, removeEventListener() {} };
+Object.assign(window, {
+	matchMedia: () => media,
+	IntersectionObserver: class { constructor(run) { see = () => run([{ isIntersecting: true }]); } observe() {} disconnect() {} },
+});
+for (const name of Object.getOwnPropertyNames(window))
+	if (!(name in globalThis)) Object.defineProperty(globalThis, name, { value: window[name], configurable: true, writable: true });
+Object.assign(globalThis, { window, document: window.document, Event: window.Event, CustomEvent: window.CustomEvent, matchMedia: window.matchMedia, IntersectionObserver: window.IntersectionObserver });
+Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true });
+document.body.innerHTML = ${JSON.stringify(html)};
+const text = () => [...document.querySelectorAll('xph-island')].map((island) => island.textContent.trim());
+const until = async (done) => { for (let i = 0; i < 500 && !done(); i++) await new Promise((r) => setTimeout(r, 10)); };
+await import(${JSON.stringify(pathToFileURL(join(result.outDir, assets.find((a) => a.type === 'js')!.url)).href)});
+await until(() => text()[1] && text()[2] && text()[3]);
+const log = [text()];
+see(); media.change();
+await until(() => text()[0] === '7' && text()[4]);
+log.push(text());
+for (const name of ['react', 'preact', 'vue', 'svelte'])
+	document.querySelector('.' + name).dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+await until(() => text().filter((t) => t.startsWith('8')).length === 4);
+log.push(text());
+const islands = [...document.querySelectorAll('xph-island')];
+document.body.append(islands[0]);
+await new Promise((r) => setTimeout(r, 20));
+log.push(islands[0].textContent);
+for (const island of islands) island.remove();
+await until(() => islands.every((island) => !island.textContent));
+log.push(islands.map((island) => island.textContent));
+console.log(JSON.stringify(log));
+process.exit();`,
+		);
+		const output = execFileSync(process.execPath, ['page.mjs'], { cwd: root, encoding: 'utf8' });
+		expect(JSON.parse(output.trim().split('\n').at(-1)!)).toEqual([
+			['Loading', '7', '7s', 'plain', ''],
+			['7', '7', '7s', 'plain', '7'],
+			['8', '8', '8s', 'plain', '8'],
+			// Moving it kept its state.
+			'8',
+			['', '', '', '', ''],
+		]);
+	}, 60_000);
+
+	it('writes the same files again, and watches what islands are made of', async () => {
+		const root = await project(files);
+		const first = await build({ target: 'php', root, renderers }, { check: false });
+		const second = await build({ target: 'php', root, renderers }, { check: false });
+		expect(errors(first)).toEqual([]);
+		expect(second.build).toBe(first.build);
+		for (const file of [
+			'Clock.vue',
+			'Meter.svelte',
+			'react/Counter.tsx',
+			'react/counter.css',
+			'app.ts',
+		])
+			expect(first.inputs).toContain(join(root, 'src', file));
+		expect(first.inputs.filter((file) => file.includes('?'))).toEqual([]);
+	}, 60_000);
+});
+
+it('sends only declared data', async () => {
+	const root = await project({
+		'src/Clock.vue': '<template><i>clock</i></template>',
+		'src/Page.xph': `---
+import Clock from './Clock.vue';
+type Item = { a: string } | { b: string; c?: { d: number } };
+type Overlap = { a?: string; b: string } | { b: string; c: string } | { b: string; e: { f?: number } } | { b: string; e: { g: number } };
+export interface Props { user: { name: string }; items: Item[]; overlaps?: Overlap[] }
+---
+<Clock publicClientData={{ user: props.user, items: props.items, overlaps: props.overlaps }} />`,
+	});
+	const config = { root, renderers: [vue()] };
+	const js = await build({ ...config, target: 'js', outDir: 'js' });
+	const php = await build({ ...config, target: 'php', outDir: 'php' });
+	expect([...errors(js), ...errors(php)]).toEqual([]);
+	const run = (props: unknown) => {
+		const options = { cwd: root, input: JSON.stringify(props), encoding: 'utf8' as const };
+		const module = `let text = ''; for await (const part of process.stdin) text += part;
+const { default: page } = await import('./js/components/Page.js');
+try { console.log(await page.render(JSON.parse(text))); } catch (e) { while (e.cause) e = e.cause; console.log('error ' + e.message); }`;
+		const script = `require 'php/xph.php'; try { echo \\Xph\\render('Page', json_decode(stream_get_contents(STDIN), true)); } catch (\\Throwable $e) { while ($e->getPrevious()) $e = $e->getPrevious(); echo 'error ' . $e->getMessage(); }`;
+		return [
+			execFileSync(process.execPath, ['--input-type=module', '-e', module], options).trim(),
+			execFileSync('php', ['-r', script], options).trim(),
+		];
+	};
+	const secret = 'SECRET';
+	const [first, second] = run({
+		user: { name: 'Ann', secret },
+		items: [
+			{ a: 'A', secret },
+			{ b: 'B', c: { d: 1, secret }, secret },
+		],
+	});
+	expect(first).toContain(
+		'props="{&quot;user&quot;:{&quot;name&quot;:&quot;Ann&quot;},&quot;items&quot;:[{&quot;a&quot;:&quot;A&quot;},{&quot;b&quot;:&quot;B&quot;,&quot;c&quot;:{&quot;d&quot;:1}}]}"',
+	);
+	expect(second).toBe(first);
+	// Of alternatives that all fit, the one that declares the most.
+	const overlaps = [
+		{ b: 'B', c: 'C' },
+		{ a: 'A', b: 'B' },
+		{ b: 'B', e: { g: 1 } },
+		{ b: 'B', e: { f: 1 } },
+	];
+	for (const output of run({
+		user: { name: 'Ann' },
+		items: [],
+		overlaps: overlaps.map((item) => ({ ...item, secret })),
+	}))
+		expect(output).toContain(
+			`&quot;overlaps&quot;:${JSON.stringify(overlaps).replaceAll('"', '&quot;')}}`,
+		);
+	// Data that no declared alternative describes is an error, not a guess.
+	for (const output of run({ user: { name: 'Ann' }, items: [{ secret }] })) {
+		expect(output).toMatch(/^error /);
+		expect(output).not.toContain(secret);
+	}
+}, 30_000);
+
+describe('island errors', () => {
+	it.each([
+		['valid', '<Counter publicClientData={{ count: props.count }} />', []],
+		[
+			'an ordinary attribute',
+			'<Counter publicClientData={{ count: 1 }} count={1} />',
+			['Islands take their props from publicClientData, not from count.'],
+		],
+		[
+			'a spread',
+			'<Counter publicClientData={{ count: 1 }} {...props} />',
+			['Islands take their props from publicClientData, not from a spread.'],
+		],
+		[
+			'an unknown directive',
+			'<Counter client:soon publicClientData={{ count: 1 }} />',
+			['Unknown island directive client:soon.'],
+		],
+		[
+			'two directives',
+			'<Counter client:load client:idle publicClientData={{ count: 1 }} />',
+			['An island has one client directive, not also client:idle.'],
+		],
+		[
+			'options that are not constant',
+			'<Clock client:idle={{ timeout: props.count }} />',
+			['client:idle requires a constant value.'],
+		],
+		['no media query', '<Clock client:media />', ['client:media requires a media query.']],
+		[
+			'another renderer',
+			'<Clock client:only="react" />',
+			['Clock is handled by the vue renderer.'],
+		],
+		[
+			'children',
+			'<Clock>text</Clock>',
+			['An island can only contain a fallback, marked with slot="fallback".'],
+		],
+	])('reports %s', async (_, template, expected) => {
+		expect(await messages(template)).toEqual(expected);
+	});
+
+	it('checks data against the props of React components', async () => {
+		expect((await messages('<Counter publicClientData={{ count: "1" }} />')).join()).toContain(
+			"Type 'string' is not assignable to type 'number'",
+		);
+		expect((await messages('<Counter />')).join()).toContain('publicClientData');
+		expect(
+			(await messages('<Counter publicClientData={{ count: 1, other: 2 }} />')).join(),
+		).toContain("'other' does not exist");
+	});
+
+	it('rejects data that JSON cannot hold or whose type says nothing', async () => {
+		const of = (value: string, props: string) =>
+			messages(`<Clock publicClientData={{ value: ${value} }} />`, {}, props);
+		expect(await of('props.any', 'any: any')).toContain(
+			'Data for an island needs a declared type, not `any` or `unknown`.',
+		);
+		expect(await messages('<Clock publicClientData={props.count} />')).toContain(
+			'publicClientData requires an object.',
+		);
+		expect(await of('<b>x</b>', '')).toEqual(['Islands cannot receive markup.']);
+		expect((await of('props.on', 'on: () => void')).join()).toMatch(/function|\(\) => void/);
+	});
+
+	it('explains how to add a renderer', async () => {
+		const root = await project({
+			'src/Clock.vue': '<template><i>clock</i></template>',
+			'src/Page.xph': "---\nimport Clock from './Clock.vue';\n---\n<Clock />",
+		});
+		const { diagnostics } = await build({ target: 'js', root });
+		expect(diagnostics[0]).toMatchObject({
+			message: 'No renderer handles ./Clock.vue.',
+			code: 'island-renderer',
+			hint: expect.stringContaining("import vue from 'xph/vue'"),
+		});
+		expect(await messages('', { renderers: [react(), preact(), vue()] })).toEqual([]);
+		expect(
+			await messages('<Counter publicClientData={{ count: 1 }} />', {
+				renderers: [react(), preact(), vue()],
+			}),
+		).toContain('Several renderers handle ./Counter.tsx: react, preact. Give each an `include`.');
+	});
+
+	it('are the same in the editor', async () => {
+		const root = await project({ 'src/Counter.tsx': Counter });
+		const sent: any[] = [];
+		const server = new LanguageServer((message) => sent.push(message), {
+			target: 'js',
+			root,
+			renderers: [react()],
+		} as Config);
+		const published = async (name: string, text: string) => {
+			const uri = pathToFileURL(join(root, 'src', name)).href;
+			await server.handle({
+				method: 'textDocument/didOpen',
+				params: { textDocument: { uri, version: 1, text } },
+			});
+			for (let i = 0; i < 1000; i++) {
+				const found = sent.find((m) => m.params?.uri === uri && m.params.diagnostics);
+				if (found) return found.params.diagnostics.map((d: any) => d.message);
+				await new Promise((r) => setTimeout(r, 20));
+			}
+		};
+		const page = (data: string) =>
+			`---\nimport Counter from './Counter.tsx';\n---\n<Counter client:idle publicClientData={${data}}><p slot="fallback">Hi</p></Counter>`;
+		expect(await published('A.xph', page('{ count: 1 }'))).toEqual([]);
+		expect((await published('B.xph', page('{ count: "1" }'))).join()).toContain("'string'");
+	}, 30_000);
+});
+
+it('goes to the definition of islands, their imports and their data', async () => {
+	const files: Record<string, string> = {
+		'src/types.ts': 'export interface Props { count: number; user?: { name: string } }',
+		'src/Counter.tsx': `import type { Props } from './types.ts';
+export const Other = ({ count }: Props) => <i>{count}</i>;
+export default function Counter({ count }: Props) { return <b>{count}</b>; }`,
+		'src/helper.tsx': "export const helper = () => 'text';",
+		'src/Clock.vue': '<template><i>clock</i></template>',
+		'src/Lonely.tsx': 'export default () => <i>unused</i>;',
+	};
+	const root = await project(files);
+	const text = `---
+import Counter, { Other as Renamed } from './Counter.tsx';
+import Clock from './Clock.vue';
+import Lonely from './Lonely.tsx';
+import Missing from './Missing.vue';
+import { helper } from './helper.tsx';
+---
+<Counter client:load publicClientData={{ count: 1, user: { name: 'Ann' } }}><p slot="fallback">x</p></Counter>
+{props && <Renamed publicClientData={{ count: 2 }} />}
+<Clock publicClientData={{ start: 1 }}></Clock>
+<p>{helper()}</p>`;
+	const server = new LanguageServer(() => {}, {
+		target: 'js',
+		root,
+		renderers: [react(), vue()],
+	} as Config);
+	const uri = pathToFileURL(join(root, 'src/Page.xph')).href;
+	server.documents.set(uri, { text, version: 1 });
+	/** The file and text that the definition of `marker`, at its `|`, leads to. */
+	const definition = async (marker: string) => {
+		const at = text.indexOf(marker.replace('|', ''));
+		expect(at, marker).toBeGreaterThan(-1);
+		const before = text.slice(0, at + marker.indexOf('|')).split('\n');
+		const found: any = await server.query('textDocument/definition', {
+			textDocument: { uri },
+			position: { line: before.length - 1, character: before.at(-1)!.length },
+		});
+		return (
+			found &&
+			[found].flat().map(({ uri, range }: any) => {
+				const file = relative(root, fileURLToPath(uri)).replaceAll('\\', '/');
+				const line = (files[file] ?? text).split('\n')[range.start.line];
+				return `${file}:${range.start.line}:${line.slice(range.start.character, range.end.character)}`;
+			})
+		);
+	};
+	try {
+		for (const [marker, expected] of [
+			['<Coun|ter', 'src/Counter.tsx:2:Counter'],
+			['</Coun|ter', 'src/Counter.tsx:2:Counter'],
+			['import Coun|ter', 'src/Counter.tsx:2:Counter'],
+			["'./Coun|ter", 'src/Counter.tsx:0:'],
+			['Other as Ren|amed', 'src/Counter.tsx:1:Other'],
+			['<Ren|amed', 'src/Counter.tsx:1:Other'],
+			['<Clo|ck', 'src/Clock.vue:0:'],
+			['</Clo|ck', 'src/Clock.vue:0:'],
+			['import Clo|ck', 'src/Clock.vue:0:'],
+			['import Lon|ely', 'src/Lonely.tsx:0:'],
+			['co|unt: 1', 'src/types.ts:0:count'],
+			['co|unt: 2', 'src/types.ts:0:count'],
+			['na|me:', 'src/types.ts:0:name'],
+			['{hel|per()', 'src/helper.tsx:0:helper'],
+			['import { hel|per', 'src/helper.tsx:0:helper'],
+		])
+			expect(await definition(marker), marker).toEqual([expected]);
+		expect(await definition('import Miss|ing')).toBeNull();
+		expect(await definition('client:lo|ad')).toBeNull();
+		// Also in a file that is open, but not saved.
+		const counter = pathToFileURL(join(root, 'src/Counter.tsx')).href;
+		files['src/Counter.tsx'] = `\n\n${files['src/Counter.tsx']}`;
+		server.documents.set(counter, { text: files['src/Counter.tsx'], version: 2 });
+		expect(await definition('<Coun|ter')).toEqual(['src/Counter.tsx:4:Counter']);
+	} finally {
+		await server.handle({ id: 1, method: 'shutdown', params: {} });
+	}
+}, 30_000);
+
+describe('island files', () => {
+	const page = (imports: string, template: string) => `---\n${imports}\n---\n${template}`;
+	const scripts = (result: Awaited<ReturnType<typeof build>>) =>
+		[...result.components.values()]
+			.flatMap((component) => component.assets)
+			.map((asset) => asset.content)
+			.join('\n');
+
+	it('ignores a component whose tag is not written yet', async () => {
+		const root = await project({
+			'src/Clock.vue': '<template><i>clock</i></template>',
+			'src/Counter.tsx': `import './counter.css';\n${Counter}`,
+			'src/counter.css': '.react { color: red; }',
+			'src/Meter.svelte': '<u>meter</u>',
+			'src/Page.xph': page(
+				"import Clock from './Clock.vue';\nimport Counter from './Counter.tsx';\nimport Meter from './Meter.svelte';",
+				'<p title="Counter">Clock {"x"}</p><Meter />',
+			),
+		});
+		const renderers = [react(), vue(), svelte()];
+		expect(errors(await build({ target: 'js', root, renderers }))).toEqual([]);
+	});
+
+	it('still runs helpers from a file with a component extension', async () => {
+		const root = await project({
+			'src/util.tsx':
+				"export const shout = (text: string) => text.toUpperCase();\nexport const attributes = { title: 'spread' };",
+			'src/Page.xph': page("import { shout } from './util.tsx';", "<p>{shout('hi')}</p>"),
+			'src/Spread.xph': page("import { attributes } from './util.tsx';", '<p {...attributes} />'),
+		});
+		const config = { target: 'js' as const, root, renderers: [react()] };
+		expect((await renderComponent(config, 'Page', { props: {} })).html).toContain('HI');
+		expect((await renderComponent(config, 'Spread', { props: {} })).html).toContain('spread');
+	});
+
+	it('uses `include` for the files of the project only, also through a symlink', async () => {
+		const root = await project({
+			'app/package.json': '{"type":"module"}',
+			'app/node_modules/some-lib/package.json': '{"name":"some-lib","type":"module"}',
+			'app/node_modules/some-lib/Lib.vue': '<template><i>from a package</i></template>',
+			'app/src/Clock.vue':
+				'<script setup>import Lib from \'some-lib/Lib.vue\';</script><template><Lib class="clock" /></template><style scoped>.clock { color: red; }</style>',
+			'app/src/Page.xph': page(
+				"import Lib from 'some-lib/Lib.vue';\nimport Clock from './Clock.vue';",
+				'<Lib /><Clock />',
+			),
+		});
+		await symlink(resolve('node_modules/vue'), join(root, 'app/node_modules/vue'), 'junction');
+		await symlink(join(root, 'app'), join(root, 'link'), 'junction');
+		const of = (name: string) =>
+			build({
+				target: 'js',
+				root: join(root, name),
+				renderers: [vue({ include: 'src/**' })],
+			});
+		const direct = await of('app');
+		expect(errors(direct)).toEqual([]);
+		expect(scripts(direct)).toContain('from a package');
+		const linked = await of('link');
+		expect(errors(linked)).toEqual([]);
+		expect(linked.build).toBe(direct.build);
+	});
+
+	const typed = `export interface TProps { count: number }
+export const title = 'title';
+export const A = () => <i>a</i>;
+export default function T({ count }: TProps) { return <b>{count}</b>; }`;
+	it.each([
+		['with a type', "import T, { TProps } from './T.tsx';\nconst d: TProps = { count: 1 };"],
+		[
+			'with an inline type',
+			"import T, { type TProps } from './T.tsx';\nconst d: TProps = { count: 1 };",
+		],
+		[
+			'with a renamed type',
+			"import T, { TProps as P } from './T.tsx';\nconst d: P = { count: 1 };",
+		],
+		['with a namespace', "import T, * as N from './T.tsx';\nconst d: N.TProps = { count: 1 };"],
+	])('imports an island %s', async (_, imports) => {
+		const root = await project({
+			'src/T.tsx': typed,
+			'src/Page.xph': page(imports, '<T publicClientData={d} />'),
+		});
+		const of = () => build({ target: 'js', root, renderers: [react()] });
+		expect(errors(await of())).toEqual([]);
+		await writeFile(
+			join(root, 'src/Page.xph'),
+			page(imports.replace('count: 1', "count: '1'"), '<T publicClientData={d} />'),
+		);
+		expect(errors(await of()).join()).toContain("Type 'string' is not assignable");
+	});
+
+	it('reports a type that an island does not export where it is imported', async () => {
+		const source = page(
+			"import T, { type Missing } from './T.tsx';\nconst d: Missing = { count: 1 };",
+			'<T publicClientData={{ count: 1 }} />',
+		);
+		const root = await project({ 'src/T.tsx': typed, 'src/Page.xph': source });
+		const { diagnostics } = await build({ target: 'js', root, renderers: [react()] });
+		const found = diagnostics.find((d) => d.message.includes('no exported member'))!;
+		expect(source.slice(found.start, found.end)).toBe('Missing');
+	});
+
+	it('tells the use of an imported value from a property of the same name', async () => {
+		const of = async (frontmatter: string, template: string) => {
+			const root = await project({
+				'src/T.tsx': typed,
+				'src/Page.xph': page(`import { A, title } from './T.tsx';\n${frontmatter}`, template),
+			});
+			return errors(await build({ target: 'js', root, renderers: [react()] }));
+		};
+		expect(await of("const meta = { title: 'x' };", '<A /><p>{meta.title}</p>')).toEqual([]);
+		expect(await of('', "<A /><p style={{ color: 'red', title: 'x' }} />")).not.toContain(
+			'Import islands separately from values that the frontmatter uses.',
+		);
+		for (const [frontmatter, template] of [
+			['const meta = { title };', '<A /><p>{meta.title}</p>'],
+			['const meta = { a: title };', '<A /><p>{meta.a}</p>'],
+			['', '<A /><p>{title}</p>'],
+			['', "<A /><p>{1 > 0 ? title : 'b'}</p>"],
+		])
+			expect(await of(frontmatter, template)).toContain(
+				'Import islands separately from values that the frontmatter uses.',
+			);
+	});
+
+	it('tells a package from a folder of the same name', async () => {
+		const root = await project({
+			'app/package.json': '{"type":"module"}',
+			'app/node_modules/ui/package.json': '{"name":"ui"}',
+			'app/node_modules/ui/Button.vue': '<template><i>from a package</i></template>',
+			'app/src/ui/Button.vue': '<template><i>from the project</i></template>',
+			'app/src/Page.xph': page(
+				"import Own from './ui/Button.vue';\nimport Other from 'ui/Button.vue';",
+				'<Own /><Other />',
+			),
+		});
+		await symlink(resolve('node_modules/vue'), join(root, 'app/node_modules/vue'), 'junction');
+		const config = { target: 'js' as const, root: join(root, 'app'), renderers: [vue()] };
+		const result = await build(config);
+		expect(errors(result)).toEqual([]);
+		expect(scripts(result)).toContain('from a package');
+		expect(scripts(result)).toContain('from the project');
+		const { html } = await renderComponent(config, 'Page', { props: {} });
+		expect(html).toContain('"ui/Button.vue"');
+		expect(html).toContain('"npm:ui/Button.vue"');
+	});
+
+	it.each(['jsx', 'tsx'])('rejects <script lang="%s"> in Vue components', async (lang) => {
+		const root = await project({
+			'src/Clock.vue': `<script lang="${lang}">export default { render() { return <b>hi</b>; } }</script>`,
+			'src/Page.xph': page("import Clock from './Clock.vue';", '<Clock />'),
+		});
+		const result = await build({ target: 'js', root, renderers: [react(), vue()] });
+		expect(errors(result).join()).toContain(
+			`<script lang="${lang}"> is unsupported in Vue islands.`,
+		);
+	});
+
+	it('reports syntax errors in `.svelte.ts` files', async () => {
+		const root = await project({
+			'src/bad.svelte.ts': 'export let x: number = = 2;',
+			'src/Bad.svelte':
+				'<script lang="ts">import { x } from \'./bad.svelte.ts\';</script><i>{x}</i>',
+			'src/Page.xph': page("import Bad from './Bad.svelte';", '<Bad />'),
+		});
+		const message = errors(await build({ target: 'js', root, renderers: [svelte()] })).join();
+		expect(message).toContain('bad.svelte.ts');
+		expect(message).not.toContain('MISSING_EXPORT');
+	});
+
+	it('loads the compiler of an ES module package', async () => {
+		const root = await project({
+			'app/package.json': '{"type":"module"}',
+			'app/node_modules/third/package.json':
+				'{"name":"third","type":"module","exports":{"./compiler":{"import":"./c.js"},"./client":{"import":"./m.js"}}}',
+			'app/node_modules/third/c.js':
+				"export default ({ handles }) => [{ name: 'third', transform: (code, id) => handles(id) ? { code: 'export default ' + JSON.stringify('compiled ' + code), moduleType: 'js' } : undefined }];",
+			'app/node_modules/third/m.js': 'export default () => () => {};',
+			'app/src/A.third': 'text',
+			'app/src/Page.xph': page("import A from './A.third';", '<A />'),
+		});
+		const third = { name: 'third', extensions: ['.third'], client: 'third/client' };
+		const of = (compiler: string) =>
+			build({ target: 'js', root: join(root, 'app'), renderers: [{ ...third, compiler }] });
+		const result = await of('third/compiler');
+		expect(errors(result)).toEqual([]);
+		expect(scripts(result)).toContain('compiled text');
+		expect(errors(await of('missing')).join()).toContain(
+			'Cannot find "missing". Install it in your project.',
+		);
+		expect(errors(await of('third/other')).join()).toContain('Cannot resolve "third/other"');
+	});
+
+	it('rebuilds when an imported prop type changes', async () => {
+		const root = await project({
+			'src/types.ts': 'export interface P { first: string }',
+			'src/Clock.vue':
+				'<script setup lang="ts">import type { P } from "./types"; defineProps<P>();</script><template><i>x</i></template>',
+			'src/Page.xph': page("import Clock from './Clock.vue';", '<Clock />'),
+		});
+		const rebuild = createBuilder({ target: 'js', root, renderers: [vue()] });
+		const first = await rebuild();
+		expect(errors(first)).toEqual([]);
+		expect(first.inputs).toContain(join(root, 'src/types.ts'));
+		await writeFile(join(root, 'src/types.ts'), 'export interface P { first: string; second: 1 }');
+		const second = await rebuild({ changed: [join(root, 'src/types.ts')] });
+		expect(scripts(first)).not.toContain('second');
+		expect(scripts(second)).toContain('second');
+	});
+
+	it('explains prop types that Vue cannot read', async () => {
+		const root = await project({
+			'src/Clock.vue':
+				'<script setup lang="ts">import type { App } from "vue"; defineProps<App>();</script><template><i>x</i></template>',
+			'src/Page.xph': page("import Clock from './Clock.vue';", '<Clock />'),
+		});
+		const result = await build({ target: 'js', root, renderers: [vue()] });
+		expect(errors(result).join()).toContain('Import them from a relative path');
+	});
+});
+
+it.each(['js', 'php', 'rust', 'go'] as const)('sends empty lists from %s', async (target) => {
+	const root = await project({
+		'src/Clock.vue': '<template><i>clock</i></template>',
+		'src/Page.xph':
+			"---\nimport Clock from './Clock.vue';\n---\n<Clock publicClientData={{ items: [], nested: [{ list: [] }] }} />",
+	});
+	const result = await build({ target, root, renderers: [vue()] }, { check: false });
+	expect(errors(result)).toEqual([]);
+});
+
+it('waits for a hidden fallback, and reports options the browser rejects', async () => {
+	const root = await project({
+		'src/Clock.vue': '<template><i>clock</i></template>',
+		'src/Page.xph': `---
+import Clock from './Clock.vue';
+---
+<Clock client:visible={{ rootMargin: '200' }} />
+<Clock client:visible><p slot="fallback" hidden>Hidden</p></Clock>
+<Clock client:visible><p slot="fallback">Shown</p></Clock>`,
+	});
+	const config = { target: 'js' as const, root, renderers: [vue()] };
+	const result = await build(config);
+	expect(errors(result)).toEqual([]);
+	const { html } = await renderComponent(config, 'Page', { props: {} });
+	const script = result.manifest.Page.assets.find((a) => a.type === 'js')!.url;
+	await writeFile(
+		join(root, 'page.mjs'),
+		`import { Window } from ${JSON.stringify(pathToFileURL(resolve('node_modules/happy-dom/lib/index.js')).href)};
+const window = new Window({ url: 'http://localhost/' });
+for (const name of Object.getOwnPropertyNames(window))
+	if (!(name in globalThis)) Object.defineProperty(globalThis, name, { value: window[name], configurable: true, writable: true });
+const observed = [], failed = [];
+Object.assign(globalThis, {
+	window, document: window.document, Event: window.Event, CustomEvent: window.CustomEvent,
+	IntersectionObserver: class {
+		constructor(_, options) { if (options?.rootMargin === '200') throw new SyntaxError('rootMargin'); }
+		observe(target) { observed.push(target.localName); }
+		disconnect() {}
+	},
+});
+// happy-dom has no layout.
+window.HTMLElement.prototype.getClientRects = function () { return this.hidden ? [] : [{}]; };
+document.addEventListener('xph:island-error', (event) => { event.preventDefault(); failed.push(event.detail.error.message); });
+document.body.innerHTML = ${JSON.stringify(html)};
+await import(${JSON.stringify(pathToFileURL(join(result.outDir, script)).href)});
+console.log(JSON.stringify({ observed: observed.sort(), failed }));
+process.exit();`,
+	);
+	const output = execFileSync(process.execPath, ['page.mjs'], { cwd: root, encoding: 'utf8' });
+	expect(JSON.parse(output.trim().split('\n').at(-1)!)).toEqual({
+		observed: ['p', 'xph-island'],
+		failed: ['rootMargin'],
+	});
+}, 30_000);
+
+it('updates islands in place, unless the server or other scripts read what changed', async () => {
+	const root = await project({
+		'src/both.ts': "export const both = 'both';",
+		// Without `allowJs`, TypeScript resolves this file but does not read it.
+		'tsconfig.json':
+			'{"compilerOptions":{"strict":false,"module":"esnext","moduleResolution":"bundler","jsx":"react-jsx"}}',
+		'src/plain.js': "export const plain = 'plain';",
+		'src/script.ts': "export const script = 'script';",
+		'src/island.ts': "export const island = 'island';",
+		'src/Label.tsx': `import { both } from './both.ts';
+import { island } from './island.ts';
+import { plain } from './plain.js';
+import { script } from './script.ts';
+export default () => <b>{both}{island}{plain}{script}</b>;`,
+		'src/Page.xph': `---
+import Label from './Label.tsx';
+export interface Server { text: string }
+---
+<script is:server>
+import { both } from './both.ts';
+import { plain } from './plain.js';
+return { text: both + plain };
+</script>
+<p>{server.text}</p>
+<Label />
+<script>import { script } from './script.ts'; console.log(script);</script>`,
+	});
+	const rebuild = createBuilder({ target: 'js', root, renderers: [react()] });
+	let previous = await rebuild();
+	expect(errors(previous)).toEqual([]);
+	for (const [name, update] of [
+		['island', 'islands'],
+		['both', 'reload'],
+		['plain', 'reload'],
+		['script', 'reload'],
+	]) {
+		const file = join(root, `src/${name}.${name === 'plain' ? 'js' : 'ts'}`);
+		await writeFile(file, `export const ${name} = 'changed';`);
+		const next = await rebuild({ changed: [file] });
+		expect(errors(next)).toEqual([]);
+		expect(updateOf(previous, next, [file]), name).toBe(update);
+		previous = next;
+	}
+});
+
+it("reloads when the app's own server imports what an island uses", async () => {
+	const root = await project({
+		'server.ts':
+			"import { direct } from './src/direct.js';\nimport { nested } from './src/between';\nimport { alias } from '@/alias';\nimport type { Own } from './src/own.ts';",
+		'own.test.ts': "import { own } from './src/own.ts';",
+		'src/direct.ts': "export const direct = 'direct';",
+		'src/nested.ts': "export const nested = 'nested';",
+		'src/between.ts': "export { nested } from './nested.ts';",
+		'src/alias.ts': "export const alias = 'alias';",
+		'src/own.ts': "export type Own = string;\nexport const own = 'own';",
+		'src/Label.tsx': `import { direct } from './direct.ts';
+import { nested } from './between.ts';
+import { alias } from './alias.ts';
+import { own } from './own.ts';
+export default () => <b>{direct}{nested}{alias}{own}</b>;`,
+		'src/Page.xph': "---\nimport Label from './Label.tsx';\n---\n<Label />",
+	});
+	const updates = async (target: 'js' | 'php') => {
+		const rebuild = createBuilder({ target, root, renderers: [react()], outDir: `out-${target}` });
+		let previous = await rebuild({ check: false });
+		expect(errors(previous)).toEqual([]);
+		const found: Record<string, string> = {};
+		for (const name of ['direct', 'nested', 'alias', 'own']) {
+			const file = join(root, `src/${name}.ts`);
+			await writeFile(file, `export type Own = string;\nexport const ${name} = '${target}';`);
+			const next = await rebuild({ check: false, changed: [file] });
+			expect(errors(next)).toEqual([]);
+			found[name] = updateOf(previous, next, [file]);
+			previous = next;
+		}
+		return found;
+	};
+	expect(await updates('js')).toEqual({
+		direct: 'reload',
+		nested: 'reload',
+		alias: 'reload',
+		own: 'islands',
+	});
+	// A server in another language cannot import them.
+	expect(new Set(Object.values(await updates('php')))).toEqual(new Set(['islands']));
+}, 30_000);
+
+it('keeps the files of frameworks in development, and gives undone edits new ones', async () => {
+	const preactIsland = (extra: string, use: string) =>
+		`${extra}import { useState } from 'preact/hooks';\nexport default () => { const [n] = useState(1); return <b>{n}${use}</b>; };`;
+	const vueIsland = (names: string) =>
+		`<script setup lang="ts">import { ${names} } from 'vue'; const n = ref(1);</script><template>{{ n }}</template>`;
+	const root = await project({
+		'src/react/A.tsx': Counter,
+		'src/B.tsx': preactIsland('', ''),
+		'src/C.vue': vueIsland('ref'),
+		'src/Page.xph':
+			"---\nimport A from './react/A.tsx';\nimport B from './B.tsx';\nimport C from './C.vue';\n---\n<A publicClientData={{ count: 1 }} /><B /><C />",
+	});
+	const config: Config = {
+		target: 'js',
+		root,
+		renderers: [react({ include: '**/react/*' }), preact({ include: 'src/*' }), vue()],
+	};
+	const rebuild = createBuilder(config);
+	const files = async () => {
+		const result = await rebuild({ dev: true });
+		expect(errors(result)).toEqual([]);
+		const names = [...result.components.values()].flatMap((c) => c.assets.map((a) => a.filename));
+		return {
+			build: result.build,
+			own: names.filter((name) => /^dev-[ABC]\./.test(name)).sort(),
+			frameworks: names
+				.filter((name) => /^dev-(?:react|preact|vue|-vue|-prefresh)/.test(name))
+				.sort(),
+		};
+	};
+	const first = await files();
+	expect(first.own).toHaveLength(3);
+	expect(first.frameworks.length).toBeGreaterThan(6);
+	await writeFile(join(root, 'src/D.tsx'), 'export default () => <i>d</i>;');
+	await writeFile(
+		join(root, 'src/B.tsx'),
+		preactIsland(
+			"import D from './D.tsx';\nimport { Fragment } from 'preact';\n",
+			'<Fragment><D /></Fragment>',
+		),
+	);
+	await writeFile(join(root, 'src/C.vue'), vueIsland('ref, watch, Teleport'));
+	const edited = await files();
+	expect(edited.frameworks).toEqual(first.frameworks);
+	await writeFile(join(root, 'src/B.tsx'), preactIsland('', ''));
+	await writeFile(join(root, 'src/C.vue'), vueIsland('ref'));
+	const undone = await files();
+	expect(undone.frameworks).toEqual(first.frameworks);
+	// A browser runs a file only once.
+	expect(undone.own.filter((name) => first.own.includes(name))).toEqual([
+		expect.stringMatching(/^dev-A/),
+	]);
+	// A Cargo build script did not see the edits, and has to agree on the build.
+	expect(undone.build).toBe(first.build);
+	expect((await build(config, { dev: true })).build).toBe(first.build);
+	expect((await build(config)).build).not.toBe(first.build);
+}, 30_000);

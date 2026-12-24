@@ -1,8 +1,10 @@
 import { it, expect } from 'vitest';
 import { compile, createBuilder } from './fixtures/php.js';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, realpath, symlink, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import svelte from '../packages/xph-islands/src/svelte.js';
+import vue from '../packages/xph-islands/src/vue.js';
 
 it.each(['cjs', 'mjs'])(
 	'loads project postcss.config.%s after scoping and skips inline styles',
@@ -180,6 +182,53 @@ it('gives plugins imported CSS as written, without merging its layers', async ()
 		});
 		expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
 		expect(result.assets[0].content.trim()).toBe('@layer utils{.a,.b{margin:0 0 1px}}');
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+it('runs the plugins on each stylesheet of islands and scripts, after scoping', async () => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), 'xph-postcss-islands-')));
+	try {
+		await symlink(resolve('node_modules'), join(root, 'node_modules'), 'junction');
+		const files = {
+			'package.json': '{"type":"module"}',
+			// Each stylesheet says which it is, and what its first selector was.
+			'postcss.config.mjs': `import { basename } from 'node:path';
+export default { plugins: [{ postcssPlugin: 'test-origin', Once(root, { result }) {
+	const rules = [];
+	root.walkRules((rule) => { rules.push(rule.selector); });
+	root.append({ selector: '.seen', nodes: [{ prop: '--' + basename(result.opts.from).replace(/\\W+/g, '-'), value: JSON.stringify(rules.join()) }] });
+	result.messages.push({ type: 'dependency', file: ${JSON.stringify(join(root, 'src/server.txt'))} });
+	if (rules.includes('.warn')) result.warn('odd rule');
+} }] };`,
+			'src/Card.vue':
+				'<template><b class="card">card</b></template>\n<style scoped>.card { color: red }</style>\n<style>.plain { color: red }</style>',
+			'src/Meter.svelte': '<i class="meter">meter</i>\n<style>.meter { color: red }</style>',
+			'src/base.css': '.base { color: red }',
+			'src/script.css': '@import "./base.css";\n.warn { color: red }',
+			'src/Page.xph':
+				"---\nimport Card from './Card.vue';\nimport Meter from './Meter.svelte';\n---\n<Card /><Meter />\n<script>import './script.css';</script>",
+		};
+		await mkdir(join(root, 'src'));
+		for (const [name, text] of Object.entries(files)) await writeFile(join(root, name), text);
+		const result = await createBuilder({ root, renderers: [vue(), svelte()] })({ write: false });
+		expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+		expect(result.diagnostics.map((d) => d.message).join()).toContain('odd rule');
+		const css = result.components
+			.get(join(root, 'src/Page.xph'))!
+			.assets.filter((a) => a.type === 'css')
+			.map((a) => a.content)
+			.join('');
+		expect(css).toMatch(/--Card-vue-xph-style-0-css:"\.card\[data-v-\w+\]"/);
+		expect(css).toContain('--Card-vue-xph-style-1-css:".plain"');
+		expect(css).toMatch(/--Meter-svelte-xph-style-css:"\.meter\.svelte-\w+"/);
+		expect(css).toContain('--script-css:".base,.warn"');
+		// What plugins read is watched, but the server may read it too.
+		for (const file of ['postcss.config.mjs', 'src/server.txt']) {
+			expect(result.inputs).toContain(join(root, file));
+			expect(result.browserInputs).not.toContain(join(root, file));
+		}
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}

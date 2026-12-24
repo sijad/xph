@@ -11,6 +11,7 @@ use std::fmt::Write as _;
 
 use indexmap::IndexMap;
 
+use crate::html::number_text;
 use crate::value::{Value, ValueRef, index};
 use crate::{Error, Html, Result};
 
@@ -101,6 +102,77 @@ impl From<bool> for Data {
     fn from(value: bool) -> Self {
         Data::Bool(value)
     }
+}
+
+/// An island's data written as an object literal: an entry with `omit` is left out when its
+/// value is missing.
+pub fn public_object<const N: usize>(entries: [(&str, Data, bool); N]) -> Data {
+    Data::Map(
+        entries
+            .into_iter()
+            .filter(|(_, value, omit)| !(*omit && value.is_null()))
+            .map(|(key, value, _)| (key.to_owned(), value))
+            .collect(),
+    )
+}
+
+/// JSON text, as JavaScript writes it: `NaN` and `±Infinity` are `null`.
+pub fn json(data: &Data) -> String {
+    let mut out = String::new();
+    write_json(&mut out, data);
+    out
+}
+
+fn write_json(out: &mut String, data: &Data) {
+    match data {
+        Data::Null => out.push_str("null"),
+        Data::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
+        Data::Num(value) if value.is_finite() => out.push_str(&number_text(*value)),
+        Data::Num(_) => out.push_str("null"),
+        Data::Str(value) => write_json_string(out, value),
+        Data::List(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_json(out, item);
+            }
+            out.push(']');
+        }
+        Data::Map(map) => {
+            out.push('{');
+            for (i, (key, value)) in map.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_json_string(out, key);
+                out.push(':');
+                write_json(out, value);
+            }
+            out.push('}');
+        }
+    }
+}
+
+fn write_json_string(out: &mut String, text: &str) {
+    out.push('"');
+    for char in text.chars() {
+        match char {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\0'..='\u{1f}' => {
+                let _ = write!(out, "\\u{:04x}", char as u32);
+            }
+            _ => out.push(char),
+        }
+    }
+    out.push('"');
 }
 
 /// A value as [`Data`]. Generated types implement it.
@@ -479,6 +551,26 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&data).unwrap(),
             "[1000000,0,0.5,1e+300,null]"
+        );
+    }
+
+    #[test]
+    fn writes_json_as_javascript_does() {
+        let data = public_object([
+            ("text", Data::Str("\"\\/\n\u{1}\u{2028}é".into()), false),
+            ("left out", Data::Null, true),
+            ("kept", Data::Null, false),
+            ("nan", Data::Num(f64::NAN), false),
+            (
+                "list",
+                Data::List(vec![Data::Num(-0.0), Data::Bool(true)]),
+                false,
+            ),
+            ("empty", Data::Map(IndexMap::new()), false),
+        ]);
+        assert_eq!(
+            json(&data),
+            "{\"text\":\"\\\"\\\\/\\n\\u0001\u{2028}é\",\"kept\":null,\"nan\":null,\"list\":[0,true],\"empty\":{}}"
         );
     }
 

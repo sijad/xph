@@ -5,7 +5,7 @@ import { resolve, join } from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import vm from 'node:vm';
-import { build } from '../packages/xph-wordpress/src/build.js';
+import { build, updateOf } from '../packages/xph-wordpress/src/build.js';
 import { editor } from '../packages/xph-wordpress/src/editor.js';
 import { defineBlock } from '../packages/xph-wordpress/src/index.js';
 
@@ -339,4 +339,34 @@ it('watches imported metadata, reports errors, and recovers without losing the l
 		child.kill();
 		await exited;
 	}
+});
+
+it('reloads block pages when an island changes, and updates those of a theme', async () => {
+	const f = await fixture();
+	const result = await build({ root: f.root }, { write: false });
+	expect(errors(result)).toEqual([]);
+	expect(result.theme).toBe(false);
+	const page = join(f.root, 'src/Card.xph');
+	const island = join(f.root, 'src/Counter.tsx');
+	const version = (content: string, theme: boolean) => {
+		const component = result.components.get(page)!;
+		const script = {
+			type: 'js' as const,
+			content,
+			filename: `entry-0-${content}.js`,
+			islands: true,
+		};
+		return {
+			...result,
+			theme,
+			browserInputs: [island],
+			components: new Map(result.components).set(page, {
+				...component,
+				assets: [...component.assets, script],
+			}),
+		};
+	};
+	const update = (theme: boolean) => updateOf(version('a', theme), version('b', theme), [island]);
+	expect(update(false)).toBe('reload');
+	expect(update(true)).toBe('islands');
 });

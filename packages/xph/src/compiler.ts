@@ -6,6 +6,7 @@ import { serializable } from './literal.js';
 import { emptyContract } from './contracts.js';
 import { addInputs, hash, type CompileContext } from './context.js';
 import { ReportedError, type Expressions } from './expressions.js';
+import { islandScript } from './islands.js';
 import { analyzeFrontmatter, type Frontmatter } from './frontmatter.js';
 import {
 	compressWhitespace,
@@ -202,6 +203,11 @@ async function finishPrepared(
 		if (!(e instanceof ReportedError)) error(e.message);
 	}
 	for (const d of expressions.diagnostics) if (!diagnostics.includes(d)) diagnostics.push(d);
+	// The build bundles it with the project's other browser scripts.
+	if (result.islands && options.deferScripts) {
+		const content = islandScript(result.islands);
+		result.assets.push({ type: 'js', content, filename: `${hash(content)}.js`, islands: true });
+	}
 	addInputs(ctx, expressions.files());
 	return result;
 }

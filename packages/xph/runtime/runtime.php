@@ -157,6 +157,115 @@ function numberText(int|float $value): string {
   return ($negative ? '-' : '') . $mantissa . 'e' . ($exponent >= 0 ? '+' : '') . $exponent;
 }
 
+/**
+ * @internal How many fields of a value its shape declares, at any depth, or -1 when the value does
+ * not have the shape. A union takes the alternative that declares the most, so that no field is
+ * lost to a smaller one.
+ */
+function fitShape(string|array $shape, mixed $value): int {
+  if ($value === Undefined::value()) $value = null;
+  $object = is_array($value) && ($value === [] || !array_is_list($value));
+  $total = 0;
+  switch (is_string($shape) ? $shape : $shape[0]) {
+    case 's': return is_string($value) ? 0 : -1;
+    case 'n': return is_int($value) || is_float($value) ? 0 : -1;
+    case 'b': return is_bool($value) ? 0 : -1;
+    case 'v': return is_scalar($value) ? 0 : -1;
+    case 'z': return $value === null ? 0 : -1;
+    case 'e': return in_array($value, $shape[1], true) ? 0 : -1;
+    case 'o': return $value === null ? 0 : fitShape($shape[1], $value);
+    case 'a':
+    case 'm':
+      if ($shape[0] === 'a' ? !is_array($value) || !array_is_list($value) : !$object) return -1;
+      foreach ($value as $item) {
+        $count = fitShape($shape[1], $item);
+        if ($count < 0) return -1;
+        $total += $count + ($shape[0] === 'm' ? 1 : 0);
+      }
+      return $total;
+    case 'r':
+      if (!$object) return -1;
+      foreach ($shape[1] as [$key, $of, $omit]) {
+        $has = array_key_exists($key, $value);
+        $item = $value[$key] ?? null;
+        unset($value[$key]);
+        if ($omit && ($item === null || $item === Undefined::value())) continue;
+        $count = fitShape($of, $item);
+        if ($count < 0) return -1;
+        $total += $count + ($has ? 1 : 0);
+      }
+      if ($shape[2] !== null) foreach ($value as $item) {
+        $count = fitShape($shape[2], $item);
+        if ($count < 0) return -1;
+        $total += $count + 1;
+      }
+      return $total;
+    case 'u':
+      $most = -1;
+      foreach ($shape[2] as [$tag, $of]) {
+        if ($tag === null || ($object && ($value[$shape[1]] ?? null) === $tag)) $most = max($most, fitShape($of, $value));
+      }
+      return $most;
+  }
+  return -1;
+}
+
+/**
+ * The JSON text of an island's data, holding only what its shape declares: nothing else may
+ * reach the browser.
+ */
+function publicJson(string|array $shape, mixed $value): string {
+  if ($value === null || $value === Undefined::value()) return 'null';
+  $kind = is_string($shape) ? $shape : $shape[0];
+  $mismatch = 'Data for an island does not match its type';
+  $text = static fn (string $text): string => json_encode(
+    $text,
+    JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS | JSON_INVALID_UTF8_SUBSTITUTE,
+  );
+  if (is_string($shape) || $kind === 'e') {
+    if (is_string($value)) return $text($value);
+    if (is_bool($value)) return $value ? 'true' : 'false';
+    if (is_int($value) || is_float($value)) return is_finite($value) ? numberText($value) : 'null';
+    throw new \InvalidArgumentException($mismatch);
+  }
+  if ($kind === 'o') return publicJson($shape[1], $value);
+  if ($kind === 'u') {
+    $best = null;
+    $most = -1;
+    foreach ($shape[2] as [$tag, $of]) {
+      if ($tag === null) {
+        $count = fitShape($of, $value);
+        if ($count > $most) [$best, $most] = [$of, $count];
+      } elseif (is_array($value) && ($value[$shape[1]] ?? null) === $tag) {
+        $fields = substr(publicJson($of, $value), 1);
+        return '{' . $text($shape[1]) . ':' . $text($tag) . ($fields === '}' ? '' : ',') . $fields;
+      }
+    }
+    if ($best !== null) return publicJson($best, $value);
+    throw new \InvalidArgumentException($mismatch);
+  }
+  if (!is_array($value)) throw new \InvalidArgumentException($mismatch);
+  $items = [];
+  if ($kind === 'a') {
+    foreach ($value as $item) $items[] = publicJson($shape[1], $item);
+    return '[' . implode(',', $items) . ']';
+  }
+  $extra = $shape[1];
+  if ($kind === 'r') {
+    foreach ($shape[1] as [$key, $of, $omit]) {
+      $item = $value[$key] ?? null;
+      unset($value[$key]);
+      if ($omit && ($item === null || $item === Undefined::value())) continue;
+      $items[] = $text((string) $key) . ':' . publicJson($of, $item);
+    }
+    $extra = $shape[2];
+  }
+  if ($extra !== null) {
+    foreach ($value as $key => $item) $items[] = $text((string) $key) . ':' . publicJson($extra, $item);
+  }
+  return '{' . implode(',', $items) . '}';
+}
+
 function raw(mixed $value): string {
   if ($value === null || $value === Undefined::value()) return '';
   if (is_int($value) || is_float($value)) return numberText($value);
@@ -195,6 +304,7 @@ const ATTRIBUTE_ARIA_DATA = 2;
 const ATTRIBUTE_URL = 3;
 const ATTRIBUTE_URL_LIST = 4;
 const ATTRIBUTE_STYLE = 5;
+const ATTRIBUTE_ANIMATION = 6;
 
 /** @internal Classify a validated, lowercase attribute name. */
 function attributeKind(string $lower): int {
@@ -216,6 +326,7 @@ function attributeKind(string $lower): int {
       'xlink:href'
     ], true) => ATTRIBUTE_URL,
     in_array($lower, ['srcset', 'imagesrcset', 'ping', 'archive'], true) => ATTRIBUTE_URL_LIST,
+    in_array($lower, ['to', 'from', 'by', 'values'], true) => ATTRIBUTE_ANIMATION,
     str_starts_with($lower, 'aria-') || str_starts_with($lower, 'data-') => ATTRIBUTE_ARIA_DATA,
     in_array($lower, [
       'allowfullscreen',
@@ -282,6 +393,9 @@ function attributeValue(string $name, mixed $value, int $kind, string $tag = '',
     $lower = strtolower($name);
     $tag = strtolower($tag);
     foreach (preg_split('/[\s,]+/', (string) $value, -1, PREG_SPLIT_NO_EMPTY) as $url) safeUrl($url, $lower, $tag);
+  } elseif ($kind === ATTRIBUTE_ANIMATION && in_array(strtolower($tag), ['set', 'animate'], true)) {
+    // These set another attribute, which may be a URL.
+    foreach (explode(';', (string) $value) as $url) safeUrl($url, strtolower($name), strtolower($tag));
   }
   if ($kind === ATTRIBUTE_ARIA_DATA) {
     if (is_bool($value)) $value = $value ? 'true' : 'false';

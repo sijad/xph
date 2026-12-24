@@ -1,5 +1,6 @@
 import * as ts from '../ts.js';
 import { Lowering } from '../lower.js';
+import type { PublicData } from '../public-data.js';
 import type { IR } from '../types.js';
 import { option, pascal, structOf, type RT } from '../value-types.js';
 import { dataLiteral, type GoExpressions } from './expressions.js';
@@ -24,6 +25,21 @@ export class GoLowering extends Lowering {
 		if (typeof value === 'boolean') return String(value);
 		if (value === null || value === undefined) return 'xph.Undefined{}';
 		return dataLiteral(value);
+	}
+
+	/** Go values hold only what their types declare. */
+	protected override publicJSON(data: PublicData): string {
+		const value = (data: PublicData): string =>
+			data.kind === 'value'
+				? `xph.ToData(${this.gx.typed(data.node).code})`
+				: `xph.PublicObject(${data.entries
+						.map(
+							(entry) => `xph.Public(${goString(entry.key)}, ${value(entry.value)}, ${entry.omit})`,
+						)
+						.join(', ')})`;
+		const code = `xph.PublicJSON(${value(data)})`;
+		this.gx.stringValues.add(code);
+		return code;
 	}
 
 	/** Go structs already convert in declaration order. */

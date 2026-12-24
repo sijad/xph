@@ -16,6 +16,8 @@ pub mod kind {
     pub const URL: u8 = 3;
     pub const URL_LIST: u8 = 4;
     pub const STYLE: u8 = 5;
+    /// On `<set>` and `<animate>`, values for another attribute, which may be a URL.
+    pub const ANIMATION: u8 = 6;
 }
 
 const VOID: [&str; 14] = [
@@ -38,6 +40,7 @@ const URL_ATTRIBUTES: [&str; 13] = [
     "xlink:href",
 ];
 const URL_LISTS: [&str; 4] = ["srcset", "imagesrcset", "ping", "archive"];
+const ANIMATION_VALUES: [&str; 4] = ["to", "from", "by", "values"];
 const BOOLEAN_ATTRIBUTES: [&str; 25] = [
     "allowfullscreen",
     "async",
@@ -152,6 +155,8 @@ pub fn attribute_kind(lower: &str) -> u8 {
         kind::URL
     } else if URL_LISTS.contains(&lower) {
         kind::URL_LIST
+    } else if ANIMATION_VALUES.contains(&lower) {
+        kind::ANIMATION
     } else if lower.starts_with("aria-") || lower.starts_with("data-") {
         kind::ARIA_DATA
     } else if BOOLEAN_ATTRIBUTES.contains(&lower) {
@@ -277,6 +282,12 @@ fn attribute_value(
             .filter(|url| !url.is_empty())
         {
             safe_url(url, &lower, &tag)?;
+        }
+    } else if kind == kind::ANIMATION
+        && (tag.eq_ignore_ascii_case("set") || tag.eq_ignore_ascii_case("animate"))
+    {
+        for url in scalar_text(value).split(';') {
+            safe_url(url, &name.to_ascii_lowercase(), &tag.to_ascii_lowercase())?;
         }
     }
     let text = match (kind, value) {
@@ -675,6 +686,13 @@ mod tests {
             )
             .is_err()
         );
+        for tag in ["set", "Animate"] {
+            assert!(
+                out.attribute("values", tag, &"#a; javascript:x").is_err(),
+                "{tag}"
+            );
+        }
+        assert!(out.attribute("to", "x-range", &"javascript:x").is_ok());
     }
 
     fn map<const N: usize>(entries: [(&str, Data); N]) -> Data {

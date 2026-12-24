@@ -15,6 +15,7 @@ import {
 import { formatComponent, FormattingSyntaxError, projectFormatOptions } from './format.js';
 import { DiagnosticsWorker, type DiagnosticsRequest } from './diagnostics.js';
 import { StylesheetLanguageService } from './css.js';
+import { ScriptLanguageService } from './scripts.js';
 import {
 	cssPropertyDeclarations,
 	declarationsOf,
@@ -36,6 +37,7 @@ import {
 	type IR,
 	explain,
 } from 'xph';
+import { islandDataProperty, islandFile, islandImports, type IslandImport } from './islands.js';
 type Document = {
 	text: string;
 	version: number;
@@ -113,6 +115,7 @@ export class LanguageServer {
 	private watchFiles = false;
 	private formatting = 0;
 	private stylesheets = new StylesheetLanguageService();
+	private readonly scripts = new ScriptLanguageService();
 	private diagnosticsWorker = new DiagnosticsWorker(
 		// Source-based tests use the built worker, just as CLI transport tests do.
 		new URL(
@@ -132,6 +135,7 @@ export class LanguageServer {
 					target: targetOf(this.config.target).name,
 					rust: this.config.rust,
 					go: this.config.go,
+					renderers: this.config.renderers,
 				},
 				documents: [...this.documents].map(([uri, doc]) => [
 					uri,
@@ -280,8 +284,16 @@ export class LanguageServer {
 		const filename = fileURLToPath(uri);
 		const target = targetOf(this.config.target).name;
 		const root = projectRoot(this.config, this.rootUri);
+		const { renderers } = this.config;
 		const id = (file: string) => componentId(this.config, root, file);
-		const first = await compile(source, { filename, contractsOnly: true, recover, target });
+		const first = await compile(source, {
+			filename,
+			contractsOnly: true,
+			recover,
+			target,
+			renderers,
+			root,
+		});
 		// Usage is checked against each import's contract, which a contracts-only compile
 		// provides; the import's own template and imports are irrelevant here.
 		const components: Record<string, ComponentBinding> = {};
@@ -292,7 +304,13 @@ export class LanguageServer {
 				if (file === filename) throw new Error('Circular component import.');
 				const text =
 					this.documents.get(pathToFileURL(file).href)?.text ?? (await readFile(file, 'utf8'));
-				const result = await compile(text, { filename: file, contractsOnly: true, target });
+				const result = await compile(text, {
+					filename: file,
+					contractsOnly: true,
+					target,
+					renderers,
+					root,
+				});
 				components[name] = { id: id(file), props: result.props };
 			} catch (e) {
 				importErrors.push({
@@ -308,6 +326,8 @@ export class LanguageServer {
 			components,
 			recover,
 			target,
+			renderers,
+			root,
 			scopeId: id(filename),
 			rust: this.config.rust,
 			go: this.config.go,
@@ -604,6 +624,7 @@ export class LanguageServer {
 					// The server-block language server runs under xph, so it only hears of file changes from here.
 					this.serverClient?.filesChanged(params.changes);
 					typescript.changed(params.changes);
+					this.scripts.changed(params.changes);
 					// Components, imported TypeScript (such as ACF group types) and PHP the native
 					// diagnostics see (such as a regenerated acf.generated.php) all affect open documents.
 					if (
@@ -621,6 +642,7 @@ export class LanguageServer {
 					this.serverClient?.close(uri);
 					this.documents.delete(uri);
 					this.stylesheets.close(uri);
+					this.scripts.close(uri);
 					if (uri.startsWith('file:')) typescript.forget(fileURLToPath(uri) + '.tsx');
 					if (!this.documents.size) this.diagnosticsWorker.dispose();
 					this.send({
@@ -633,6 +655,7 @@ export class LanguageServer {
 				case 'shutdown':
 					this.serverClient?.dispose();
 					typescript.dispose();
+					this.scripts.dispose();
 					for (const d of this.documents.values()) {
 						clearTimeout(d.timer);
 						d.abort?.abort();
@@ -642,6 +665,7 @@ export class LanguageServer {
 				case 'exit':
 					this.serverClient?.dispose();
 					typescript.dispose();
+					this.scripts.dispose();
 					this.diagnosticsWorker.dispose();
 					process.exit(0);
 					break;
@@ -765,6 +789,18 @@ export class LanguageServer {
 				html.html,
 				html.node,
 			);
+		if (html?.embedded === 'script') {
+			const { text } = doc;
+			const response = await this.scripts.query(
+				method,
+				uri,
+				text,
+				queryPosition,
+				html.node,
+				this.unsaved(),
+			);
+			return doc.text === text ? response : null;
+		}
 		if (
 			html &&
 			!html.expression &&
@@ -806,9 +842,31 @@ export class LanguageServer {
 					}
 				: null;
 		};
+		/** Where an island is defined: its export if TypeScript reads the file, else the file. */
+		const islandLocations = async ({ path, exported }: IslandImport) => {
+			const { code } = result.virtual;
+			const component = `typeof import(${JSON.stringify(path)}).`;
+			const at = exported ? code.indexOf(`<${component}${exported}>`) : -1;
+			if (at >= 0) {
+				const { program } = typeProgram(uri, result, this.unsaved());
+				await typescript.use(new Map([[filename, code]]), virtualOptions);
+				typescript.edit(this.unsaved());
+				typescript.refresh(program.imported);
+				const found = await typescript.request(method, filename, {
+					position: position(code, at + 1 + component.length),
+				});
+				const locations = [found ?? []].flat().map(({ uri, range }: any) => ({ uri, range }));
+				if (locations.length) return locations;
+			}
+			const file = islandFile(fileURLToPath(uri), path);
+			const start = { line: 0, character: 0 };
+			return file ? [{ uri: pathToFileURL(file).href, range: { start, end: start } }] : null;
+		};
 		if (method === 'textDocument/definition') {
+			const islands = islandImports(doc.text, this.config);
 			const contains = (start: number, end: number) => offset >= start && offset <= end;
 			let namespace = 'html';
+			let island: IslandImport | undefined;
 			const findTag = (
 				nodes: IR[],
 				parentNamespace = 'html',
@@ -820,12 +878,17 @@ export class LanguageServer {
 							: parentNamespace;
 					if (node.kind === 'element') {
 						const opening = node.start + 1;
-						const closing = doc.text.lastIndexOf('</' + node.name, node.end);
+						// An island is an `<xph-island>`, which the source calls by the component's name.
+						const name =
+							(node.name === 'xph-island' && /^[\w$]+/.exec(doc.text.slice(opening))?.[0]) ||
+							node.name;
+						const closing = doc.text.lastIndexOf('</' + name, node.end);
 						if (
-							contains(opening, opening + node.name.length) ||
-							(closing >= node.start && contains(closing + 2, closing + 2 + node.name.length))
+							contains(opening, opening + name.length) ||
+							(closing >= node.start && contains(closing + 2, closing + 2 + name.length))
 						) {
 							namespace = currentNamespace;
+							island = islands.find((island) => island.name === name);
 							return node;
 						}
 					}
@@ -843,6 +906,7 @@ export class LanguageServer {
 				}
 			};
 			const tag = findTag(result.ir);
+			if (island) return islandLocations(island);
 			if (tag?.component) return componentLocation(tag.name);
 			if (tag && !tag.tag && !tag.fragment) return nativeTagDefinition(tag.name, namespace);
 			const front = /^---[^\S\r\n]*\r?\n([\s\S]*?)^---/m.exec(doc.text);
@@ -863,6 +927,15 @@ export class LanguageServer {
 					)
 						return componentLocation(name.text);
 				}
+			}
+			// Imports that the virtual file has, such as those of helpers and types, are TypeScript's.
+			if (!result.virtual.mappings.some((m) => contains(m.sourceStart, m.sourceEnd))) {
+				const imported = islands.find(({ spans }) =>
+					spans.some(([start, end]) => contains(start, end)),
+				);
+				if (imported) return islandLocations(imported);
+				const path = islands.find(({ specifier: [start, end] }) => contains(start, end));
+				if (path) return islandLocations({ ...path, exported: undefined });
 			}
 		}
 		const mapping = result.virtual.mappings.find(
@@ -966,6 +1039,23 @@ export class LanguageServer {
 							};
 						});
 				}
+				// The file has the data twice: by itself, and in the element, which knows its type.
+				const data = result.virtual.mappings
+					.filter((m) => offset >= m.sourceStart && offset <= m.sourceEnd)
+					.map((m) => m.generatedStart + offset - m.sourceStart)
+					.map((at) => islandDataProperty(file, checker, at))
+					.find((nodes) => nodes.length);
+				if (data)
+					return data.map((node) => {
+						const source = node.getSourceFile();
+						return {
+							uri: pathToFileURL(source.fileName).href,
+							range: {
+								start: position(source.text, node.getStart(source)),
+								end: position(source.text, node.end),
+							},
+						};
+					});
 				let attribute: ts.JsxAttribute | undefined;
 				const findAttribute = (node: ts.Node) => {
 					if (ts.isJsxAttribute(node) && pos >= node.name.getStart(file) && pos <= node.name.end)

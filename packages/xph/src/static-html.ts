@@ -49,6 +49,7 @@ const urlAttributes = new Set(
 	),
 );
 const urlLists = new Set('srcset imagesrcset ping archive'.split(' '));
+const animationValues = new Set('to from by values'.split(' '));
 /** Serialization modes shared with runtime attributeValue(); the values must match the
  * runtime's ATTRIBUTE_* constants because generated PHP passes them as integers. */
 export const AttributeKind = {
@@ -59,6 +60,8 @@ export const AttributeKind = {
 	Url: 3,
 	UrlList: 4,
 	Style: 5,
+	/** On `<set>` and `<animate>`, values for another attribute, which may be a URL. */
+	Animation: 6,
 } as const;
 export type AttributeKind = (typeof AttributeKind)[keyof typeof AttributeKind];
 /** Classify an attribute name, validating it at compile time. */
@@ -70,6 +73,7 @@ export function attributeKind(name: string): AttributeKind {
 	if (urlAttributes.has(lower)) return AttributeKind.Url;
 	if (urlLists.has(lower)) return AttributeKind.UrlList;
 	if (lower.startsWith('aria-') || lower.startsWith('data-')) return AttributeKind.AriaData;
+	if (animationValues.has(lower)) return AttributeKind.Animation;
 	return booleanAttributes.has(lower) ? AttributeKind.Boolean : AttributeKind.Text;
 }
 function safeUrl(value: string, name: string, tag: string): void {
@@ -120,6 +124,8 @@ export function staticAttribute(
 	else if (kind === AttributeKind.UrlList)
 		for (const url of text.split(/[\t\n\v\f\r ,]+/).filter(Boolean))
 			safeUrl(url, name.toLowerCase(), tag.toLowerCase());
+	else if (kind === AttributeKind.Animation && /^(?:set|animate)$/i.test(tag))
+		for (const url of text.split(';')) safeUrl(url, name.toLowerCase(), tag.toLowerCase());
 	if (kind === AttributeKind.AriaData) {
 		if (typeof value === 'boolean') value = value ? 'true' : 'false';
 	} else if (kind === AttributeKind.Boolean) return value === false ? '' : ' ' + name;

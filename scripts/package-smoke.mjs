@@ -35,6 +35,8 @@ try {
 				'xph-cloudflare': `file:${join(dir, `${cloudflare.name}-${cloudflare.version}.tgz`)}`,
 				'prettier-plugin-xph': `file:${join(dir, `${prettierPlugin.name}-${prettierPlugin.version}.tgz`)}`,
 				prettier: '^3.9.10',
+				svelte: '^5.43.6',
+				vue: '^3.5.24',
 			},
 		}),
 	);
@@ -50,6 +52,28 @@ try {
 	await cp(join(root, 'examples/basic-php/src'), join(project, 'src'), { recursive: true });
 	await cp(join(root, 'examples/basic-php/xph.config.ts'), join(project, 'xph.config.ts'));
 	run(['exec', 'xph', 'build'], project);
+	// The packed renderers build an island, with the project's own copy of its framework.
+	const islands = join(project, 'islands');
+	await mkdir(join(islands, 'src'), { recursive: true });
+	await writeFile(
+		join(islands, 'xph.config.ts'),
+		"import svelte from 'xph/svelte';\nimport vue from 'xph/vue';\nexport default { target: 'js', renderers: [vue(), svelte()] };\n",
+	);
+	await writeFile(join(islands, 'src/Clock.vue'), '<template><b>packed island</b></template>\n');
+	await writeFile(join(islands, 'src/Meter.svelte'), '<b>packed svelte island</b>\n');
+	await writeFile(
+		join(islands, 'src/Page.xph'),
+		"---\nimport Clock from './Clock.vue';\nimport Meter from './Meter.svelte';\n---\n<Clock client:idle />\n<Meter />\n",
+	);
+	run(['exec', 'xph', 'build', join(islands, 'xph.config.ts')], project);
+	const scripts = await Promise.all(
+		(await readdir(join(islands, 'views/assets'))).map((file) =>
+			readFile(join(islands, 'views/assets', file), 'utf8'),
+		),
+	);
+	for (const text of ['packed island', 'packed svelte island'])
+		if (!scripts.some((code) => code.includes(text)))
+			throw new Error(`The packed island renderers did not bundle the "${text}" component.`);
 	// The packed docs, and init with the repository's template (it downloads the published one).
 	const docs = execFileSync(pnpm, ['exec', 'xph', 'docs', 'all'], {
 		cwd: project,

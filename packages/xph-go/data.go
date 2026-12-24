@@ -594,3 +594,69 @@ func DecodeJSON(text []byte, out any) error {
 	}
 	return FromData(data, out)
 }
+
+// PublicField is an entry of an island's data; see PublicObject.
+type PublicField struct {
+	key   string
+	value Data
+	omit  bool
+}
+
+// Public makes an entry of an island's data. With omit, it is left out when its value is missing.
+func Public(key string, value Data, omit bool) PublicField {
+	return PublicField{key, value, omit}
+}
+
+// PublicObject is an island's data written as an object literal.
+func PublicObject(fields ...PublicField) Data {
+	m := Map[Data]{}
+	for _, field := range fields {
+		if !field.omit || field.value != nil {
+			m = append(m, Pair[Data]{field.key, field.value})
+		}
+	}
+	return m
+}
+
+// PublicJSON is the JSON text of an island's data.
+func PublicJSON(data Data) string {
+	text, err := EncodeJSON(data)
+	if err != nil {
+		panic(NewError(err.Error()))
+	}
+	return plainJSON(string(text))
+}
+
+// plainJSON writes the characters that encoding/json escapes and JavaScript does not.
+func plainJSON(text string) string {
+	if !strings.Contains(text, `\u`) {
+		return text
+	}
+	var out strings.Builder
+	for i := 0; i < len(text); i++ {
+		if text[i] != '\\' {
+			out.WriteByte(text[i])
+			continue
+		}
+		if i+6 <= len(text) {
+			switch text[i : i+6] {
+			case `\u2028`:
+				out.WriteRune('\u2028')
+				i += 5
+				continue
+			case `\u2029`:
+				out.WriteRune('\u2029')
+				i += 5
+				continue
+			case `\ufffd`:
+				out.WriteRune('\ufffd')
+				i += 5
+				continue
+			}
+		}
+		// The next character is part of this escape, such as a second backslash.
+		out.WriteString(text[i : i+2])
+		i++
+	}
+	return out.String()
+}

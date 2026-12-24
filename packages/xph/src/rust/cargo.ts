@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import type { BuildResult } from '../build.js';
+import type { Revisions } from '../islands.js';
 import { formatDiagnostic } from '../report.js';
 import type { Config } from '../types.js';
 
@@ -115,4 +116,23 @@ export function writeDevSync(path: string, value: { port: number; client?: strin
 	} catch {
 		// The cache directory is gone; the next build script recreates it.
 	}
+}
+
+/**
+ * What the build script's earlier development builds were, as each runs in a process of its own.
+ * Cargo does not watch this file, which every such build writes.
+ */
+const revisionsFile = (path: string) => resolve(dirname(devFile(path)), 'revisions.json');
+
+export async function readRevisions(path: string): Promise<Revisions> {
+	try {
+		return JSON.parse(await readFile(revisionsFile(path), 'utf8')) as Revisions;
+	} catch {
+		return {};
+	}
+}
+
+export async function writeRevisions(path: string, revisions: Revisions) {
+	await mkdir(dirname(revisionsFile(path)), { recursive: true });
+	await writeFile(revisionsFile(path), JSON.stringify(revisions));
 }

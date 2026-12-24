@@ -103,6 +103,14 @@ func TestUnsafeURLs(t *testing.T) {
 	if failure(func() { out.Attr("srcset", AttrURLList, "img", "a.png 1x, javascript:x 2x") }) == "" {
 		t.Error("javascript: URL accepted in srcset")
 	}
+	for _, tag := range []string{"set", "Animate"} {
+		if failure(func() { out.Attribute("values", tag, "#a; javascript:x") }) == "" {
+			t.Error("javascript: URL accepted in " + tag)
+		}
+	}
+	if message := failure(func() { out.Attribute("to", "x-range", "javascript:x") }); message != "" {
+		t.Error(message)
+	}
 }
 
 func TestClassLists(t *testing.T) {

@@ -1,6 +1,6 @@
-import { stat } from 'node:fs/promises';
+import { lstat, readdir, stat } from 'node:fs/promises';
 import { createServer, type ServerResponse } from 'node:http';
-import { relative, resolve, sep } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { watch } from 'chokidar';
 import { client } from './client.js';
 import { createLogger, type Logger } from './logger.js';
@@ -10,7 +10,7 @@ export { createLogger, type Logger, type Level } from './logger.js';
 export interface BuildContext {
 	/** Only .xph files changed since the last build, so other inputs can be reused. */
 	sourceOnly: boolean;
-	/** Absolute paths changed since the last build; empty for the initial build. */
+	/** Absolute paths changed since the last successful build; empty for the initial build. */
 	changed: string[];
 	/**
 	 * URL of the live reload script to load on every page in development. Add `?build=` with the
@@ -35,7 +35,8 @@ export interface DevOptions {
 	port?: number;
 	/**
 	 * Build once, then after each batch of changes. Throw to report a failure and keep the last good output.
-	 * Return 'styles' when only stylesheets changed, or 'reload' when the page did; by default only a batch
+	 * Return 'styles' when only stylesheets changed, 'islands' when the code of islands did too, or
+	 * 'reload' when the page did; by default only a batch
 	 * of .css files updates styles in place. Return `{ update, build }` to tag the build: pages wait
 	 * until the server renders them with the client URL tagged so, for servers that serve a build
 	 * only after a restart.
@@ -47,7 +48,7 @@ export interface DevOptions {
 }
 
 /** How open pages pick up a successful build. */
-export type Update = 'styles' | 'reload';
+export type Update = 'styles' | 'islands' | 'reload';
 
 export interface BuildOutcome {
 	update?: Update;
@@ -152,8 +153,11 @@ export async function dev(options: DevOptions): Promise<DevServer> {
 		}
 	}
 	let started = 0;
-	async function run(changed: string[]) {
+	/** Files changed by builds that failed. */
+	const unbuilt = new Set<string>();
+	async function run(batch: string[]) {
 		if (closed) return;
+		const changed = [...new Set([...unbuilt, ...batch])];
 		started = Date.now();
 		const sourceOnly = changed.length > 0 && changed.every((file) => file.endsWith('.xph'));
 		const read = new Set<string>();
@@ -173,12 +177,16 @@ export async function dev(options: DevOptions): Promise<DevServer> {
 				chosen ?? (changed.every((file) => file.endsWith('.css')) ? 'styles' : 'reload');
 			track(read, true);
 			if (closed) return;
-			const recovered = failure !== undefined;
+			// After a failure, the build has to say that the page need not reload.
+			const reload = failure !== undefined && !chosen;
 			failure = undefined;
-			// Stylesheets swap in place; anything else may change the page itself.
-			if (!recovered && changed.length > 0 && update === 'styles') {
-				send('styles', build);
-				logger.info(`${logger.bold('css update')} ${names(changed)}`);
+			unbuilt.clear();
+			// Stylesheets and islands swap in place; anything else may change the page itself.
+			if (!reload && changed.length > 0 && update !== 'reload') {
+				send(update, build);
+				logger.info(
+					`${logger.bold(update === 'styles' ? 'css update' : 'island update')} ${names(changed)}`,
+				);
 			} else {
 				send('ok');
 				send('reload', build);
@@ -186,6 +194,7 @@ export async function dev(options: DevOptions): Promise<DevServer> {
 			}
 		} catch (e) {
 			track(read, false);
+			for (const file of batch) unbuilt.add(file);
 			failure = (e as Error).message;
 			send('failed', failure);
 			logger.error(failure);
@@ -207,7 +216,31 @@ export async function dev(options: DevOptions): Promise<DevServer> {
 		followSymlinks: false,
 		ignored,
 	});
-	watcher.on('all', (_event, path) => queueChange(path));
+	/** Files the watcher reported before `sweep`. */
+	let reported: Set<string> | undefined = new Set();
+	watcher.on('all', (_event, path) => {
+		reported?.add(resolve(path));
+		queueChange(path);
+	});
+	/**
+	 * macOS starts to deliver changes slightly after the watcher is ready, so ones made right then go
+	 * unreported. Queue files edited since `time` that the watcher did not report.
+	 */
+	async function sweep(time: number) {
+		const visit = async (path: string): Promise<void> => {
+			if (closed || ignored(path)) return;
+			try {
+				const stats = await lstat(path);
+				if (stats.isDirectory())
+					for (const name of await readdir(path)) await visit(join(path, name));
+				else if (stats.isFile() && stats.mtimeMs > time && !reported?.has(path)) queueChange(path);
+			} catch {
+				/* Deleted meanwhile. */
+			}
+		};
+		for (const path of watched) await visit(path);
+		reported = undefined;
+	}
 	function queueChange(path: string) {
 		if (closed || ignored(path)) return;
 		changed.add(resolve(path));
@@ -225,6 +258,9 @@ export async function dev(options: DevOptions): Promise<DevServer> {
 		}, 100);
 	}
 	await new Promise<void>((done) => watcher.once('ready', done));
+	// More precise than `Date.now()`: files written just before are not edits.
+	const ready = performance.timeOrigin + performance.now();
+	setTimeout(() => void sweep(ready), 500).unref();
 	queue = run([]);
 	await queue;
 	logger.info(`watching for changes ${logger.dim('— live reload at')} ${logger.bold(url)}`);

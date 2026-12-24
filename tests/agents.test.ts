@@ -23,7 +23,7 @@ import {
 import { formatNext, formatPlan } from '../packages/xph/src/init-output.js';
 import { listTemplateFiles } from '../packages/xph/src/templates.js';
 import { typeScriptType } from '../packages/xph/src/contracts.js';
-import { cases, servers, shared, svg } from './fixtures/parity.js';
+import { cases, islandFiles, renderers, servers, shared, svg } from './fixtures/parity.js';
 import { build as buildWordPress } from '../packages/xph-wordpress/src/build.js';
 
 const roots: string[] = [];
@@ -67,7 +67,7 @@ describe('diagnostic codes and hints', () => {
 			'---\nexport interface Props { title: string }\n---\n<Counter client:load />\n<p>{props.title.toUpperCase()}</p>',
 		);
 		const byCode = Object.fromEntries(diagnostics.map((d) => [d.code, d]));
-		expect(byCode['unsupported-directive'].hint).toContain('no hydration');
+		expect(byCode['unsupported-directive'].hint).toContain('Only islands take');
 		expect(byCode['TS2304'].hint).toContain("import Counter from './Counter.xph';");
 		expect(byCode['unsupported-expression'].hint).toContain('<script is:server>');
 		// The follow-on error at the unresolved component's tag is dropped.
@@ -417,9 +417,10 @@ ${block}
 					source.replace('{{SERVER}}', servers.php),
 				]),
 			),
+			...Object.fromEntries(Object.entries(islandFiles).map(([k, v]) => [`src/${k}`, v])),
 			'src/logo.svg': svg,
 		});
-		const config = { target: 'php' as const, root, srcDir: 'src', outDir: 'dist' };
+		const config = { target: 'php' as const, root, srcDir: 'src', outDir: 'dist', renderers };
 		await build(config);
 		const script = `require 'dist/xph.php'; $out = []; foreach (json_decode(stream_get_contents(STDIN), true) as [$id, $props]) { try { $out[] = \\Xph\\render($id, $props); } catch (\\Throwable $e) { $out[] = null; } } echo json_encode($out);`;
 		const php: (string | null)[] = JSON.parse(
@@ -429,9 +430,12 @@ ${block}
 				encoding: 'utf8',
 			}),
 		);
+		// Unlike the targets, the preview reports undeclared fields.
+		const declared = (props: unknown) =>
+			JSON.parse(JSON.stringify(props, (key, value) => (key === 'hash' ? undefined : value)));
 		for (const [i, [id, props]] of cases.entries()) {
 			const { html, diagnostics } = await renderComponent(config, id, {
-				props,
+				props: declared(props),
 				server: id === 'Server' ? { Server: { upper: 'BOB', double: 42, label: 'bob#2' } } : {},
 			});
 			expect(html ?? null, `${id} ${i}: ${diagnostics.map((d) => d.message).join()}`).toBe(php[i]);

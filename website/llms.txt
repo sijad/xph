@@ -20,7 +20,7 @@ xph looks like Astro but is not Astro:
   returns the data declared in `Server`; templates read it as `server.name`.
 - Templates support a fixed set of expressions: `.map()`, but no `.filter()` or `.join()`.
 - Output is escaped by default; `set:html` inserts trusted HTML.
-- There is no hydration or `client:*` directive. Plain `<script>` blocks run in the browser.
+- Plain `<script>` blocks run in the browser. React, Preact, Vue and Svelte components are islands that render only in the browser and take props through `publicClientData`.
 
 Commands for agents:
 
