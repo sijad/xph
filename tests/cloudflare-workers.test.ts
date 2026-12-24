@@ -177,6 +177,12 @@ describe.skipIf(!enabled).each([
 		expect(missing.status).toBe(404);
 		expect(missing.body).toContain('<h1>Not found</h1>');
 
+		// Destructured, re-exported and generic handlers.
+		expect((await get('/api/shared')).body).toBe('got');
+		expect((await get('/api/shared', { method: 'POST' })).body).toBe('posted');
+		const shared = await get('/api/shared', { method: 'DELETE' });
+		expect([shared.status, shared.headers.get('allow')]).toEqual([405, 'GET, HEAD, POST']);
+
 		// Pages.
 		const post405 = await get('/', { method: 'POST' });
 		expect([post405.status, post405.headers.get('allow')]).toEqual([405, 'GET, HEAD']);
@@ -194,7 +200,12 @@ describe.skipIf(!enabled).each([
 			'1',
 			'bounce',
 		]);
+		const first = await get('/first');
+		expect([first.status, first.headers.get('location')]).toEqual([302, '/login']);
 		const fail = await get('/fail');
+		// An error page has the headers that middleware set, not those of the page that failed.
+		expect([fail.headers.get('x-before'), fail.headers.get('x-failed')]).toEqual(['yes', null]);
+		expect(fail.headers.getSetCookie()).toEqual(['before=1', 'seen=1']);
 		expect(fail.status).toBe(500);
 		expect(fail.body).toContain('500: Render failed for component pages/fail.xph');
 
@@ -214,6 +225,8 @@ describe.skipIf(!enabled).each([
 		// Every spelling of a path gets the same checks.
 		for (const path of ['/admin', '/admin/', '/%61dmin', '/%2561dmin', '/%25%36%31dmin'])
 			expect([path, (await get(path)).status]).toEqual([path, 403]);
+		for (const path of ['/réservé', '/r%C3%A9serv%C3%A9/', '/r%25C3%25A9serv%25C3%25A9'])
+			expect([path, (await get(path)).status]).toEqual([path, 403]);
 		expect((await get('/x/%252e%252e/admin')).status).toBe(400);
 		expect((await get('/%75sers/jo')).status).toBe(401);
 		expect((await get('/users/jo', { headers })).body).toContain('user jo');
@@ -231,7 +244,8 @@ describe.skipIf(!enabled).each([
 		expect((await form('/api/callback', { origin: 'https://evil.test' })).body).toBe('called back');
 
 		// Headers: cookies stay apart, and middleware can change those of a fetched response.
-		expect(page.headers.getSetCookie()).toEqual(['a=1', 'b=2', 'seen=1']);
+		expect(page.headers.getSetCookie()).toEqual(['before=1', 'a=1', 'b=2', 'seen=1']);
+		expect(page.headers.get('x-before')).toBe('yes');
 		const proxied = await get('/api/proxy');
 		expect([proxied.status, proxied.headers.get('x-middleware')]).toEqual([200, '200']);
 		expect(proxied.body).toContain('<svg');

@@ -1,0 +1,7 @@
+<script is:server>
+  import { redirect } from "xph-cloudflare/runtime";
+
+  const login = redirect("/login", 302);
+  const _install = redirect("/install", 301);
+  throw login;
+</script>

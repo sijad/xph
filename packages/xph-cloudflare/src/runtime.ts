@@ -25,16 +25,24 @@ export interface Locals {}
 
 /** The request being answered. Endpoints and middleware receive it; server blocks call `context()`. */
 export interface Context {
-	/** The request as it was sent. Check paths with `url` or `route`: its own URL may be encoded. */
+	/** The request as it was sent. Check paths with `path` or `route`: its own URL may be encoded. */
 	readonly request: Request;
-	/** The request's URL, with the path that routes are matched with: `/%61dmin` is `/admin`. */
+	/** The path that routes are matched with, decoded: `/%61dmin` is `/admin`. */
+	readonly path: string;
+	/**
+	 * The request's URL, with the path that routes are matched with. As in any URL, characters such
+	 * as `é` and spaces are encoded in its `pathname`; `path` has them decoded.
+	 */
 	readonly url: URL;
 	/** The route that matched, such as `/blog/[slug]`; undefined when none did. */
 	readonly route: string | undefined;
 	/** The route's parameters; a rest parameter that matched no segments is undefined. */
 	readonly params: Record<string, string | undefined>;
 	readonly locals: Locals;
-	/** The status and headers of the page being rendered. Endpoints return their own `Response`. */
+	/**
+	 * The status and headers of the page being rendered, which middleware can set before `next()`.
+	 * Endpoints return their own `Response`.
+	 */
 	readonly response: { status?: number; readonly headers: Headers };
 	/** The value of a cookie the request sent. */
 	cookie(name: string): string | undefined;
@@ -207,6 +215,7 @@ class RequestContext implements Context {
 
 	constructor(
 		readonly request: Request,
+		readonly path: string,
 		readonly url: URL,
 		readonly route: string | undefined,
 		readonly params: Record<string, string | undefined>,
@@ -220,6 +229,13 @@ class PageResponse {
 	status?: number;
 	private changed?: Headers;
 
+	/** What a page starts with: the headers set before it, and the status unless it is an error page. */
+	copy(status: number): PageResponse {
+		const copy = new PageResponse();
+		if (status === 200) copy.status = this.status;
+		if (this.changed) copy.changed = new Headers(this.changed);
+		return copy;
+	}
 	get headers(): Headers {
 		return (this.changed ??= new Headers(HTML_HEADERS));
 	}
@@ -239,16 +255,22 @@ async function render(
 	props: Record<string, unknown>,
 	status: number,
 ): Promise<Response> {
-	// An error page starts over, without what the page that failed had set.
-	const init = (context.response = new PageResponse());
-	const response = router.renderer();
-	const html = documentOf(
-		await response.render(page, props),
-		response.styles(),
-		response.scripts(),
-	);
-	status = init.status ?? status;
-	return new Response(NO_BODY.includes(status) ? null : html, { status, headers: init.init });
+	// The page changes a copy, so that an error page starts without what the page that failed had
+	// set, but with what middleware did.
+	const before = context.response;
+	const init = (context.response = before.copy(status));
+	try {
+		const response = router.renderer();
+		const html = documentOf(
+			await response.render(page, props),
+			response.styles(),
+			response.scripts(),
+		);
+		status = init.status ?? status;
+		return new Response(NO_BODY.includes(status) ? null : html, { status, headers: init.init });
+	} finally {
+		context.response = before;
+	}
 }
 
 /** What the 500 page can show. Other errors than xph's own may have details in their message. */
@@ -300,7 +322,7 @@ async function settle(
 	try {
 		const response = await answer();
 		if (!(response instanceof Response))
-			throw new Error(`${context.url.pathname} was not answered with a Response.`);
+			throw new Error(`${context.path} was not answered with a Response.`);
 		return response;
 	} catch (error) {
 		const response = thrown(error, asResponse);
@@ -385,7 +407,13 @@ export async function handle(router: Router, request: Request): Promise<Response
 		return plain(`Cross-site ${request.method} form submissions are forbidden`, 403);
 	// Setting a path removes these characters, which would hide them from middleware.
 	url.pathname = pathname.replace(/[\t\n\r]/g, encodeURIComponent);
-	const context = new RequestContext(request, url, match?.entry.route, match?.params ?? {});
+	const context = new RequestContext(
+		request,
+		pathname,
+		url,
+		match?.entry.route,
+		match?.params ?? {},
+	);
 	const { middleware } = router;
 	const next = async () => {
 		const response = await settle(router, context, () => answer(router, context, match));
@@ -396,12 +424,25 @@ export async function handle(router: Router, request: Request): Promise<Response
 	);
 }
 
+/** The methods that a class instance inherits, which spreading it leaves out, bound to it. */
+function inherited(instance: object): Record<string, unknown> {
+	const methods: Record<string, unknown> = {};
+	let proto = Object.getPrototypeOf(instance);
+	for (; proto && proto !== Object.prototype; proto = Object.getPrototypeOf(proto))
+		for (const [name, { value }] of Object.entries(Object.getOwnPropertyDescriptors(proto)))
+			if (name !== 'constructor' && typeof value === 'function')
+				methods[name] ??= value.bind(instance);
+	return methods;
+}
+
 /**
  * The Worker: `export default createWorker({ routes, renderer })`. `handlers` are its other ones,
  * such as `scheduled` and `queue`.
  */
 export function createWorker<Handlers extends object = {}>(router: Router, handlers?: Handlers) {
-	return { ...handlers, fetch: (request: Request) => handle(router, request) } as Handlers & {
-		fetch(request: Request): Promise<Response>;
-	};
+	return {
+		...(handlers && inherited(handlers)),
+		...handlers,
+		fetch: (request: Request) => handle(router, request),
+	} as Handlers & { fetch(request: Request): Promise<Response> };
 }

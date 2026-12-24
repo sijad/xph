@@ -1,0 +1,8 @@
+<script is:server>
+  use crate::router::redirect;
+
+  // The error that is returned decides, not the last one made.
+  let login = redirect("/login", 302);
+  let _install = redirect("/install", 301);
+  return Err(login);
+</script>

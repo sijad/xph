@@ -243,7 +243,7 @@ import { findUser } from './lib/users.ts';
 
 export const onRequest: MiddlewareHandler = async (context, next) => {
 	const user = await findUser(context.cookie('session'));
-	if (!user && context.url.pathname.startsWith('/admin')) return redirect('/login');
+	if (!user && context.path.startsWith('/admin')) return redirect('/login');
 	context.locals.user = user;
 	const response = await next();
 	response.headers.set('x-frame-options', 'DENY');
@@ -283,8 +283,8 @@ pub async fn on_request(context: Context, next: Next) -> Result {
 }
 ```
 
-Check paths with `context.url.pathname`, or `context.path()` in Rust, not with `context.request`,
-where `/admin` can also be `/%61dmin`.
+Check paths with `context.path`, or `context.path()` in Rust, not with `context.request`, where
+`/admin` can also be `/%61dmin`, or `context.url`, where `/café` is `/caf%C3%A9`.
 `context.route`, or `context.route()`, is the route that matched, such as `/admin/[id]`.
 
 The router declares the endpoint and middleware modules, so leave them out of `src/lib.rs`.
@@ -292,7 +292,8 @@ The router declares the endpoint and middleware modules, so leave them out of `s
 ## Cron, queues and Durable Objects
 
 In JavaScript, `src/handlers.ts` holds the Worker's handlers other than `fetch`. Its named
-exports, such as Durable Object classes, are exported from the Worker too.
+exports, such as Durable Object classes, are exported from the Worker too, so they can't be strings
+or numbers.
 
 ```ts
 export default {

@@ -49,16 +49,75 @@ ${MATCHER}`;
 /** The methods an endpoint can handle, by the function that does; `all` handles any other. */
 const METHODS = ['get', 'head', 'post', 'put', 'patch', 'delete', 'options'];
 
+/** Comments, strings and characters, whose text is not code. Block comments nest: see `topLevel`. */
+const NOT_CODE =
+	/\/\/[^\n]*|\b[bc]?r(#*)"[^]*?"\1|"(?:[^"\\]|\\[^])*"|'(?:[^'\\\n]|\\(?:u\{[^}]*\}|x..|.))'/uy;
+
+/** The code at the top level of a Rust file: without comments, literals and what is in braces. */
+function topLevel(source: string): string {
+	let code = '';
+	let depth = 0;
+	for (let i = 0; i < source.length;) {
+		if (source.startsWith('/*', i)) {
+			let comments = 0;
+			do {
+				if (source.startsWith('/*', i)) comments++;
+				else if (source.startsWith('*/', i)) comments--;
+				else {
+					i++;
+					continue;
+				}
+				i += 2;
+			} while (comments && i < source.length);
+			code += ' ';
+			continue;
+		}
+		NOT_CODE.lastIndex = i;
+		const skipped = NOT_CODE.exec(source);
+		if (skipped) {
+			i += skipped[0].length;
+			code += ' ';
+			continue;
+		}
+		const char = source[i++];
+		// The braces of `use a::{b, c};` have names; any others have a body.
+		if (char === '{' && (depth || !/(?:::|\buse)\s*$/.test(code))) depth++;
+		if (!depth) code += char;
+		if (char === '}' && depth && !--depth) code += '{}';
+	}
+	return code;
+}
+
+/** `pub`, or a visibility that the router, the parent of these modules, can use. */
+const PUB = String.raw`\bpub(?:\s*\(\s*(?:crate|super|in\s[^)]*)\s*\))?\s+`;
+
 /** Whether an endpoint accepts forms of other sites: `pub const CHECK_ORIGIN: bool = false;`. */
 const acceptsCrossSite = (source = '') =>
-	/^pub\s+const\s+CHECK_ORIGIN\s*:\s*bool\s*=\s*false\s*;/m.test(source);
+	new RegExp(PUB + String.raw`const\s+CHECK_ORIGIN\s*:\s*bool\s*=\s*false\s*;`).test(
+		topLevel(source),
+	);
 
-/** The handlers of an endpoint: its top-level `pub async fn`s named after methods. */
+/** The async functions a file has for the router: its own and those it re-exports. */
+function functionsIn(source: string): { names: Set<string>; glob: boolean } {
+	const code = topLevel(source);
+	const names = new Set<string>();
+	for (const [, async, name, signature] of code.matchAll(
+		new RegExp(PUB + String.raw`(async\s+)?fn\s+(?:r#)?(\w+)([^{;]*)`, 'g'),
+	))
+		if (async || /->[^]*\bFuture\b/.test(signature)) names.add(name);
+	let glob = false;
+	for (const [, tree] of code.matchAll(new RegExp(PUB + String.raw`use\b([^;]*);`, 'g')))
+		// Each name ends its path: `a::b`, `b as c`, or `*`.
+		for (const [, name] of tree.matchAll(/(?:r#)?(\w+|\*)\s*(?=[,}]|$)/g))
+			if (name === '*') glob = true;
+			else names.add(name);
+	return { names, glob };
+}
+
+/** The handlers of an endpoint: its functions named after methods. */
 const handlersIn = (source: string) =>
 	new Set(
-		[...source.matchAll(/^pub\s+async\s+fn\s+(?:r#)?(\w+)\s*\(/gm)]
-			.map(([, name]) => name)
-			.filter((name) => name === 'all' || METHODS.includes(name)),
+		[...functionsIn(source).names].filter((name) => name === 'all' || METHODS.includes(name)),
 	);
 
 /** The arm that answers with an endpoint, whose module is `endpoint_<index>`. */
@@ -210,8 +269,8 @@ struct Inner {
     /// The status and headers that the page being rendered has set.
     status: Cell<Option<u16>>,
     headers: RefCell<Option<Headers>>,
-    /// The response of an error that \`respond\` returned.
-    response: RefCell<Option<Response>>,
+    /// The responses of the errors that \`respond\` returned, by the number in their code.
+    responses: RefCell<Vec<Option<Response>>>,
 }
 
 /// The same JavaScript object, where \`Headers::clone\` copies.
@@ -229,7 +288,7 @@ impl Context {
             locals: RefCell::default(),
             status: Cell::new(None),
             headers: RefCell::new(None),
-            response: RefCell::new(None),
+            responses: RefCell::default(),
         }))
     }
 
@@ -289,7 +348,8 @@ impl Context {
         self.0.status.set(Some(status));
     }
 
-    /// The headers of the page being rendered, to change.
+    /// The headers of the page being rendered, to change. Middleware can set them before
+    /// \`next.run()\`.
     pub fn response_headers(&self) -> Headers {
         let mut headers = self.0.headers.borrow_mut();
         same(headers.get_or_insert_with(|| {
@@ -315,12 +375,27 @@ pub fn redirect(location: &str, status: u16) -> ::xph::ServerError {
 /// Return \`Err(respond(response))\` from a server block to answer with \`response\` instead of the
 /// page.
 pub fn respond(response: Response) -> ::xph::ServerError {
-    *context().0.response.borrow_mut() = Some(response);
-    Box::new(::xph::Error::new("Answered with a response").with_code(RESPONSE))
+    let context = context();
+    let mut responses = context.0.responses.borrow_mut();
+    responses.push(Some(response));
+    Box::new(::xph::Error::new("Answered with a response").with_code(response_code(responses.len() - 1)))
 }
 
 const NOT_FOUND: &str = "not_found";
-const RESPONSE: &str = "response";
+
+/// The code of the error for a request's response \`index\`. Codes are static, so each is leaked
+/// once and used by every request.
+fn response_code(index: usize) -> &'static str {
+    thread_local! {
+        static CODES: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
+    }
+    CODES.with_borrow_mut(|codes| {
+        while codes.len() <= index {
+            codes.push(format!("response:{}", codes.len()).leak());
+        }
+        codes[index]
+    })
+}
 
 /// The endpoints with \`CHECK_ORIGIN\` set to false.
 const CROSS_SITE: &[usize] = &[${crossSite.join(', ')}];
@@ -390,11 +465,16 @@ ${pages}        _ => unreachable!(),
 
 /// The response of the page of route \`index\`.
 async fn page(index: usize, params: &Params, status: u16, context: &Context) -> Result {
-    // An error page starts over, without what the page that failed had set.
-    context.0.status.set(None);
-    context.0.headers.replace(None);
-    let body = render(index, params).await?;
-    let status = context.0.status.get().unwrap_or(status);
+    // The page changes a copy, so that an error page starts without what the page that failed had
+    // set, but with what middleware did.
+    let before = (context.0.status.get(), context.0.headers.take());
+    context.0.status.set(before.0.filter(|_| status == 200));
+    context.0.headers.replace(before.1.clone());
+    let body = render(index, params).await;
+    let set = context.0.status.replace(before.0);
+    let headers = context.0.headers.replace(before.1);
+    let body = body?;
+    let status = set.unwrap_or(status);
     if !(200..=599).contains(&status) {
         return Err(format!("{status} is not a response status").into());
     }
@@ -403,7 +483,7 @@ async fn page(index: usize, params: &Params, status: u16, context: &Context) -> 
         204 | 205 | 304 => Response::empty()?,
         _ => Response::from_html(body)?,
     };
-    if let Some(headers) = context.0.headers.take() {
+    if let Some(headers) = headers {
         response = response.with_headers(headers);
     }
     Ok(response.with_status(status))
@@ -447,7 +527,8 @@ fn redirect_to(location: &str, status: u16) -> worker::Result<Response> {
 
 /// The response an error stands for, from \`respond\`.
 fn response_of(error: &::xph::Error, context: &Context) -> Option<Response> {
-    (error.code() == Some(RESPONSE)).then(|| context.0.response.take()).flatten()
+    let index: usize = error.code()?.strip_prefix("response:")?.parse().ok()?;
+    context.0.responses.borrow_mut().get_mut(index)?.take()
 }
 
 async fn error_page(status: u16, message: Option<String>, context: &Context) -> Response {
@@ -534,19 +615,33 @@ ${rustMatcher(routes)}`;
 /** Reports endpoints and middleware without a handler. rustc checks the rest of them. */
 async function checkRust({ srcDir, routes, middleware }: Project): Promise<Diagnostic[]> {
 	const diagnostics: Diagnostic[] = [];
-	for (const { type, file } of routes)
-		if (type === 'endpoint' && !handlersIn(await readFile(file, 'utf8')).size)
+	const globHint =
+		'Name the handlers instead, such as `pub use crate::handlers::{get, post};`: the router is generated without resolving `*`.';
+	for (const { type, file } of routes) {
+		if (type !== 'endpoint') continue;
+		const source = await readFile(file, 'utf8');
+		const { glob } = functionsIn(source);
+		if (!handlersIn(source).size)
 			diagnostics.push(
 				error(
 					`${pathIn(srcDir, file)} has no handler.`,
 					file,
-					'Add a `pub async fn` named after each method it handles, such as get or post, or all. If it is not an endpoint, start its name with _ or move it out of pages.',
+					glob
+						? globHint
+						: 'Add a `pub async fn` named after each method it handles, such as get or post, or all. If it is not an endpoint, start its name with _ or move it out of pages.',
 				),
 			);
-	if (
-		middleware &&
-		!/^pub\s+async\s+fn\s+on_request\s*\(/m.test(await readFile(middleware, 'utf8'))
-	)
+		else if (glob)
+			diagnostics.push({
+				...error(
+					`${pathIn(srcDir, file)} re-exports \`*\`, whose handlers get no route.`,
+					file,
+					globHint,
+				),
+				severity: 'warning',
+			});
+	}
+	if (middleware && !functionsIn(await readFile(middleware, 'utf8')).names.has('on_request'))
 		diagnostics.push(
 			error(
 				`${pathIn(srcDir, middleware)} has no on_request function.`,

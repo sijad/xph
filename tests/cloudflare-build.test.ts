@@ -7,9 +7,13 @@ import { build, type Config } from '../packages/xph-cloudflare/src/build.js';
 import { rustMatcher } from '../packages/xph-cloudflare/src/rust.js';
 import {
 	cookieOf,
+	createWorker,
 	documentOf,
+	handle,
 	isCrossSite,
 	routePath,
+	type MiddlewareHandler,
+	type RouteEntry,
 } from '../packages/xph-cloudflare/src/runtime.js';
 
 const roots: string[] = [];
@@ -301,6 +305,86 @@ describe('endpoints, middleware and handlers', () => {
 		);
 	});
 
+	it('finds destructured handlers in JavaScript', async () => {
+		const { config } = await project({
+			...page,
+			...tsconfig,
+			'src/pages/auth.ts':
+				'const make = () => ({ GET: () => new Response(), more: [() => new Response()] });\nexport const { GET, more: [POST] } = make();',
+			'src/pages/wrong.ts': 'export const { GET } = { GET: () => 1 };',
+		});
+		expect(messages(await build(config, { write: false })).map((m) => m.split('\n')[0])).toEqual([
+			"GET: Type '() => number' is not assignable to type 'APIRoute'.",
+		]);
+	});
+
+	it.each(['ts', 'js'])('reports what a Worker cannot export from handlers.%s', async (ext) => {
+		const check = async (code: string, more: Record<string, string> = {}) => {
+			const file = 'src/handlers.' + ext;
+			const { config } = await project({ ...page, ...tsconfig, ...more, [file]: code });
+			return messages(await build(config, { write: false }));
+		};
+		const other = 'src/other.' + ext;
+		const starts = (name: string) =>
+			`handlers.${ext} exports ${name}, which stops the Worker from starting: a Worker can only export classes, functions and objects. Move it to another file and import it from there.`;
+		expect(
+			await check(
+				"export const CRON = '0 0 * * *', LIMIT = 3;\nexport class Counter {}\nexport const list = [1];\nexport function f() {}\nexport default { scheduled() {} };",
+			),
+		).toEqual([starts('CRON'), starts('LIMIT')]);
+		expect(
+			(await check(`export * from './other.${ext}';`, { [other]: 'export const A = 1;' }))[0],
+		).toContain('re-exports a value that stops the Worker from starting');
+		expect(
+			await check(`export * from './other.${ext}';`, { [other]: 'export class A {}' }),
+		).toEqual([]);
+		expect(await check('class A { scheduled() {} }\nexport default new A();')).toEqual([]);
+		expect((await check('export default class { scheduled() {} }'))[0]).toContain(
+			'exports a class as its default, whose handlers would never run.',
+		);
+	});
+
+	it('finds handlers in Rust as rustc does', async () => {
+		const find = async (source: string) => {
+			const files = { ...page, 'src/pages/a.rs': source };
+			const { root, config } = await project(files, 'rust');
+			const result = await build(config);
+			const router = await readFile(join(root, 'src/router.rs'), 'utf8').catch(() => '');
+			const names = [...router.matchAll(/reply\(endpoint_0::(\w+)/g)].map(([, name]) => name);
+			return [[...new Set(names)].join(), ...result.diagnostics.map((d) => d.severity)];
+		};
+		const get = 'pub async fn get(cx: Context) -> Result { Ok(()) }\n';
+		expect(await find(get + 'pub use crate::shared::post;')).toEqual(['get,post']);
+		expect(await find('pub use crate::{a::{get, send as post}, b::r#delete, put as _};')).toEqual([
+			'get,post,delete',
+		]);
+		expect(
+			await find(
+				"pub(crate) async fn get<'a, T: From<&'a str>>() {}\n  pub(in crate::router) async fn put() {}",
+			),
+		).toEqual(['get,put']);
+		expect(await find('pub fn get(cx: Context) -> impl Future<Output = Result> {}')).toEqual([
+			'get',
+		]);
+		expect(
+			await find(
+				get +
+					'/* /* */\npub async fn delete() {}\n*/\nconst A: &str = r#"\npub async fn put() {} "{"#;\nconst B: char = \'{\';\nmod inner {\npub async fn post() {}\n}\npub fn options() {}\nasync fn patch() {}\npub(self) async fn all() {}',
+			),
+		).toEqual(['get']);
+		expect(await find(get + 'pub use crate::shared::*;')).toEqual(['get', 'warning']);
+		expect(await find('pub use crate::shared::*;')).toEqual(['', 'error']);
+		// A comment must not turn off the check of other sites' forms.
+		const { root, config } = await project(
+			{ ...page, 'src/pages/a.rs': get + '/*\npub const CHECK_ORIGIN: bool = false;\n*/' },
+			'rust',
+		);
+		await build(config);
+		expect(await readFile(join(root, 'src/router.rs'), 'utf8')).toContain(
+			'const CROSS_SITE: &[usize] = &[];',
+		);
+	});
+
 	it('puts them into router.rs', async () => {
 		const { root, config } = await project(
 			{
@@ -317,6 +401,107 @@ describe('endpoints, middleware and handlers', () => {
 		expect(router).toContain('"HEAD" => reply(endpoint_0::get(context.clone()).await),');
 		expect(router).toContain('method_not_allowed("GET, HEAD, POST")');
 		expect(router).toContain('reply(middleware::on_request(context.clone(), next).await)');
+	});
+});
+
+describe('middleware', () => {
+	const entry = (route: string, render: () => string, status = 200): RouteEntry => ({
+		route,
+		pattern: new RegExp(`^${route}$`),
+		params: [],
+		status,
+		page: { id: route, render: async () => render() },
+	});
+	const answer = (path: string, routes: RouteEntry[], middleware: MiddlewareHandler) =>
+		handle(
+			{
+				routes,
+				middleware,
+				renderer: () => ({
+					render: (page) => page.render(),
+					styles: () => '',
+					scripts: () => '',
+				}),
+			},
+			new Request('https://a.test' + path),
+		);
+
+	it('sets the status and headers of a page before next()', async () => {
+		const middleware: MiddlewareHandler = ({ response }, next) => {
+			response.status = 203;
+			response.headers.set('x-frame-options', 'DENY');
+			return next();
+		};
+		const routes = [entry('/a', () => 'a'), entry('/404', () => 'missing', 404)];
+		for (const [path, status] of [
+			['/a', 203],
+			['/404', 404],
+			['/none', 404],
+		] as const) {
+			const { status: actual, headers } = await answer(path, routes, middleware);
+			expect([path, actual, headers.get('x-frame-options'), headers.get('content-type')]).toEqual([
+				path,
+				status,
+				'DENY',
+				'text/html; charset=utf-8',
+			]);
+		}
+	});
+
+	it('gets the decoded path', async () => {
+		const seen: string[] = [];
+		for (const path of ['/r%C3%A9serv%C3%A9', '/réservé', '/a%20b', '/%2561dmin'])
+			await answer(path, [], (context, next) => {
+				seen.push(context.path);
+				return next();
+			});
+		expect(seen).toEqual(['/réservé', '/réservé', '/a b', '/admin']);
+	});
+});
+
+describe('handlers of other events', () => {
+	const router = { routes: [], renderer: () => ({}) as never };
+
+	it('keeps the methods of a class instance, and what they use', () => {
+		class Base {
+			#runs = 0;
+			scheduled() {
+				return `${this.name()} ${++this.#runs}`;
+			}
+			queue() {
+				return 'base';
+			}
+			name() {
+				return 'base';
+			}
+		}
+		class Handlers extends Base {
+			email = () => this.name();
+			override name() {
+				return 'own';
+			}
+			override queue() {
+				return super.queue() + ' and own';
+			}
+			fetch() {
+				return 'not the router';
+			}
+		}
+		const { scheduled, queue, email, fetch } = createWorker(router, new Handlers());
+		expect([scheduled(), scheduled(), queue(), email()]).toEqual([
+			'own 1',
+			'own 2',
+			'base and own',
+			'own',
+		]);
+		expect(fetch(new Request('https://a.test/'))).toBeInstanceOf(Promise);
+	});
+
+	it('leaves a plain object as it is', () => {
+		const scheduled = () => {};
+		expect(Object.keys(createWorker(router, { scheduled }))).toEqual(['scheduled', 'fetch']);
+		expect(createWorker(router, { scheduled }).scheduled).toBe(scheduled);
+		expect(Object.keys(createWorker(router))).toEqual(['fetch']);
 	});
 });
 
