@@ -1,5 +1,5 @@
-import { existsSync, realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ResolverFactory } from 'rolldown/experimental';
 
@@ -91,6 +91,40 @@ function findPackageFile(specifier: string, directory: string): URL | null {
 	}
 }
 
+/**
+ * Add the files that Sass code loads to `inputs`, for when it does not compile: Sass then lists none,
+ * and the error may be fixed in any of them. Names that are found but not loaded do no harm.
+ */
+function addLoaded(code: string, file: string, inputs: Set<string>, seen = new Set([file])) {
+	const directory = dirname(file);
+	const find = (path: string) =>
+		[path, join(path, 'index')].flatMap((base) =>
+			['', '_'].flatMap((prefix) =>
+				['', '.scss', '.sass', '.css']
+					.map((extension) => join(dirname(base), prefix + basename(base) + extension))
+					.filter((name) => statSync(name, { throwIfNoEntry: false })?.isFile()),
+			),
+		);
+	const loads = /@(?:use|forward|import)\s+([^;\n]+(?:,\s*\n[^;\n]+)*)|load-css\(([^)]+)/g;
+	for (const [, rule, call] of code.matchAll(loads))
+		for (const words of (rule ?? call).matchAll(/"([^"]+)"|'([^']+)'|([^\s,"'()]+)/g)) {
+			const specifier = words[1] ?? words[2] ?? words[3];
+			let files = find(
+				specifier.startsWith('file:') ? fileURLToPath(specifier) : resolve(directory, specifier),
+			);
+			if (!files.length) {
+				const url = findPackageFile(specifier, directory);
+				if (url) files = find(fileURLToPath(url));
+			}
+			for (const path of files) {
+				if (seen.has(path)) continue;
+				seen.add(path);
+				inputs.add(path);
+				if (sassLanguage(path)) addLoaded(readFileSync(path, 'utf8'), path, inputs, seen);
+			}
+		}
+}
+
 /** Compile Sass to CSS with the project's compiler. */
 export async function compileSass(
 	code: string,
@@ -137,6 +171,7 @@ export async function compileSass(
 			if (protocol === 'file:' && href !== url.href) inputs.add(fileURLToPath(href));
 		return css;
 	} catch (error) {
+		addLoaded(code, file, inputs);
 		const { sassMessage, span } = error as SassException;
 		if (sassMessage === undefined || !span) throw error;
 		const { line, column } = span.start;

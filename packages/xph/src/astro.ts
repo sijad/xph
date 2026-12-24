@@ -82,6 +82,11 @@ export async function parseTemplate(source: string): Promise<{
 		}
 		for (const child of Object.values(node)) maskNames(child);
 	};
+	/** Mask the names in the expression of a container or a spread. */
+	const maskExpression = (node: any, expression: any): void => {
+		// Few expressions have such names, and walking the parser's nodes is slow.
+		if (/\s(?:[@:]|[\w-]+[:.])/.test(source.slice(node.start, node.end))) maskNames(expression);
+	};
 	function normalize(node: any): TemplateNode {
 		const span = { start: node.start ?? 0, end: node.end ?? 0 };
 		switch (node.type) {
@@ -105,6 +110,10 @@ export async function parseTemplate(source: string): Promise<{
 				};
 			case 'JSXElement': {
 				const opening = node.openingElement;
+				for (const a of opening.attributes)
+					if (a.type === 'JSXSpreadAttribute') maskExpression(a, a.argument);
+					else if (a.value?.type === 'JSXExpressionContainer')
+						maskExpression(a.value, a.value.expression);
 				const written = source.slice(opening.name.start, opening.name.end);
 				// HTML ignores case, so `<sCRIPT>` is a script. A capitalized name is a component.
 				const name = /^(?:s[Cc][Rr][Ii][Pp][Tt]|s[Tt][Yy][Ll][Ee])$/.test(written)
@@ -141,9 +150,7 @@ export async function parseTemplate(source: string): Promise<{
 			case 'JSXExpressionContainer':
 				if (node.expression.type === 'JSXEmptyExpression')
 					return { type: 'empty-expression', ...span };
-				// Few expressions have such names, and walking the parser's nodes is slow.
-				if (/\s(?:[@:]|[\w-]+[:.])/.test(source.slice(span.start, span.end)))
-					maskNames(node.expression);
+				maskExpression(node, node.expression);
 				return { type: 'expression', ...span };
 			case 'AstroComment':
 				return { type: 'comment', value: node.value, ...span };

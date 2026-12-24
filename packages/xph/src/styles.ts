@@ -232,7 +232,13 @@ export class Assets {
 			}
 			content =
 				type === 'css'
-					? minifyCSS(await bundleCSS(content, dirname(filename), inputs), filename + '.css')
+					? minifyCSS(
+							await bundleCSS(content, dirname(filename), inputs, {
+								root: ctx.options.root ?? process.cwd(),
+								warn: (await projectPlugins(ctx, n.start)).warn,
+							}),
+							filename + '.css',
+						)
 					: await bundleScript(content, filename, inputs, ctx.options.root ?? process.cwd());
 			ctx.result.assets.push({ type, content, filename: `${hash(content)}.${type}` });
 		} catch (e) {

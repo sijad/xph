@@ -154,8 +154,17 @@ it('matches static and runtime style object serialization', () => {
 });
 
 it('takes the attributes of Alpine as they are written, as Astro does', async () => {
+	const card = await compile(
+		'---\nexport interface Props { icon: string }\n---\n<Fragment set:html={props.icon} />',
+		{ filename: 'Card.xph', target: 'js' },
+	);
+	expect(card.diagnostics).toEqual([]);
 	const render = async (template: string) => {
-		const result = await compile(template, { filename: 'Alpine.xph', target: 'js' });
+		const result = await compile(template, {
+			filename: 'Alpine.xph',
+			target: 'js',
+			components: { Card: { id: 'Card', props: card.props } },
+		});
 		return { html: result.js?.render, messages: result.diagnostics.map((d) => d.message) };
 	};
 	const written = `<p @click.prevent="a = 1" :class="{ b }" x-on:click="c">x</p>`;
@@ -163,6 +172,17 @@ it('takes the attributes of Alpine as they are written, as Astro does', async ()
 		const { html, messages } = await render(template);
 		expect(messages, template).toEqual([]);
 		expect(JSON.parse(`"${/<p .*?x<\/p>/.exec(html!)![0]}"`)).toBe(written);
+	}
+	const front = '---\nimport Card from "./Card.xph";\n---\n';
+	for (const template of [
+		`<Card icon={${written}} />`,
+		`<Card {...{ icon: ${written} }} />`,
+		`<Card icon={${written}}>y</Card>`,
+		`{true && <Card icon={${written}} />}`,
+	]) {
+		const { html, messages } = await render(front + template);
+		expect(messages, template).toEqual([]);
+		expect(html, template).toContain(JSON.stringify(written).slice(1, -1));
 	}
 	for (const [template, message] of [
 		['<p client:load>x</p>', 'Unsupported directive client:load'],

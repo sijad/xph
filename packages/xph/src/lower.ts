@@ -130,7 +130,8 @@ export function gatherExpressions(
 					a.kind === 'spread'
 						? source.indexOf('...', a.start) + 3
 						: source.indexOf('{', a.start) + 1;
-				input(a.value, start, a);
+				// Not `a.value`, whose names TSX may not parse.
+				input(source.slice(start, start + a.value.length), start, a);
 			}
 		if (n.type === 'component' && isDynamicTag(n.name)) input(n.name, n.start + 1, n);
 		else if (n.type === 'component') {

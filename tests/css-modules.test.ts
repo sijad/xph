@@ -107,6 +107,30 @@ describe('CSS modules in components', () => {
 		},
 	);
 
+	it('reports names that a composed file lacks, and files that compose each other', async () => {
+		const root = await project({
+			'a.module.css': ".a { composes: nope b from './b.module.css' }",
+			'b.module.css': '.b { color: red }',
+			'nested.module.css': ".n { composes: a from './a.module.css' }",
+			'value.module.css': "@value none from './b.module.css'; .v { color: none }",
+			'one.module.css': ".one { composes: two from './two.module.css' }",
+			'two.module.css': ".two { composes: one from './one.module.css' }",
+		});
+		const check = async (module: string) =>
+			messages(
+				await compile(page(`import s from './${module}.module.css';`, '<p class={s.a} />'), {
+					target: 'js',
+					root,
+					filename: join(root, 'Page.xph'),
+				}),
+			);
+		const missing = `Asset: ${join(root, 'a.module.css')}: Cannot find "nope" in "./b.module.css". It has: b.`;
+		expect(await check('a')).toEqual([missing]);
+		expect(await check('nested')).toEqual([missing]);
+		expect(await check('value')).toEqual([expect.stringContaining('Cannot find "none"')]);
+		expect(await check('one')).toEqual([expect.stringContaining('Circular dependency')]);
+	});
+
 	it('composes classes, also of other files, and rebuilds when those change', async () => {
 		const root = await project({
 			'src/a.module.css':
