@@ -159,6 +159,29 @@ pub fn context() -> Context {
         .expect("context() is only available while a request is answered")
 }
 
+mod workers {
+    use worker::{js_sys, wasm_bindgen, wasm_bindgen::prelude::*};
+
+    #[wasm_bindgen(module = "cloudflare:workers")]
+    extern "C" {
+        #[wasm_bindgen(js_name = waitUntil)]
+        pub fn wait_until(promise: &js_sys::Promise);
+    }
+}
+
+/// Lets work continue after the response, as \`waitUntil\` from "cloudflare:workers" does in
+/// JavaScript. \`context()\` is still this request's in it.
+pub fn wait_until(work: impl Future<Output = ()> + 'static) {
+    let context = CONTEXT.with(|context| context.borrow().clone());
+    workers::wait_until(&worker::wasm_bindgen_futures::future_to_promise(async move {
+        match context {
+            Some(context) => Scope { context, future: pin!(work) }.await,
+            None => work.await,
+        }
+        Ok(worker::wasm_bindgen::JsValue::UNDEFINED)
+    }));
+}
+
 /// What endpoints and middleware return: \`Result\` is \`Result<Response>\`. \`?\` works on any error.
 pub type Result<T = Response> = std::result::Result<T, ::xph::ServerError>;
 

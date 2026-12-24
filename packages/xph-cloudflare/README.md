@@ -200,6 +200,19 @@ Forms that other sites post get a 403, as in Astro. To accept them, such as from
 provider, an endpoint has `export const checkOrigin = false;`, or in Rust
 `pub const CHECK_ORIGIN: bool = false;`. JSON requests are not checked.
 
+## Work after the response
+
+`waitUntil` lets work such as logging finish after the response is sent. JavaScript imports it
+from `cloudflare:workers`, and Rust has it in the router:
+
+```ts
+waitUntil(saveEvent(event));
+```
+
+```rust
+crate::router::wait_until(async move { save_event(event).await });
+```
+
 ## Middleware
 
 `src/middleware.ts` or `src/middleware.rs` runs before every page and endpoint, and before the

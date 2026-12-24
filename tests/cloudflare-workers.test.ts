@@ -3,7 +3,7 @@
  * kind of route. Slow, and it downloads wrangler, so it runs only with XPH_CLOUDFLARE_E2E=1. The
  * Rust template needs Rust from rustup; its build installs worker-build.
  */
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import {
 	chmod,
@@ -225,6 +225,15 @@ describe.skipIf(!enabled).each([
 		expect((await get(stylesheet)).headers.get('cache-control')).toBe(
 			'public, max-age=31536000, immutable',
 		);
+
+		// Work that continues after the response, with the context of its request.
+		for (const q of ['1', '2'])
+			expect((await get('/api/background?q=' + q, { method: 'POST' })).status).toBe(202);
+		expect((await get('/api/background')).body).toBe('[]');
+		await vi.waitFor(async () => expect((await get('/api/background')).body).toBe('["1","2"]'), {
+			timeout: 5000,
+			interval: 100,
+		});
 
 		expect((await get('/cdn-cgi/handler/scheduled?cron=*+*+*+*+*')).body).toBe('ok');
 	}, 600_000);
