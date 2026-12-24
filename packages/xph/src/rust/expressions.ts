@@ -5,6 +5,7 @@ import type { SharedExpressionPrograms } from '../typescript-host.js';
 import type { Mapping } from '../types.js';
 import { dataLiteral } from './data.js';
 import {
+	byValue,
 	RustTypes,
 	UnsupportedType,
 	isOption,
@@ -27,6 +28,8 @@ export interface Emitted {
 	rt: RT;
 	/** An lvalue that can be borrowed or cloned; otherwise an owned temporary. */
 	place: boolean;
+	/** A place inside a temporary, which ends with its statement or block. */
+	temporary?: boolean;
 	/** A `&'static str` literal, converted to the type it is used as. */
 	str?: boolean;
 }
@@ -173,6 +176,70 @@ export class RustExpressions extends Expressions {
 		return this.coerce(this.typed(n), target);
 	}
 
+	/** Emit an argument of a Server method, which borrows what `byValue` types don't copy. */
+	private argument(n: ts.Expression, target: RT): string {
+		if (byValue(target)) return this.emitAs(n, target);
+		const { borrowed, owned } = this.reference(n, target);
+		if (borrowed) return borrowed;
+		// A temporary, which lives until the call returns.
+		if (target.k !== 'option') return `&(${owned})`;
+		return `(${owned}).${['string', 'vec'].includes(target.of.k) ? 'as_deref' : 'as_ref'}()`;
+	}
+
+	/**
+	 * A value as `emitAs` gives it, and a reference to it if it is stored already: in a
+	 * `temporary`, or somewhere that outlives the call.
+	 */
+	private reference(
+		n: ts.Expression,
+		target: RT,
+	): { borrowed?: string; temporary?: boolean; owned: string } {
+		if (ts.isParenthesizedExpression(n)) return this.reference(n.expression, target);
+		if (ts.isConditionalExpression(n) && !this.constantNode(n)) {
+			const test = this.condition(n.condition);
+			const yes = this.reference(n.whenTrue, target);
+			const no = this.reference(n.whenFalse, target);
+			const either = (a: string, b: string) => `(if ${test} { ${a} } else { ${b} })`;
+			return {
+				// A branch's temporaries end with it, so its value has to outlive them.
+				borrowed:
+					!yes.temporary && !no.temporary && yes.borrowed && no.borrowed
+						? either(yes.borrowed, no.borrowed)
+						: undefined,
+				owned: either(yes.owned, no.owned),
+			};
+		}
+		if (ts.isArrayLiteralExpression(n) || ts.isObjectLiteralExpression(n))
+			return { owned: this.emitAs(n, target) };
+		const e = this.typed(n);
+		return {
+			borrowed: this.borrow(e, target),
+			temporary: e.temporary,
+			owned: this.coerce(e, target),
+		};
+	}
+
+	/** A reference to a stored value of the target type; undefined when it has to be converted. */
+	private borrow(e: Emitted, target: RT): string | undefined {
+		if (target.k === 'option') {
+			if (e.rt.k === 'unit') return 'None';
+			if (!isOption(e.rt)) {
+				const some = this.borrow(e, target.of);
+				return some && `Some(${some})`;
+			}
+			if (!e.place || !sameType(e.rt, target)) return;
+			return `${e.code}.${['string', 'vec'].includes(target.of.k) ? 'as_deref' : 'as_ref'}()`;
+		}
+		if (e.str) return target.k === 'string' ? e.code : undefined;
+		if (!e.place) return;
+		if (isOption(e.rt)) return this.borrow(this.narrowed(e), target);
+		if (target.k === 'string' && e.rt.k === 'enum') return `${e.code}.as_str()`;
+		if (!sameType(e.rt, target)) return;
+		if (target.k === 'string') return `${e.code}.as_str()`;
+		if (target.k === 'vec') return `${e.code}.as_slice()`;
+		return `&${e.code}`;
+	}
+
 	private constantNode(n: ts.Expression) {
 		return this.foldConstants && !!this.staticValue(n);
 	}
@@ -235,7 +302,12 @@ export class RustExpressions extends Expressions {
 	/** The present value of an Option that TypeScript narrowed. */
 	narrowed(e: Emitted): Emitted {
 		if (!isOption(e.rt)) return e;
-		return { code: `(*::xph::narrow(&(${e.code}))?)`, rt: e.rt.of, place: true };
+		return {
+			code: `(*::xph::narrow(&(${e.code}))?)`,
+			rt: e.rt.of,
+			place: true,
+			temporary: !e.place || e.temporary,
+		};
 	}
 
 	/** An `f64` for an arithmetic operand. */
@@ -277,6 +349,7 @@ export class RustExpressions extends Expressions {
 				code: `${base.code}.${fieldIdents(struct.fields)[index]}`,
 				rt: field.optional ? option(field.rt) : field.rt,
 				place: base.place,
+				temporary: base.temporary,
 			};
 		}
 		if (base.rt.k === 'map')
@@ -286,7 +359,12 @@ export class RustExpressions extends Expressions {
 				place: false,
 			};
 		if (base.rt.k === 'json')
-			return { code: `${base.code}[${rustString(name)}]`, rt: { k: 'json' }, place: base.place };
+			return {
+				code: `${base.code}[${rustString(name)}]`,
+				rt: { k: 'json' },
+				place: base.place,
+				temporary: base.temporary,
+			};
 		if (base.rt.k === 'union') return this.unionMember(base, base.rt, name, n);
 		return this.fail(n, 'Unsupported property access.');
 	}
@@ -537,7 +615,7 @@ export class RustExpressions extends Expressions {
 			const index = this.server.of.fields.indexOf(field);
 			const fn = field.rt;
 			const args = n.arguments.map((argument, i) =>
-				this.emitAs(argument, fn.params[i]?.rt ?? { k: 'json' }),
+				this.argument(argument, fn.params[i]?.rt ?? { k: 'json' }),
 			);
 			return {
 				code: `(server.${fieldIdents(this.server.of.fields)[index]})(${args.join(', ')})`,

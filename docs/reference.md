@@ -175,7 +175,7 @@ export interface Server {
 <script is:server>
 	Server {
 		item_count: props.items.len() as f64,
-		label: |name: String| format!("{name}:"),
+		label: |name: &str| format!("{name}:"),
 	}
 </script>
 

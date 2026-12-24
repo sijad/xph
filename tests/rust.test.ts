@@ -443,6 +443,114 @@ describe.skipIf(!hasCargo)('Rust server values', () => {
 			await rm(root, { recursive: true, force: true });
 		}
 	}, 600_000);
+
+	it('passes method arguments by reference', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'xph-rust-methods-'));
+		try {
+			await mkdir(join(root, 'src'));
+			await writeFile(
+				join(root, 'src', 'Box.xph'),
+				'---\nexport interface Props { title: string }\n---\n<b title={props.title}><slot /></b>',
+			);
+			await writeFile(
+				join(root, 'src', 'Page.xph'),
+				`---
+import Box from "./Box.xph";
+export interface Post { title: string; tags: string[]; note: string | null }
+export type Size = 'small' | 'large';
+export interface Props {
+	posts: Post[]; first: Post | null; size: Size; on: boolean; n: number; id: string | number;
+	names: Record<string, string>; at: Date; more: string[] | null; maybe: number | null;
+}
+export interface Server {
+	text(value: string): string;
+	note(value: string | null): string;
+	post(value: Post): string;
+	maybePost(value: Post | null): string;
+	list(values: string[]): string;
+	maybeList(values: string[] | null): string;
+	names(values: Record<string, string>): string;
+	id(value: string | number): string;
+	copied(size: Size, on: boolean, n: number, at: Date, maybe: number | null): string;
+}
+const site = { name: 'Site', words: ['x', 'y'] };
+---
+<script is:server>
+  let prefix = &props.id;
+  Server {
+    text: |value| format!("{value}."),
+    note: |value: Option<&str>| value.unwrap_or("none").to_owned(),
+    post: |value: &types::Post| format!("{}/{}", value.title, value.tags.len()),
+    maybe_post: |value: Option<&types::Post>| value.map_or("none".into(), |post| post.title.clone()),
+    list: |values: &[String]| values.join("+"),
+    maybe_list: |values: Option<&[String]>| values.map_or("none".into(), |values| values.join("+")),
+    names: |values| values.values().cloned().collect::<Vec<_>>().join("+"),
+    id: move |value| format!("{}{}", xph::string(value), xph::string(prefix)),
+    copied: |size: types::Size, on: bool, n: f64, at: xph::Date, maybe: Option<f64>| format!("{size} {on} {n} {at} {maybe:?}"),
+  }
+</script>
+{props.posts.map((post) => <Box title={server.text(post.title)}>{server.post(post)} {server.note(post.note)} {server.list(post.tags)} {server.maybePost(post)}</Box>)}
+<p>{server.text('a')} {server.text(\`b\${props.n}\`)} {server.text(props.size)} {server.text(props.on ? props.posts[0].title : 'c')} {server.text(props.on ? \`d\${props.n}\` : props.size)} {server.text(props.first?.title ?? 'e')} {server.text(site.name)}</p>
+<p>{server.note(null)} {server.note('f')} {server.note(\`g\${props.n}\`)} {server.note(props.on ? null : 'h')} {server.note(props.first?.note ?? null)}</p>
+<p>{props.first && server.post(props.first)} {server.post({ title: 'i', tags: [], note: null })} {server.maybePost(props.first)} {server.maybePost(null)}</p>
+<p>{server.list(['j', props.size])} {server.list(site.words)} {server.maybeList(props.more)} {server.maybeList(['k'])} {server.names(props.names)}</p>
+<p>{server.id(props.id)} {server.id(1)} {server.id('l')} {server.copied(props.size, props.on, props.n, props.at, props.maybe)}</p>
+`,
+			);
+			const built = await build({ target: 'rust', root, srcDir: 'src', outDir: 'app/src/views' });
+			expect(built.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+			const page = await readFile(join(root, 'app/src/views/page.rs'), 'utf8');
+			expect(page).toMatch(/PostFn: Fn\(&super::types::\w+\) -> String,/);
+			expect(page).toContain('NoteFn: Fn(Option<&str>) -> String,');
+			// Stored values are borrowed as they are.
+			expect(page).toMatch(/\(server\.post\)\(&\(\*\w+\)\)/);
+			expect(page).toMatch(/\(server\.text\)\(\(\*\w+\)\.title\.as_str\(\)\)/);
+			const app = join(root, 'app');
+			await writeFile(
+				join(app, 'Cargo.toml'),
+				`[package]\nname = "xph-methods"\nversion = "0.0.0"\nedition = "2024"\n\n[dependencies]\nxph = { path = ${JSON.stringify(runtime)} }\n`,
+			);
+			await writeFile(
+				join(app, 'src', 'main.rs'),
+				`mod views;
+use views::{page, types};
+
+fn send<F: std::future::Future + Send>(future: F) -> F {
+    future
+}
+
+fn main() {
+    let post = types::Post { title: "T".into(), tags: vec!["a".into(), "b".into()], note: Some("N".into()) };
+    let props = page::Props {
+        posts: vec![post.clone()],
+        first: Some(post),
+        size: types::Size::Large,
+        on: true,
+        n: 2.0,
+        id: xph::Scalar::from("id"),
+        names: [("k".to_string(), "v".to_string())].into_iter().collect(),
+        at: xph::Date::from_millis(0),
+        more: None,
+        maybe: Some(3.0),
+    };
+    print!("{}", xph::block_on(send(page::render(&props))).unwrap());
+}
+`,
+			);
+			const ran = cargo(app, ['run', '--quiet']);
+			expect(ran.stderr).toBe('');
+			expect(ran.stdout.replace(/>\s+</g, '><').trim()).toBe(
+				'<b title="T.">T/2 N a+b T</b>' +
+					'<p>a. b2. large. T. d2. T. Site.</p>' +
+					'<p>none f g2 none N</p>' +
+					'<p>T/2 i/0 T none</p>' +
+					'<p>j+large x+y none k v</p>' +
+					'<p>idid 1id lid large true 2 1970-01-01T00:00:00.000Z Some(3.0)</p>',
+			);
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	}, 600_000);
 });
 
 describe.skipIf(!hasCargo)('Rust async rendering', () => {
