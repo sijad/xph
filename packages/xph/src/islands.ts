@@ -3,6 +3,14 @@ import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:p
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { OutputOptions, Plugin } from 'rolldown';
 import { ResolverFactory } from 'rolldown/experimental';
+import {
+	aliasTargets,
+	isExistingFile,
+	moduleAlias,
+	moduleFile,
+	relativePath,
+	withoutAlias,
+} from './aliases.js';
 import { isCSSModule, isStylesheet } from './bundle.js';
 import { compileSass } from './sass.js';
 import type { Config, IslandCompiler, Renderer } from './types.js';
@@ -20,7 +28,7 @@ export interface Island {
 	name: string;
 	/** What the component file imports it from. */
 	path: string;
-	/** The export, such as `default`. */
+	/** The export, such as `default`, or a member of one, such as `Menu.Item`. */
 	export: string;
 	renderer: string;
 }
@@ -85,6 +93,24 @@ export function renderersOf(file: string, renderers: Renderer[], root: string): 
 	return dependency ? able : [];
 }
 
+/**
+ * The path of a component's file, which an import may name through an alias or without its
+ * extension. Any other specifier is returned as it is.
+ */
+export function islandPath(specifier: string, directory: string, extensions: string[]): string {
+	const path = withoutAlias(specifier, directory);
+	const isIsland = (file: string) =>
+		ISLAND_FILE.test(file) || extensions.some((extension) => file.endsWith(extension));
+	if (isIsland(path)) return path;
+	const local = /^\.\.?(?:\/|$)/.test(path) || isAbsolute(path);
+	for (const target of local ? [resolve(directory, path)] : aliasTargets(path, directory)) {
+		if (isExistingFile(target)) return path;
+		const file = moduleFile(target);
+		if (file) return isIsland(file) ? relativePath(directory, file) : path;
+	}
+	return path;
+}
+
 /** The renderer for an imported component. Throws when there is not exactly one. */
 export function rendererFor(
 	path: string,
@@ -122,7 +148,10 @@ export function islandScript(islands: Island[]): string {
 	const modules = islands.map(
 		(island) =>
 			`${JSON.stringify(island.name)}: {
-	component: () => import(${JSON.stringify(island.path)}).then((m) => m[${JSON.stringify(island.export)}]),
+	component: () => import(${JSON.stringify(island.path)}).then((m) => m${island.export
+		.split('.')
+		.map((name) => `[${JSON.stringify(name)}]`)
+		.join('')}),
 	renderer: () => import(${JSON.stringify(RENDERER + island.renderer)}),
 },`,
 	);
@@ -166,7 +195,7 @@ export async function islandPlugins(
 		);
 	};
 	/** A module a renderer names: one of xph's own, or one the project can import. */
-	const moduleFile = (specifier: string) =>
+	const rendererModule = (specifier: string) =>
 		specifier.startsWith('xph/')
 			? join(ownDirectory, specifier.slice('xph/'.length) + extension)
 			: resolveInProject(specifier);
@@ -176,7 +205,7 @@ export async function islandPlugins(
 	for (const renderer of renderers) {
 		if (!renderer.compiler) continue;
 		const compiler: { default: IslandCompiler } = await import(
-			pathToFileURL(moduleFile(renderer.compiler)).href
+			pathToFileURL(rendererModule(renderer.compiler)).href
 		);
 		compilers.push(
 			...(await compiler.default({
@@ -186,6 +215,7 @@ export async function islandPlugins(
 				// Of several, the first: each file is compiled once.
 				handles: (file) => renderersOf(file, renderers, root)[0] === renderer,
 				importFromProject,
+				resolveAlias: (specifier, file, types) => moduleAlias(specifier, dirname(file), types),
 				watch: (file) => void inputs.add(resolve(file)),
 				async compileStyle(code, file, language) {
 					if (!language || /^(?:css|postcss|pcss)$/.test(language)) return code;
@@ -228,7 +258,7 @@ export async function islandPlugins(
 					const renderer = renderers.find((renderer) => renderer.name === name)!;
 					const client = (dev && renderer.devClient) || renderer.client;
 					return client.startsWith('xph/')
-						? moduleFile(client)
+						? rendererModule(client)
 						: this.resolve(client, project, { skipSelf: true });
 				}
 				// Built into xph, but in its source a dependency.

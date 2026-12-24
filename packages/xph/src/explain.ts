@@ -336,7 +336,7 @@ const rules: Rule[] = [
 		code: 'dynamic-tag',
 		match: /^Dynamic element names must have string type\./,
 		hint: (text) =>
-			/^[A-Z]/.test(text)
+			/^[A-Z][\w$]*$/.test(text)
 				? `To render a component, import it: \`import ${/^\w+/.exec(text)?.[0] ?? 'Name'} from './${/^\w+/.exec(text)?.[0] ?? 'Name'}.xph';\`.`
 				: undefined,
 	},

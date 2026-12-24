@@ -8,6 +8,7 @@ import postcssModules from 'postcss-modules';
 import loadPostcssConfig from 'postcss-load-config';
 import type { OutputChunk, Plugin, RolldownOutput } from 'rolldown';
 import { ResolverFactory } from 'rolldown/experimental';
+import { resolveAlias } from './aliases.js';
 import { compileSass, SassError, sassLanguage, type SassOptions } from './sass.js';
 
 /** A module id that names no file: Rolldown's virtual `\0` ids and `<xph-...>` placeholders. */
@@ -51,8 +52,10 @@ const packages = new ResolverFactory({
 	mainFields: ['style', 'main'],
 });
 
-/** Resolve a stylesheet `@import` relative to its importer, else from node_modules. */
+/** Resolve a stylesheet `@import`: an alias, relative to its importer, or from node_modules. */
 export function resolveCSS(specifier: string, directory: string): string {
+	const aliased = resolveAlias(specifier, directory);
+	if (aliased) return aliased;
 	if (/^[./]/.test(specifier) || isAbsolute(specifier)) return resolve(directory, specifier);
 	const { path } = packages.sync(directory, specifier);
 	if (!path) throw new Error(`Could not resolve "${specifier}"`);

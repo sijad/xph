@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir, realpath } from 'node:fs/promises';
 import { resolve, relative, sep, join } from 'node:path';
 import { build as bundle } from 'rolldown';
+import { svgPlugin } from './images.js';
+import { aliasPlugin } from './aliases.js';
 import { compile, finish, prepare, type Prepared } from './compiler.js';
 import { SharedExpressionPrograms } from './typescript-host.js';
 import { cssPlugin, errorInputs, isFile, loadPostCSS } from './bundle.js';
@@ -220,12 +222,17 @@ async function buildProject(
 	}
 	for (const file of sources) await visit(file);
 
-	// Styles can depend on PostCSS configuration and plugin inputs outside the component.
+	// Styles can depend on PostCSS configuration and plugin inputs outside the component. An import
+	// through an alias may not say that it is one, but what it compiled to does.
+	const hasStyles = ({ assets, inputs = [] }: CompileResult) =>
+		assets.some((asset) => asset.type === 'css') ||
+		inputs.some((input) => /\.(css|scss|sass|svg)$/.test(input));
 	const reusable = (file: string) =>
 		unchangedOf(file) &&
 		(options.sourceOnly ||
 			(!/<style\b/.test(sourceText.get(file)!) &&
-				!/\.(css|scss|sass|svg)['"]/.test(sourceText.get(file)!)));
+				!/\.(css|scss|sass|svg)['"]/.test(sourceText.get(file)!) &&
+				!hasStyles(cache!.get(file)!.result)));
 	const compileOptions = (file: string, bindings: Record<string, ComponentBinding>) => ({
 		filename: file,
 		target: config.target,
@@ -342,6 +349,9 @@ async function buildProject(
 				platform: 'browser',
 				logLevel: 'silent',
 				plugins: [
+					aliasPlugin(browserInputs, (importer) =>
+						importer.startsWith('\0') ? entries.get(importer.slice(1))?.file : undefined,
+					),
 					{
 						name: 'xph-browser',
 						resolveId(source, importer) {
@@ -360,6 +370,7 @@ async function buildProject(
 						},
 					},
 					...(await islandPlugins(config, realRoot, browserInputs, warn, dev)),
+					svgPlugin(),
 					cssPlugin(browserInputs, realRoot, {
 						plugins: async () => ({
 							config: await loadPostCSS(realRoot),

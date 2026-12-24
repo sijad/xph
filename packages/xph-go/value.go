@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -24,6 +25,9 @@ type Null struct{}
 
 // Undefined is JavaScript `undefined` in an expression.
 type Undefined struct{}
+
+// Date is JavaScript's Date: a time.Time, with JavaScript's milliseconds once an island has it.
+type Date = time.Time
 
 // Pair is one entry of a Map.
 type Pair[V any] struct {
@@ -126,6 +130,7 @@ var (
 	orderedType   = reflect.TypeFor[orderedMap]()
 	nullType      = reflect.TypeFor[Null]()
 	undefinedType = reflect.TypeFor[Undefined]()
+	dateType      = reflect.TypeFor[Date]()
 )
 
 // view returns the JavaScript view of a value. A nil pointer is undefined, a nil Data is null.

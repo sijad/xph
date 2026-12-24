@@ -1,3 +1,4 @@
+import type { Restoration } from './contracts.js';
 import type { CompileContext } from './context.js';
 import type { Expressions } from './expressions.js';
 import type { Lowering } from './lower.js';
@@ -40,7 +41,10 @@ export interface RunInput {
 	root: string;
 	/** The component to render. */
 	id: string;
+	/** JSON data, whose dates are as `Date.toISOString()` writes them. */
 	props: Record<string, unknown>;
+	/** The dates and maps in `props`, for languages that read JSON without its types. */
+	restored: Restoration[];
 	/** Slot content as HTML, by slot name. */
 	slots: Record<string, string>;
 	/** A temporary directory inside `TargetRunner.directory`, removed afterwards. */

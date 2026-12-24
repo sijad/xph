@@ -116,7 +116,8 @@ pub fn public_object<const N: usize>(entries: [(&str, Data, bool); N]) -> Data {
     )
 }
 
-/// JSON text, as JavaScript writes it: `NaN` and `±Infinity` are `null`.
+/// The JSON text of an island's data, as JavaScript writes it: `NaN` is `null`. `±Infinity` is
+/// `±1e999`, which JavaScript reads as such.
 pub fn json(data: &Data) -> String {
     let mut out = String::new();
     write_json(&mut out, data);
@@ -128,7 +129,8 @@ fn write_json(out: &mut String, data: &Data) {
         Data::Null => out.push_str("null"),
         Data::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
         Data::Num(value) if value.is_finite() => out.push_str(&number_text(*value)),
-        Data::Num(_) => out.push_str("null"),
+        Data::Num(value) if value.is_nan() => out.push_str("null"),
+        Data::Num(value) => out.push_str(if *value > 0.0 { "1e999" } else { "-1e999" }),
         Data::Str(value) => write_json_string(out, value),
         Data::List(items) => {
             out.push('[');
@@ -561,6 +563,7 @@ mod tests {
             ("left out", Data::Null, true),
             ("kept", Data::Null, false),
             ("nan", Data::Num(f64::NAN), false),
+            ("inf", Data::Num(f64::NEG_INFINITY), false),
             (
                 "list",
                 Data::List(vec![Data::Num(-0.0), Data::Bool(true)]),
@@ -570,7 +573,7 @@ mod tests {
         ]);
         assert_eq!(
             json(&data),
-            "{\"text\":\"\\\"\\\\/\\n\\u0001\u{2028}é\",\"kept\":null,\"nan\":null,\"list\":[0,true],\"empty\":{}}"
+            "{\"text\":\"\\\"\\\\/\\n\\u0001\u{2028}é\",\"kept\":null,\"nan\":null,\"inf\":-1e999,\"list\":[0,true],\"empty\":{}}"
         );
     }
 

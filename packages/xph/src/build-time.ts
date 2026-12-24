@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import * as ts from './ts.js';
 import { build as bundle } from 'rolldown';
+import { aliasPlugin } from './aliases.js';
 import { bundleInputs, errorInputs } from './bundle.js';
 import { addInputs, type CompileContext } from './context.js';
 import { serializable } from './literal.js';
@@ -99,11 +100,13 @@ export async function evaluateBuildTime(
 		const contents =
 			fm.executable +
 			`\nglobalThis.__xphConstants={${fm.constantNames.join(',')}};\nglobalThis.__xphCalls=[${calls.map((node) => `() => (${node.getText(expressions.file)})`).join(',')}];`;
+		const configs = new Set<string>();
 		const output = await bundle({
 			input: entry,
 			platform: 'node',
 			logLevel: 'silent',
 			plugins: [
+				aliasPlugin(configs, (importer) => (importer === entry ? ctx.filename : undefined)),
 				{
 					name: 'xph-frontmatter',
 					resolveId(source, importer) {
@@ -116,7 +119,7 @@ export async function evaluateBuildTime(
 			write: false,
 			output: { format: 'cjs', codeSplitting: false },
 		});
-		addInputs(ctx, bundleInputs(output));
+		addInputs(ctx, [...bundleInputs(output), ...configs]);
 		const context: any = vm.createContext({
 			__xphConstants: {},
 			require: createRequire(ctx.filename),

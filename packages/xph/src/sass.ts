@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { aliasTargets } from './aliases.js';
 import { ResolverFactory } from 'rolldown/experimental';
 
 /** What xph uses of the `sass` and `sass-embedded` packages. */
@@ -76,8 +77,20 @@ async function loadSass(root: string): Promise<{ sass: Sass; embedded: boolean }
 	throw failure ?? new Error('Cannot find "sass". Install it in your project to use Sass.');
 }
 
-/** Where a package keeps what `@use 'package/…'` names. Sass itself adds extensions and underscores. */
-function findPackageFile(specifier: string, directory: string): URL | null {
+/** The files that Sass may mean by a path: it adds extensions and underscores. */
+const sassFiles = (path: string) =>
+	[path, join(path, 'index')].flatMap((base) =>
+		['', '_'].flatMap((prefix) =>
+			['', '.scss', '.sass', '.css']
+				.map((extension) => join(dirname(base), prefix + basename(base) + extension))
+				.filter((name) => statSync(name, { throwIfNoEntry: false })?.isFile()),
+		),
+	);
+
+/** Where an alias or a package keeps what `@use 'package/…'` names. */
+function findSassFile(specifier: string, directory: string): URL | null {
+	const aliased = aliasTargets(specifier, directory).find((path) => sassFiles(path).length);
+	if (aliased) return pathToFileURL(aliased);
 	if (/^(?:[./]|[a-z][a-z\d+.-]+:)/i.test(specifier)) return null;
 	const { path } = packages.sync(directory, specifier);
 	if (path && /\.(?:css|scss|sass)$/.test(path)) return pathToFileURL(path);
@@ -97,24 +110,16 @@ function findPackageFile(specifier: string, directory: string): URL | null {
  */
 function addLoaded(code: string, file: string, inputs: Set<string>, seen = new Set([file])) {
 	const directory = dirname(file);
-	const find = (path: string) =>
-		[path, join(path, 'index')].flatMap((base) =>
-			['', '_'].flatMap((prefix) =>
-				['', '.scss', '.sass', '.css']
-					.map((extension) => join(dirname(base), prefix + basename(base) + extension))
-					.filter((name) => statSync(name, { throwIfNoEntry: false })?.isFile()),
-			),
-		);
 	const loads = /@(?:use|forward|import)\s+([^;\n]+(?:,\s*\n[^;\n]+)*)|load-css\(([^)]+)/g;
 	for (const [, rule, call] of code.matchAll(loads))
 		for (const words of (rule ?? call).matchAll(/"([^"]+)"|'([^']+)'|([^\s,"'()]+)/g)) {
 			const specifier = words[1] ?? words[2] ?? words[3];
-			let files = find(
+			let files = sassFiles(
 				specifier.startsWith('file:') ? fileURLToPath(specifier) : resolve(directory, specifier),
 			);
 			if (!files.length) {
-				const url = findPackageFile(specifier, directory);
-				if (url) files = find(fileURLToPath(url));
+				const url = findSassFile(specifier, directory);
+				if (url) files = sassFiles(fileURLToPath(url));
 			}
 			for (const path of files) {
 				if (seen.has(path)) continue;
@@ -151,7 +156,7 @@ export async function compileSass(
 		importers: [
 			{
 				findFileUrl: (specifier: string, { containingUrl }: { containingUrl: URL | null }) =>
-					findPackageFile(
+					findSassFile(
 						specifier,
 						dirname(containingUrl?.protocol === 'file:' ? fileURLToPath(containingUrl) : file),
 					),

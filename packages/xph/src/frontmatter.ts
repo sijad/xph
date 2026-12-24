@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import type { Root } from 'postcss';
 import * as ts from './ts.js';
+import { aliasesOf, aliasTargets, withoutAlias } from './aliases.js';
 import { decodeHTMLAttribute } from 'entities';
 import {
 	parseTemplate,
@@ -13,11 +14,11 @@ import {
 import { contract, hasFunction, interfaceContract, SyntaxOnlyContractError } from './contracts.js';
 import { contractResolver } from './resolved-contracts.js';
 import { literalValue, serializable } from './literal.js';
-import type { CompileContext } from './context.js';
+import { addInputs, type CompileContext } from './context.js';
 import type { Expressions } from './expressions.js';
 import { isCSSModule, isRemote, isStylesheet } from './bundle.js';
 import { readCSSModule } from './styles.js';
-import { ISLAND_FILE, islandName, rendererFor, type Island } from './islands.js';
+import { ISLAND_FILE, islandName, islandPath, rendererFor, type Island } from './islands.js';
 import type { Contract, Mapping } from './types.js';
 
 interface SvgImport {
@@ -47,6 +48,8 @@ export interface Frontmatter {
 	svgImports: Map<string, SvgImport>;
 	/** Components of other frameworks, by the name they are used as. */
 	islands: Map<string, Island>;
+	/** What the frontmatter imports each value from, to say why it is no component. */
+	valueImports: Map<string, string>;
 }
 
 // The JSX namespace is module-local, found through the `@jsx` pragma, rather than global:
@@ -76,7 +79,10 @@ export async function analyzeFrontmatter(
 		cssModules: new Map(),
 		svgImports: new Map(),
 		islands: new Map(),
+		valueImports: new Map(),
 	};
+	// Its aliases decide what imports mean, those of the component's scripts and types too.
+	if (/\bimport\b/.test(source)) addInputs(ctx, aliasesOf(dirname(filename)).files);
 	const report = (e: unknown, node: ts.Node) =>
 		ctx.error((e as Error).message, start + node.getStart(sf), start + node.end);
 	// Copy a statement into the virtual file, mapping it back to its frontmatter source.
@@ -220,14 +226,17 @@ async function analyzeImport(
 	execute: (text: string, node: ts.Node) => void,
 	needsRuntime: (reason: string) => void,
 ) {
-	const path = (n.moduleSpecifier as ts.StringLiteral).text;
+	const specifier = (n.moduleSpecifier as ts.StringLiteral).text;
+	const directory = dirname(ctx.filename);
+	const path = withoutAlias(specifier, directory);
 	const clause = n.importClause;
 	const typeOnly = clause?.phaseModifier === ts.SyntaxKind.TypeKeyword;
 	if (path.endsWith('.xph')) {
 		const name = clause?.name?.text;
 		if (!name || clause?.namedBindings)
 			throw new Error('Component imports require a default binding.');
-		ctx.result.imports[name] = path;
+		// Where the alias says, if the file is missing.
+		ctx.result.imports[name] = aliasTargets(path, directory)[0] ?? path;
 		(ctx.result.importSpans ??= {})[name] = {
 			start: fm.start + n.getStart(sf),
 			end: fm.start + n.end,
@@ -243,7 +252,7 @@ async function analyzeImport(
 		const name = clause?.name?.text;
 		if (!name || clause?.namedBindings || typeOnly)
 			throw new Error('SVG imports require a default binding.');
-		fm.svgImports.set(name, await readSvg(resolve(dirname(ctx.filename), path)));
+		fm.svgImports.set(name, await readSvg(resolve(directory, path)));
 		fm.prefix += `declare function ${name}(props: { [name: string]: unknown }): JSX.Element;\n`;
 	} else if (isStylesheet(path)) {
 		if (isCSSModule(path) && !isRemote(path)) return analyzeCSSModule(ctx, fm, n, sf, path);
@@ -267,8 +276,9 @@ async function analyzeImport(
 					if (!binding.isTypeOnly) names.push(binding.name.text);
 		}
 		fm.constantNames.push(...names);
+		for (const name of names) fm.valueImports.set(name, specifier);
 		// Type-only imports stay in the literal tier; a side-effect import runs too.
-		if (names.length || !clause) needsRuntime(`import '${path}'`);
+		if (names.length || !clause) needsRuntime(`import '${specifier}'`);
 		execute(n.getText(sf), n);
 	}
 }
@@ -489,18 +499,24 @@ async function analyzeIsland(
 	ctx: CompileContext,
 	fm: Frontmatter,
 	n: ts.ImportDeclaration,
-	path: string,
+	specifier: string,
 	uses: BindingUses,
 ): Promise<boolean> {
 	const { renderers = [], root = process.cwd() } = ctx.options;
 	const known = renderers.flatMap((renderer) => renderer.extensions);
+	const path = islandPath(specifier, dirname(ctx.filename), known);
 	if (!ISLAND_FILE.test(path) && !known.some((extension) => path.endsWith(extension))) return false;
 	const clause = n.importClause;
 	const named =
 		clause?.namedBindings && ts.isNamedImports(clause.namedBindings)
 			? clause.namedBindings.elements.filter((binding) => !binding.isTypeOnly)
 			: [];
-	const bindings = [
+	const namespace =
+		clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings)
+			? clause.namedBindings.name.text
+			: undefined;
+	const bindings: { name: string; exported?: string }[] = [
+		...(namespace ? [{ name: namespace }] : []),
 		...(clause?.name ? [{ name: clause.name.text, exported: 'default' }] : []),
 		...named.map((binding) => ({
 			name: binding.name.text,
@@ -508,19 +524,29 @@ async function analyzeIsland(
 		})),
 	];
 	const template = ctx.source.slice(fm.start + fm.code.length);
-	const tags = bindings.filter(({ name }) =>
-		new RegExp(`<${name.replaceAll('$', '\\$')}(?=[\\s/>])`).test(template),
+	// `<Menu>`, or `<Menu.Item>` for a member of what is imported.
+	const tags = bindings.flatMap(({ name, exported }) => {
+		const tag = new RegExp(`<${name.replaceAll('$', '\\$')}((?:\\.[\\w$]+)*)(?=[\\s/>])`, 'g');
+		return [...new Set([...template.matchAll(tag)].map(([, members]) => members))]
+			.filter((members) => members || exported)
+			.map((members) => ({
+				binding: name,
+				name: name + members,
+				exported: ((exported ?? '') + members).replace(/^\./, ''),
+			}));
+	});
+	const values = bindings.filter(
+		({ name }) => !tags.some((tag) => tag.binding === name) && uses.value(name),
 	);
-	const values = bindings.filter((binding) => !tags.includes(binding) && uses.value(binding.name));
 	if (!tags.length) {
 		// A module of helpers, or a component whose tag is not written yet.
-		const namespace = clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings);
 		return bindings.length > 0 && !values.length && !namespace;
 	}
 	if (values.length)
 		throw new Error('Import islands separately from values that the frontmatter uses.');
 	const renderer = rendererFor(path, ctx.filename, renderers, resolve(root));
 	if (!fm.islands.size) fm.prefix += ISLAND_PROPS;
+	const members: IslandMembers = new Map();
 	for (const { name, exported } of tags) {
 		fm.islands.set(name, {
 			name: islandName(path, exported, ctx.options.scopeId ?? 'component'),
@@ -532,9 +558,40 @@ async function analyzeIsland(
 			? `__XphComponentProps<typeof import(${JSON.stringify(path)}).${exported}>`
 			: 'Record<string, any>';
 		// Lowering reports other attributes, with a hint.
-		fm.prefix += `declare function ${name}(props: __XphIslandProps<${props}> & { [name: string]: unknown }): JSX.Element;\n`;
+		const signature = `(props: __XphIslandProps<${props}> & { [name: string]: unknown }): JSX.Element;`;
+		const [first, ...rest] = name.split('.');
+		if (!members.has(first)) members.set(first, { members: new Map() });
+		let member = members.get(first)!;
+		for (const part of rest) {
+			if (!member.members.has(part)) member.members.set(part, { members: new Map() });
+			member = member.members.get(part)!;
+		}
+		member.signature = signature;
 	}
+	for (const [name, member] of members) fm.prefix += `declare ${declareMember(name, member)}\n`;
 	return true;
+}
+
+/** The components that a template uses of an import, by name: `Menu`, and in it `Item`. */
+type IslandMembers = Map<string, { signature?: string; members: IslandMembers }>;
+
+/**
+ * A component and its members as a function and a namespace of one name, which TypeScript merges.
+ * Members are exported by another name, as theirs may be a reserved word such as `default`.
+ */
+function declareMember(
+	name: string,
+	{ signature, members }: { signature?: string; members: IslandMembers },
+	modifier = 'declare ',
+): string {
+	const inner = [...members].map(([member, of], i) => {
+		const local = `__xph_member_${i}`;
+		return `${declareMember(local, of, '')} export { ${local} as ${member} };`;
+	});
+	return [
+		...(signature ? [`function ${name}${signature}`] : []),
+		...(inner.length ? [`namespace ${name} { ${inner.join(' ')} }`] : []),
+	].join(` ${modifier}`);
 }
 
 async function readSvg(file: string): Promise<SvgImport> {
@@ -569,6 +626,10 @@ function contractTS(c: Contract): string {
 			return JSON.stringify(c.value);
 		case 'array':
 			return `(${contractTS(c.element)})[]`;
+		case 'date':
+			return 'Date';
+		case 'map':
+			return `ReadonlyMap<${c.key}, ${contractTS(c.value)}>`;
 		case 'union':
 			return c.types.map(contractTS).join(' | ');
 		case 'object':

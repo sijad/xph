@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import * as ts from './ts.js';
 import type { Contract } from './types.js';
+import { builtinOf } from './builtins.js';
 
 /*
  * The type model shared by the statically typed targets (Rust and Go): TypeScript types and
@@ -13,11 +14,12 @@ import type { Contract } from './types.js';
  * unions become a scalar type.
  */
 export type RT =
-	| { k: 'string' | 'number' | 'bool' | 'unit' | 'json' | 'scalar' }
+	| { k: 'string' | 'number' | 'bool' | 'unit' | 'json' | 'scalar' | 'date' }
 	| { k: 'enum'; values: string[]; name?: string; hint: string }
 	| { k: 'option'; of: RT }
 	| { k: 'vec'; of: RT }
-	| { k: 'map'; of: RT }
+	/** A dictionary. `key` marks a JavaScript `Map`, which is an object to the other languages. */
+	| { k: 'map'; of: RT; key?: 'string' | 'number' }
 	/** `extra` holds the keys of an index signature next to declared properties. */
 	| { k: 'struct'; fields: Field[]; extra?: RT; name?: string; hint: string }
 	/**
@@ -59,8 +61,9 @@ export function typeKey(rt: RT): string {
 			return `enum(${rt.values.map((v) => JSON.stringify(v)).join(',')})`;
 		case 'option':
 		case 'vec':
-		case 'map':
 			return `${rt.k}(${typeKey(rt.of)})`;
+		case 'map':
+			return `map${rt.key ? `[${rt.key}]` : ''}(${typeKey(rt.of)})`;
 		case 'struct':
 			return `struct{${[...rt.fields]
 				.sort((a, b) => (a.json < b.json ? -1 : a.json > b.json ? 1 : 0))
@@ -217,6 +220,10 @@ export function typeModel(language: string): TypeModel {
 				return typeof c.value === 'number' ? { k: 'number' } : { k: 'bool' };
 			case 'array':
 				return { k: 'vec', of: contractType(c.element, hint + 'Item', enums) };
+			case 'date':
+				return { k: 'date' };
+			case 'map':
+				return { k: 'map', key: c.key, of: contractType(c.value, hint + 'Value', enums) };
 			case 'union':
 				return unionType(
 					c.types.map((t) => (isNullish(t) ? { k: 'unit' } : contractType(t, hint, enums))),
@@ -302,6 +309,14 @@ export function typeModel(language: string): TypeModel {
 		}
 		if (checker.isTupleType(type))
 			throw new UnsupportedType(`Tuples are unsupported by the ${language} target.`);
+		const builtin = builtinOf(checker, type);
+		if (builtin?.kind === 'date') return { k: 'date' };
+		if (builtin)
+			return {
+				k: 'map',
+				key: builtin.key,
+				of: typeOf(checker, builtin.value, hint + 'Value', options, next),
+			};
 		if (f & ts.TypeFlags.Object || type.isIntersectionType()) {
 			const signatures = type.getCallSignatures();
 			if (signatures.length) {

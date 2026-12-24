@@ -1,13 +1,24 @@
+import { dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { ts } from 'xph';
+import { clientTypes, ts, withoutAlias } from 'xph';
+import { islandFile } from './islands.js';
 import type { Node } from 'vscode-html-languageservice';
 import { TypeScriptServer } from './typescript.js';
 
 /** How `xph check` type-checks browser scripts; see `checkBrowser` in xph. */
-const options: ts.CompilerOptions = {
-	...ts.expressionOptions,
+const optionsOf = (file: string): ts.CompilerOptions => ({
+	...ts.expressionOptionsIn(dirname(file)),
 	lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'],
-};
+});
+
+/** The file that the `src` of a `<script>` names, if `offset` is in it. */
+export function scriptFile(component: string, text: string, offset: number): string | undefined {
+	for (const match of text.matchAll(/<script\b[^>]*?\ssrc\s*=\s*(["'])(.*?)\1/gi)) {
+		const end = match.index + match[0].length - 1;
+		if (offset >= end - match[2].length && offset <= end)
+			return islandFile(component, withoutAlias(match[2], dirname(component)));
+	}
+}
 
 /** Whether a `<script>` holds a program, and not data such as JSON. */
 function isProgram(source: string, node: Node) {
@@ -42,7 +53,7 @@ export class ScriptLanguageService {
 			source.slice(0, start).replace(/[^\r\n]/g, ' ') + source.slice(start, end) + '\nexport {};\n';
 		const file = `${fileURLToPath(uri)}.script.ts`;
 		this.files.set(uri, file);
-		await this.typescript.use(new Map([[file, code]]), options);
+		await this.typescript.use(new Map([[file, code]]), optionsOf(file), [clientTypes]);
 		this.typescript.edit(unsaved);
 		const response = await this.typescript.request(method, file, { position });
 		if (!response) return null;

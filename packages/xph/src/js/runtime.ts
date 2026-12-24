@@ -68,6 +68,7 @@ function fit(shape: Shape, value: unknown): number {
 	if (shape === 'b') return when(typeof value === 'boolean');
 	if (shape === 'v') return when(['string', 'number', 'boolean'].includes(typeof value));
 	if (shape === 'z') return when(value == null);
+	if (shape === 'd') return when(value instanceof Date || typeof value === 'string');
 	const field = (of: Shape, item: unknown) => {
 		const count = fit(of, item);
 		return count < 0 ? -1 : count + 1;
@@ -80,6 +81,8 @@ function fit(shape: Shape, value: unknown): number {
 		case 'a':
 			return Array.isArray(value) ? sum(value.map((item) => fit(shape[1], item))) : -1;
 		case 'm':
+			if (value instanceof Map)
+				return sum([...value.values()].map((item) => field(shape[1], item)));
 			return isObject(value) ? sum(Object.values(value).map((item) => field(shape[1], item))) : -1;
 		case 'r': {
 			if (!isObject(value)) return -1;
@@ -120,6 +123,8 @@ function bestFit<T extends [unknown, Shape]>(variants: T[], value: unknown): T |
 function pick(shape: Shape, value: unknown): unknown {
 	const mismatch = () => new Error('Data for an island does not match its type');
 	if (value == null) return null;
+	// Data from JSON, as in `xph render`, has the date's text.
+	if (shape === 'd' && value instanceof Date) return value.toISOString();
 	if (typeof shape === 'string' || shape[0] === 'e') {
 		if (!['string', 'number', 'boolean'].includes(typeof value)) throw mismatch();
 		return value;
@@ -131,6 +136,9 @@ function pick(shape: Shape, value: unknown): unknown {
 			if (!Array.isArray(value)) throw mismatch();
 			return value.map((item) => pick(shape[1], item));
 		case 'm':
+			// Still a Map: an object would put keys that are numbers first.
+			if (value instanceof Map)
+				return new Map([...value].map(([key, item]) => [String(key), pick(shape[1], item)]));
 			if (!isObject(value)) throw mismatch();
 			return Object.fromEntries(
 				Object.entries(value).map(([key, item]) => [key, pick(shape[1], item)]),
@@ -161,6 +169,20 @@ function pick(shape: Shape, value: unknown): unknown {
 	}
 }
 
+/**
+ * JSON text. Infinity is `1e999`, which `JSON.parse` reads as Infinity: `JSON.stringify` would
+ * write null.
+ */
+function toJSON(value: unknown): string {
+	if (typeof value === 'number' && !Number.isFinite(value))
+		return Number.isNaN(value) ? 'null' : value > 0 ? '1e999' : '-1e999';
+	if (Array.isArray(value)) return `[${value.map(toJSON).join(',')}]`;
+	if (typeof value !== 'object' || value === null) return JSON.stringify(value);
+	return `{${[...(value instanceof Map ? value : Object.entries(value))]
+		.map(([key, item]) => `${JSON.stringify(key)}:${toJSON(item)}`)
+		.join(',')}}`;
+}
+
 /** What compiled templates call as `$`, mirroring `runtime.php`. */
 export const helpers = {
 	classList,
@@ -176,7 +198,7 @@ export const helpers = {
 	/** `===`, with `null` and `undefined` both meaning "no value". */
 	equal: (a: unknown, b: unknown) => a === b || (a == null && b == null),
 	/** The JSON text of an island's data. */
-	publicJSON: (shape: Shape, value: unknown) => JSON.stringify(pick(shape, value)),
+	publicJSON: (shape: Shape, value: unknown) => toJSON(pick(shape, value)),
 	raw: (value: unknown) =>
 		value == null || value === false ? '' : value === true ? '1' : String(value),
 	slot: async (slots: SlotFunctions, name: string, args?: unknown[]) =>

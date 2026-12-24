@@ -7,7 +7,9 @@ import { Connection } from './connection.js';
 import type { Range } from './edits.js';
 
 /** The compiler's options for template expressions: server-side code, so no DOM library. */
-export const virtualOptions = ts.expressionOptions;
+const virtualOptions = ts.expressionOptions;
+/** Those for the code of a component, with the path aliases of its project. */
+export const optionsOf = (file: string) => ts.expressionOptionsIn(dirname(file));
 
 /** tsconfig.json has names where the API has numbers. */
 const NAMES: Record<string, Record<string, string | number>> = {

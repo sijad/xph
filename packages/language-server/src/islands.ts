@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, resolve } from 'node:path';
-import { findFrontmatter, ts, type Config } from 'xph';
+import { findFrontmatter, islandPath, ts, type Config } from 'xph';
 import { declarationsOf } from './typescript.js';
 
 type Span = [start: number, end: number];
@@ -18,7 +18,11 @@ export interface IslandImport {
 }
 
 /** What a component imports from files that a configured renderer handles. */
-export function islandImports(text: string, config: Partial<Config>): IslandImport[] {
+export function islandImports(
+	component: string,
+	text: string,
+	config: Partial<Config>,
+): IslandImport[] {
 	const extensions = (config.renderers ?? []).flatMap((renderer) => renderer.extensions);
 	const front = findFrontmatter(text);
 	if (!extensions.length || !front) return [];
@@ -27,7 +31,11 @@ export function islandImports(text: string, config: Partial<Config>): IslandImpo
 	const span = (node: ts.Node): Span => [offset + node.getStart(file), offset + node.end];
 	return file.statements.flatMap((statement) => {
 		if (!ts.isImportDeclaration(statement)) return [];
-		const path = (statement.moduleSpecifier as ts.StringLiteral).text;
+		const path = islandPath(
+			(statement.moduleSpecifier as ts.StringLiteral).text,
+			dirname(component),
+			extensions,
+		);
 		if (!extensions.some((extension) => path.endsWith(extension))) return [];
 		const { name, namedBindings } = statement.importClause ?? {};
 		const specifier = span(statement.moduleSpecifier);
@@ -44,8 +52,19 @@ export function islandImports(text: string, config: Partial<Config>): IslandImpo
 						specifier,
 					}))
 				: []),
+			...(namedBindings && ts.isNamespaceImport(namedBindings)
+				? [{ name: namedBindings.name.text, path, spans: [span(namedBindings)], specifier }]
+				: []),
 		];
 	});
+}
+
+/** The import of the component that a tag names: `Menu`, or `Menu.Item` for a member of one. */
+export function islandOf(tag: string, islands: IslandImport[]): IslandImport | undefined {
+	const [name, ...members] = tag.split('.');
+	const found = islands.find((island) => island.name === name);
+	if (!found || !members.length) return found;
+	return { ...found, exported: [found.exported ?? [], members].flat().join('.') };
 }
 
 /** The file that a component imports an island from, if it exists. */

@@ -7,6 +7,7 @@ import { renderer } from "./views/xph.js";
 const types: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
+  ".svg": "image/svg+xml",
 };
 
 async function page(): Promise<string> {

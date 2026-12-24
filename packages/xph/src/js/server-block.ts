@@ -45,12 +45,12 @@ export const jsServerBlock: ServerBlockLanguage = {
 
 /**
  * Split a server block into its import declarations and the rest, which becomes a function's
- * body. In the body, blank space replaces the imports, so positions stay the same. `relative`
- * rewrites the relative module specifiers of static and dynamic imports.
+ * body. In the body, blank space replaces the imports, so positions stay the same. `rewriteSpecifier`
+ * gives the module specifiers of static and dynamic imports another text.
  */
 export function splitImports(
 	code: string,
-	relative: (specifier: string) => string = (specifier) => specifier,
+	rewriteSpecifier: (specifier: string) => string = (specifier) => specifier,
 ): { imports: string[]; spans: { start: number; end: number }[]; body: string } {
 	const file = ts.parse('/server.ts', code);
 	const specifiers: ts.StringLiteralLikeNode[] = [];
@@ -60,7 +60,11 @@ export function splitImports(
 			: ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
 				? node.arguments[0]
 				: undefined;
-		if (specifier && ts.isStringLiteralLikeNode(specifier) && /^\.\.?(?:\/|$)/.test(specifier.text))
+		if (
+			specifier &&
+			ts.isStringLiteralLikeNode(specifier) &&
+			rewriteSpecifier(specifier.text) !== specifier.text
+		)
 			specifiers.push(specifier);
 		ts.forEachChild(node, visit);
 	};
@@ -72,7 +76,7 @@ export function splitImports(
 		for (const specifier of specifiers) {
 			if (specifier.getStart(file) < from || specifier.end > end) continue;
 			text += code.slice(from, specifier.getStart(file));
-			text += JSON.stringify(relative(specifier.text));
+			text += JSON.stringify(rewriteSpecifier(specifier.text));
 			from = specifier.end;
 		}
 		return text + code.slice(from, end);

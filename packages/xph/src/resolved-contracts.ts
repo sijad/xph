@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { pathOptions } from './aliases.js';
 import * as ts from './ts.js';
 import type { Contract } from './types.js';
+import { builtinOf } from './builtins.js';
 import { hasFunction } from './contracts.js';
 
 type Resolver = (name: string) => Contract;
@@ -28,7 +31,7 @@ const read = (name: string) => {
 /** Resolve imported and computed contracts without executing their modules. */
 export function contractResolver(filename: string, code: string): Resolver {
 	filename = ts.typescriptName(filename);
-	const key = filename + '\0' + code;
+	const key = [filename, code, JSON.stringify(pathOptions(dirname(filename)))].join('\0');
 	const cached = resolved.get(key);
 	resolved.delete(key);
 	if (cached?.files.every(([name, text]) => read(name) === text)) {
@@ -78,6 +81,7 @@ function createResolver(filename: string, code: string) {
 		moduleResolution: ts.ModuleResolutionKind.Bundler,
 		skipLibCheck: true,
 		types: [],
+		...pathOptions(dirname(filename)),
 	});
 	const file = program.sourceFile(filename)!;
 	const { checker } = program;
@@ -145,6 +149,9 @@ function createResolver(filename: string, code: string) {
 				element: convert(checker.getTypeArguments(type as ts.TypeReference)[0], next),
 			};
 		}
+		const builtin = builtinOf(checker, type);
+		if (builtin)
+			return builtin.kind === 'map' ? { ...builtin, value: convert(builtin.value, next) } : builtin;
 		if (type.flags & ts.TypeFlags.Object || type.isIntersectionType()) {
 			const signatures = type.getCallSignatures();
 			if (signatures.length) {

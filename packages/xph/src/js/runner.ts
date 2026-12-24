@@ -12,7 +12,13 @@ const SCRIPT = `
 console.log = console.info = console.debug = console.error;
 let input = '';
 for await (const chunk of process.stdin) input += chunk;
-const { module, props, slots } = JSON.parse(input);
+const { module, props, restored, slots } = JSON.parse(input);
+for (const { path, kind, millis, key } of restored) {
+  const last = path.pop();
+  const parent = path.reduce((data, name) => data[name], props);
+  parent[last] = kind === 'date' ? new Date(millis)
+    : new Map(Object.entries(parent[last]).map(([name, item]) => [key === 'number' ? Number(name) : name, item]));
+}
 try {
   const { default: component } = await import(module);
   const html = await component.render(props, slots);
@@ -32,13 +38,13 @@ export const jsRunner: TargetRunner = {
 		while (!existsSync(directory)) directory = dirname(directory);
 		return directory;
 	},
-	async run({ root, id, props, slots, outDir, signal }) {
+	async run({ root, id, props, restored, slots, outDir, signal }) {
 		const module = pathToFileURL(join(outDir, 'components', id + '.js')).href;
 		try {
 			const { code, stdout, stderr } = await exec(
 				process.execPath,
 				['--enable-source-maps', '--input-type=module', '-e', SCRIPT],
-				{ cwd: root, signal, input: JSON.stringify({ module, props, slots }) },
+				{ cwd: root, signal, input: JSON.stringify({ module, props, restored, slots }) },
 			);
 			if (!code) return { html: stdout };
 			// What the server block logged comes before the marker.

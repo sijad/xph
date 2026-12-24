@@ -1,7 +1,8 @@
 import { dirname, resolve } from 'node:path';
+import { pathOptions } from './aliases.js';
 import * as ts from './ts.js';
 
-/** Compiler options of every template expression program; shared programs require one set. */
+/** Compiler options of every template expression program. */
 export const expressionOptions: ts.CompilerOptions = {
 	strict: true,
 	target: ts.ScriptTarget.ES2022,
@@ -16,6 +17,12 @@ export const expressionOptions: ts.CompilerOptions = {
 	lib: ['lib.es2022.d.ts'],
 };
 
+/** The options for expressions of a component in `directory`: with the aliases of its project. */
+export const expressionOptionsIn = (directory: string): ts.CompilerOptions => ({
+	...expressionOptions,
+	...pathOptions(directory),
+});
+
 /**
  * One program, and so one type checker, for the template expressions of every component a
  * build compiles. Each virtual file is a module, so components only share what they import.
@@ -23,16 +30,22 @@ export const expressionOptions: ts.CompilerOptions = {
  * those globals would otherwise be visible to every other component in the shared program.
  *
  * Files are added while components are prepared; the program is created on the first request,
- * and a file added after that compiles with its own program.
+ * and a file added after that compiles with its own program. So does a component whose nearest
+ * tsconfig.json has other aliases than that of the first.
  */
 export class SharedExpressionPrograms {
 	private members = new Map<string, string>();
+	private options?: ts.CompilerOptions;
 	private created = false;
 	private shared?: ts.Program;
 	private reached = new Map<string, string[]>();
 
 	add(name: string, code: string) {
-		if (!this.created) this.members.set(name, code);
+		if (this.created) return;
+		const options = expressionOptionsIn(dirname(name));
+		this.options ??= options;
+		if (JSON.stringify(options.paths) === JSON.stringify(this.options.paths))
+			this.members.set(name, code);
 	}
 
 	/** The shared program containing a file, or undefined when it needs its own program. */
@@ -55,7 +68,7 @@ export class SharedExpressionPrograms {
 		this.created = true;
 		let members = this.members;
 		while (members.size > 1) {
-			const program = ts.createProgram(members, expressionOptions);
+			const program = ts.createProgram(members, this.options!);
 			const reached = this.reach(program);
 			const isolated = new Set(
 				[...members.keys()].filter((name) =>

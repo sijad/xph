@@ -129,6 +129,7 @@ function objectContract(
 export function hasFunction(type: Contract): boolean {
 	if (type.kind === 'function') return true;
 	if (type.kind === 'array') return hasFunction(type.element);
+	if (type.kind === 'map') return hasFunction(type.value);
 	if (type.kind === 'union') return type.types.some(hasFunction);
 	return (
 		type.kind === 'object' &&
@@ -178,6 +179,10 @@ export function phpDoc(type: Contract): string {
 			return typeof type.value === 'string' ? phpDocString(type.value) : JSON.stringify(type.value);
 		case 'array':
 			return `list<${phpDoc(type.element)}>`;
+		case 'date':
+			return '\\DateTimeInterface';
+		case 'map':
+			return `array<${type.key === 'number' ? 'int' : 'string'}, ${phpDoc(type.value)}>`;
 		case 'union':
 			return type.types.map(phpDoc).join('|');
 		case 'object':
@@ -225,6 +230,10 @@ export function typeScriptType(type: Contract): string {
 				: String(type.value);
 		case 'array':
 			return `${inner(type.element)}[]`;
+		case 'date':
+			return 'Date';
+		case 'map':
+			return `ReadonlyMap<${type.key}, ${typeScriptType(type.value)}>`;
 		case 'union':
 			return type.types.map(typeScriptType).join(' | ');
 		case 'function':
@@ -260,6 +269,15 @@ export function contractErrors(value: unknown, type: Contract, path: string): st
 			return Array.isArray(value)
 				? value.flatMap((item, i) => contractErrors(item, type.element, `${path}[${i}]`))
 				: mismatch();
+		// JSON has dates as text, and maps as objects.
+		case 'date':
+			return typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? [] : mismatch();
+		case 'map':
+			return typeof value === 'object' && value !== null && !Array.isArray(value)
+				? Object.entries(value).flatMap(([key, item]) =>
+						contractErrors(item, type.value, `${path}.${key}`),
+					)
+				: mismatch();
 		case 'union':
 			return type.types.some((member) => !contractErrors(value, member, path).length)
 				? []
@@ -282,5 +300,46 @@ export function contractErrors(value: unknown, type: Contract, path: string): st
 			}
 			return errors;
 		}
+	}
+}
+
+/** Where data has the JSON form of something else: a date's text, or a map's object. */
+export type Restoration = { path: string[] } & (
+	| { kind: 'date'; millis: number }
+	| { kind: 'map'; key: 'string' | 'number' }
+);
+
+/**
+ * What JSON data that fits a contract stands for besides JSON's own types. Whatever a map holds
+ * comes before the map itself, so that paths stay valid while they are followed in order.
+ */
+export function restorations(value: unknown, type: Contract, path: string[] = []): Restoration[] {
+	if (value === null || value === undefined) return [];
+	const entries = (typeOf: (key: string) => Contract | undefined) =>
+		Object.entries(value).flatMap(([key, item]) => {
+			const of = typeOf(key);
+			return of ? restorations(item, of, [...path, key]) : [];
+		});
+	switch (type.kind) {
+		case 'date':
+			return [{ path, kind: 'date', millis: Date.parse(value as string) }];
+		case 'map':
+			return [...entries(() => type.value), { path, kind: 'map', key: type.key }];
+		case 'array':
+			return entries(() => type.element);
+		case 'object':
+			return entries((key) =>
+				Object.hasOwn(type.fields, key) ? type.fields[key].type : type.index?.value,
+			);
+		case 'union':
+			// Text stays text in `Date | string`: prefer what JSON itself can hold.
+			return (
+				type.types
+					.filter((member) => !contractErrors(value, member, '').length)
+					.map((member) => restorations(value, member, path))
+					.sort((a, b) => a.length - b.length)[0] ?? []
+			);
+		default:
+			return [];
 	}
 }

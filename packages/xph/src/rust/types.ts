@@ -160,6 +160,8 @@ export class RustTypes {
 				return '()';
 			case 'json':
 				return '::xph::Data';
+			case 'date':
+				return '::xph::Date';
 			case 'scalar':
 				return '::xph::Scalar';
 			case 'option':
@@ -208,6 +210,7 @@ export class RustTypes {
 			bool: 'Bool',
 			scalar: 'Scalar',
 			json: 'Json',
+			date: 'Date',
 		};
 		return rt.variants.map((variant) => {
 			const base =

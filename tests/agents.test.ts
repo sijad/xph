@@ -409,6 +409,46 @@ ${block}
 		300_000,
 	);
 
+	const dated = (block: string) => ({
+		'src/Card.xph': `---
+export interface Props { on: Date; none?: Date; either: Date | string; list: { at: Date }[]; sizes: Map<number, Map<string, Date>> }
+export interface Server { text: string }
+---
+<script is:server>
+${block}
+</script>
+<p>{server.text}</p>`,
+	});
+	it.each([
+		[
+			'js' as const,
+			dated(`const iso = (date: Date) => date.toISOString();
+const [[size, dates]] = props.sizes;
+return { text: [iso(props.on), props.none ?? 'none', props.either, iso(props.list[0].at), typeof size, iso(dates.get('a')!)].join(' ') };`),
+			'number',
+		],
+		[
+			'php' as const,
+			dated(`$iso = fn (\\DateTimeInterface $date) => $date->format('Y-m-d\\TH:i:s.v\\Z');
+return ['text' => implode(' ', [$iso($props['on']), $props['none'] ?? 'none', $props['either'], $iso($props['list'][0]['at']), gettype(array_key_first($props['sizes'])), $iso($props['sizes'][1]['a'])])];`),
+			'integer',
+		],
+	])('gives %s server blocks dates and maps', async (target, files, key) => {
+		const root = await project(files);
+		const { html, diagnostics } = await renderComponent({ target, root, srcDir: 'src' }, 'Card', {
+			props: {
+				on: '2024-01-01',
+				either: '2024-01-02',
+				list: [{ at: '1969-12-31T23:59:59.250Z' }],
+				sizes: { 1: { a: '2024-01-03T01:00:00+01:00' } },
+			},
+		});
+		expect(diagnostics).toEqual([]);
+		expect(html).toBe(
+			`<p>2024-01-01T00:00:00.000Z none 2024-01-02 1969-12-31T23:59:59.250Z ${key} 2024-01-03T00:00:00.000Z</p>`,
+		);
+	});
+
 	it('renders every parity case like PHP', async () => {
 		const root = await project({
 			...Object.fromEntries(

@@ -1,4 +1,5 @@
 import * as ts from './ts.js';
+import { builtinOf } from './builtins.js';
 import { ATTRIBUTE_NAME, isBooleanAttribute } from './static-html.js';
 import { decodeHTMLAttribute } from 'entities';
 import {
@@ -23,7 +24,7 @@ import type { IR } from './types.js';
 import type { Island } from './islands.js';
 import { literalValue } from './literal.js';
 import type { RT } from './value-types.js';
-import { publicData, type PublicData } from './public-data.js';
+import { publicData, revivalOf, type PublicData } from './public-data.js';
 
 type Range = { start: number; end: number };
 type Attribute = Extract<IR, { kind: 'element' }>['attributes'][number];
@@ -535,7 +536,8 @@ export abstract class Lowering {
 			}
 			if (a.name === 'publicClientData') {
 				if (a.kind !== 'expression') report('publicClientData requires an object.', a.at);
-				else attributes.push({ name: 'props', code: this.publicData(a.expression), ...range });
+				else
+					attributes.push(...this.publicData(a.expression).map((data) => ({ ...data, ...range })));
 				continue;
 			}
 			if (a.name === 'slot' && a.kind === 'static' && typeof a.value === 'string' && a.value) {
@@ -611,17 +613,21 @@ export abstract class Lowering {
 		return { kind: 'element', name: 'xph-island', attributes, children, ...n.location };
 	}
 
-	/** Target code for the JSON text of an island's data, holding only what its type declares. */
-	private publicData(node: ts.Expression): string {
+	/** The JSON text of an island's data, holding only what its type declares, and what it lost. */
+	private publicData(node: ts.Expression): { name: string; code: string }[] {
 		const data = publicData(this.expressions, node);
 		const top = data.kind === 'value' ? data.rt : undefined;
 		const isObject = (rt: RT): boolean =>
 			rt.k === 'struct' ||
-			rt.k === 'map' ||
+			(rt.k === 'map' && !rt.key) ||
 			(rt.k === 'union' && rt.variants.every((variant) => isObject(variant.rt)));
 		if (top && !isObject(top))
 			return this.expressions.fail(node, 'publicClientData requires an object.');
-		return this.publicJSON(data);
+		const props = { name: 'props', code: this.publicJSON(data) };
+		const types = revivalOf(this.expressions, data);
+		return types
+			? [props, { name: 'types', code: this.constantCode(JSON.stringify(types)) }]
+			: [props];
 	}
 	/** Target code for the JSON text of public data. */
 	protected abstract publicJSON(data: PublicData): string;
@@ -634,7 +640,12 @@ export abstract class Lowering {
 		// The element or component name, for targets that type props.
 		_element?: string,
 	) {
-		if (name === 'class:list') return this.classCode(expression);
+		if (name === 'class:list') {
+			const { checker } = this.expressions;
+			if (ts.members(checker.getTypeAtLocation(expression)).some((t) => builtinOf(checker, t)))
+				this.expressions.fail(expression, 'class:list takes strings, arrays and objects.');
+			return this.classCode(expression);
+		}
 		if (component) return this.expressions.emit(expression);
 		if (name.toLowerCase() === 'style') return this.expressions.style(expression);
 		return this.expressions.scalar(expression);
@@ -766,7 +777,8 @@ export abstract class Lowering {
 				!(t.flags & ts.TypeFlags.Object) ||
 				checker.isArrayType(t) ||
 				checker.isTupleType(t) ||
-				t.getCallSignatures().length
+				t.getCallSignatures().length ||
+				builtinOf(checker, t)
 			)
 				return expressions.fail(node, 'Spread attributes require an object.');
 			if (component) continue;
@@ -829,8 +841,16 @@ export abstract class Lowering {
 	}
 
 	protected dynamicName(node: ts.Expression): string {
-		if (!this.expressions.is(node, ts.TypeFlags.StringLike))
+		if (!this.expressions.is(node, ts.TypeFlags.StringLike)) {
+			const name = node.getText();
+			const path = this.fm.valueImports.get(name.split('.')[0]);
+			if (path !== undefined)
+				return this.expressions.fail(
+					node,
+					`<${name}> is not a component: "${path}" is not a file that a renderer handles. Import it from its own file.`,
+				);
 			return this.expressions.fail(node, 'Dynamic element names must have string type.');
+		}
 		return this.expressions.emit(node);
 	}
 }

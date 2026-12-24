@@ -519,6 +519,17 @@ import Logo from './logo.svg';
 Attributes on the component override those on the SVG root, and scoped styles can
 target the root. SVG files are inlined as they are, so use only trusted ones.
 
+### SVG files in the browser
+
+In browser scripts and islands, an imported SVG file is an object with its `src`, `width`
+and `height`. If your own server sends the assets, serve `.svg` files as `image/svg+xml`.
+
+```tsx
+import logo from './logo.svg';
+
+export default () => <img src={logo.src} width={logo.width} height={logo.height} alt="" />;
+```
+
 ### Scoped & global CSS
 
 `<style>` scopes selectors and keyframe names to the component.
@@ -636,6 +647,8 @@ Add `is:inline` to render a script or style in place. Content and
 static attributes stay as written: inline assets skip bundling, CSS scoping, and
 deduplication. Use plain JavaScript; dynamic attributes are unsupported.
 
+Without `is:inline`, `<script src="./menu.ts">` bundles a file of the project.
+
 ```astro
 <script is:inline>
 	console.log('Hello');
@@ -646,6 +659,22 @@ deduplication. Use plain JavaScript; dynamic attributes are unsupported.
 <style is:inline>
 	body { margin: 0; }
 </style>
+```
+
+### Path aliases
+
+Aliases from `paths` in `tsconfig.json` work in all imports, including those in CSS and Sass.
+
+```astro
+---
+import Card from '~/ui/Card.xph';
+import '~/styles/site.css';
+---
+<Card />
+<script>
+	import { track } from '~/lib/track';
+	track('view');
+</script>
 ```
 
 ### Passing data to the browser
@@ -670,8 +699,8 @@ A React, Preact, Vue or Svelte component in a template is an island: the server
 sends its data, and the browser loads and renders it. Install the framework and
 add its renderer: `xph/react`, `xph/preact`, `xph/vue` or `xph/svelte`.
 
-If islands import stylesheets, add `"xph/client"` to `types` in `tsconfig.json`, so
-that TypeScript accepts them.
+If islands import stylesheets or SVG files, add `"xph/client"` to `types` in
+`tsconfig.json`, so that TypeScript accepts them.
 
 ```ts
 // xph.config.ts
@@ -712,6 +741,20 @@ import Profile from './Profile.vue';
 export interface Props { user: { name: string } }
 ---
 <Profile publicClientData={{ user: props.user, tags: [] }} />
+```
+
+### Dates and maps
+
+Islands can also receive `Date`, and `Map` with string or number keys. Pass them as
+`DateTimeInterface` and an array in PHP, `xph::Date` and `IndexMap` in Rust, or `time.Time`
+and `xph.Map` in Go. Templates can only pass them on, not read them.
+
+```astro
+---
+import Calendar from './Calendar.tsx';
+export interface Props { today: Date; events: Map<number, string> }
+---
+<Calendar publicClientData={{ today: props.today, events: props.events }} />
 ```
 
 ### When an island loads

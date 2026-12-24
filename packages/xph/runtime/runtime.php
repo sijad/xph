@@ -172,6 +172,7 @@ function fitShape(string|array $shape, mixed $value): int {
     case 'b': return is_bool($value) ? 0 : -1;
     case 'v': return is_scalar($value) ? 0 : -1;
     case 'z': return $value === null ? 0 : -1;
+    case 'd': return is_string($value) || $value instanceof \DateTimeInterface ? 0 : -1;
     case 'e': return in_array($value, $shape[1], true) ? 0 : -1;
     case 'o': return $value === null ? 0 : fitShape($shape[1], $value);
     case 'a':
@@ -222,10 +223,19 @@ function publicJson(string|array $shape, mixed $value): string {
     $text,
     JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS | JSON_INVALID_UTF8_SUBSTITUTE,
   );
+  if ($kind === 'd' && $value instanceof \DateTimeInterface) {
+    $date = \DateTimeImmutable::createFromInterface($value)->setTimezone(new \DateTimeZone('UTC'));
+    $year = (int) $date->format('Y');
+    // JavaScript reads other years only with a sign and six digits.
+    $year = $year < 0 || $year > 9999 ? sprintf('%s%06d', $year < 0 ? '-' : '+', abs($year)) : sprintf('%04d', $year);
+    return $text($year . $date->format('-m-d\TH:i:s.v\Z'));
+  }
   if (is_string($shape) || $kind === 'e') {
     if (is_string($value)) return $text($value);
     if (is_bool($value)) return $value ? 'true' : 'false';
-    if (is_int($value) || is_float($value)) return is_finite($value) ? numberText($value) : 'null';
+    // JavaScript reads `1e999` as Infinity, which JSON has no name for.
+    if (is_float($value) && is_infinite($value)) return $value > 0 ? '1e999' : '-1e999';
+    if (is_int($value) || is_float($value)) return is_nan($value) ? 'null' : numberText($value);
     throw new \InvalidArgumentException($mismatch);
   }
   if ($kind === 'o') return publicJson($shape[1], $value);

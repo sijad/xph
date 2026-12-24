@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { basename, dirname, isAbsolute, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
+import { configFiles, pathOptions } from '../aliases.js';
 import * as ts from '../ts.js';
 import { extractServerScript, type ServerBlock } from '../source.js';
 import { expressionOptions } from '../typescript-host.js';
@@ -93,32 +93,6 @@ function nodeTypesRoot(directory: string): string | undefined {
 		if (existsSync(resolve(types, 'node/package.json'))) return ts.typescriptName(types);
 		if (dirname(at) === at) return;
 	}
-}
-
-/** A tsconfig.json and the files it extends. */
-function configFiles(config: string, found = new Set<string>()): Set<string> {
-	if (found.has(config)) return found;
-	found.add(config);
-	const bases = [
-		(ts.api().readConfigFile(config).config as { extends?: unknown } | undefined)?.extends ?? [],
-	].flat() as unknown[];
-	for (const base of bases) {
-		if (typeof base !== 'string') continue;
-		const local = /^\.\.?(?:[/\\]|$)/.test(base) || isAbsolute(base);
-		const path = local ? resolve(dirname(config), base) : base;
-		for (const candidate of [path, path + '.json', path + '/tsconfig.json'])
-			try {
-				const file = local ? candidate : createRequire(config).resolve(candidate);
-				if (!file.endsWith('.json') || !existsSync(file)) continue;
-				configFiles(file, found);
-				break;
-			} catch {
-				// Not in the package, or not exported by it.
-			}
-		// It may be created where it is missing.
-		if (local && !existsSync(path)) found.add(path.endsWith('.json') ? path : path + '.json');
-	}
-	return found;
 }
 
 /**
@@ -242,7 +216,10 @@ function createProgram(
 			seen.add(key);
 			const lookups = [resolveImport(specifier, from, options)];
 			if (!strict.has(key)) {
-				const lookup = resolveImport(specifier, from, expressionOptions);
+				const lookup = resolveImport(specifier, from, {
+					...expressionOptions,
+					...pathOptions(from),
+				});
 				if (lookup.file) {
 					entries.push({
 						moduleName: specifier,

@@ -4,6 +4,9 @@ export { linkRust, type RustComponent, type RustLinkOptions } from './rust/link.
 export { linkGo, type GoComponent, type GoLinkOptions } from './go/link.js';
 export { build, createBuilder, stylesOnly, updateOf } from './build.js';
 export { cssClasses, resolveCSS } from './bundle.js';
+export { islandPath } from './islands.js';
+export { withoutAlias } from './aliases.js';
+export { clientTypes } from './typescript.js';
 export { componentImports, type ComponentBinding } from './components.js';
 export type { BuildOptions, BuildResult } from './build.js';
 export { check, analyzePHP, type CheckOptions } from './check.js';
