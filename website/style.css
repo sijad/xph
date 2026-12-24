@@ -1162,7 +1162,7 @@ html .bench.shows-cloudflare [data-bench='cloudflare'] {
 		bottom: auto;
 	}
 	[data-gl-shape='petal'] {
-		--size: 180px;
+		top: -15px;
 	}
 	.anatomy-layout,
 	.bench-layout,
