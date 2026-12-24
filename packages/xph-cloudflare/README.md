@@ -215,9 +215,9 @@ pub async fn all(context: Context) -> anyhow::Result<Response> {
 
 Turn off axum's default features, which don't build for Workers.
 
-Forms that other sites post get a 403, as in Astro. To accept them, such as from a sign-in
+Forms that other sites post get a 403. To accept them, such as from a sign-in
 provider, an endpoint has `export const checkOrigin = false;`, or in Rust
-`pub const CHECK_ORIGIN: bool = false;`. JSON requests are not checked.
+`pub const CHECK_ORIGIN: bool = false;`.
 
 ## Work after the response
 
@@ -235,8 +235,7 @@ crate::router::wait_until(async move { save_event(event).await });
 ## Middleware
 
 `src/middleware.ts` or `src/middleware.rs` runs before every page and endpoint, and before the
-404 page. It doesn't run for static files. It can answer by itself, hand values to the routes,
-and change their responses.
+404 page, but not before static files.
 
 ```ts
 import { redirect, type MiddlewareHandler } from 'xph-cloudflare/runtime';
@@ -284,8 +283,8 @@ pub async fn on_request(context: Context, next: Next) -> Result {
 }
 ```
 
-Check paths with `context.url.pathname`, or `context.path()` in Rust, which are decoded as
-routes are. The path in `context.request` isn't: there `/admin` can also be `/%61dmin`.
+Check paths with `context.url.pathname`, or `context.path()` in Rust, not with `context.request`,
+where `/admin` can also be `/%61dmin`.
 `context.route`, or `context.route()`, is the route that matched, such as `/admin/[id]`.
 
 The router declares the endpoint and middleware modules, so leave them out of `src/lib.rs`.
@@ -321,8 +320,7 @@ npm install --save-dev xph xph-cloudflare wrangler
   `#[path = "../dist/server/views/mod.rs"] mod views;`, and call `router::handle(request, env).await` from the
   `#[event(fetch)]` function.
 
-It copies `public/` and the built CSS and JavaScript to `dist/client`, with a rule in
-`_headers` that lets browsers cache the built files. Serve it with
+It copies `public/` and the built CSS and JavaScript to `dist/client`. Serve it with
 Workers Static Assets, and run the build from Wrangler:
 
 ```jsonc
@@ -337,6 +335,5 @@ and `main` is `build/index.js`.
 
 Start it with `npx wrangler dev --live-reload`, which also reloads the browser after each rebuild.
 
-`npx xph-cloudflare check` reports errors, including type errors in server blocks, endpoints and
-middleware in TypeScript, without writing anything; `--format=json` prints
+`npx xph-cloudflare check` reports errors without writing anything; `--format=json` prints
 them as JSON.
