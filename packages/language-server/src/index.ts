@@ -15,6 +15,7 @@ import {
 import { formatComponent, FormattingSyntaxError, projectFormatOptions } from './format.js';
 import { DiagnosticsWorker, type DiagnosticsRequest } from './diagnostics.js';
 import { StylesheetLanguageService } from './css.js';
+import { ScriptLanguageService } from './scripts.js';
 import {
 	cssPropertyDeclarations,
 	declarationsOf,
@@ -114,6 +115,7 @@ export class LanguageServer {
 	private watchFiles = false;
 	private formatting = 0;
 	private stylesheets = new StylesheetLanguageService();
+	private readonly scripts = new ScriptLanguageService();
 	private diagnosticsWorker = new DiagnosticsWorker(
 		// Source-based tests use the built worker, just as CLI transport tests do.
 		new URL(
@@ -622,6 +624,7 @@ export class LanguageServer {
 					// The server-block language server runs under xph, so it only hears of file changes from here.
 					this.serverClient?.filesChanged(params.changes);
 					typescript.changed(params.changes);
+					this.scripts.changed(params.changes);
 					// Components, imported TypeScript (such as ACF group types) and PHP the native
 					// diagnostics see (such as a regenerated acf.generated.php) all affect open documents.
 					if (
@@ -639,6 +642,7 @@ export class LanguageServer {
 					this.serverClient?.close(uri);
 					this.documents.delete(uri);
 					this.stylesheets.close(uri);
+					this.scripts.close(uri);
 					if (uri.startsWith('file:')) typescript.forget(fileURLToPath(uri) + '.tsx');
 					if (!this.documents.size) this.diagnosticsWorker.dispose();
 					this.send({
@@ -651,6 +655,7 @@ export class LanguageServer {
 				case 'shutdown':
 					this.serverClient?.dispose();
 					typescript.dispose();
+					this.scripts.dispose();
 					for (const d of this.documents.values()) {
 						clearTimeout(d.timer);
 						d.abort?.abort();
@@ -660,6 +665,7 @@ export class LanguageServer {
 				case 'exit':
 					this.serverClient?.dispose();
 					typescript.dispose();
+					this.scripts.dispose();
 					this.diagnosticsWorker.dispose();
 					process.exit(0);
 					break;
@@ -783,6 +789,18 @@ export class LanguageServer {
 				html.html,
 				html.node,
 			);
+		if (html?.embedded === 'script') {
+			const { text } = doc;
+			const response = await this.scripts.query(
+				method,
+				uri,
+				text,
+				queryPosition,
+				html.node,
+				this.unsaved(),
+			);
+			return doc.text === text ? response : null;
+		}
 		if (
 			html &&
 			!html.expression &&
