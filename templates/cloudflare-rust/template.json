@@ -40,7 +40,7 @@
     "format:check": "prettier --check ."
   },
   "devDependencies": {
-    "xph-cloudflare": "^0.1.0",
+    "xph-cloudflare": "^0.2.0",
     "wrangler": "^4.0.0",
     "prettier": "^3.9.10",
     "prettier-plugin-xph": "^0.2.0"
