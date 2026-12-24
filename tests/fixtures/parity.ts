@@ -28,6 +28,21 @@ export interface Props { on: boolean }
 <noscript><style>.js { display: none }</style></noscript>
 <template><style>p { color: red }</style><p>{props.on ? 'on' : 'off'}</p></template>
 `,
+	'Alpine.xph': `
+---
+export interface Props { on: boolean; items: string[]; text: string; none?: string; spread: { '@focus': string; 'x-on:blur.once': string; draggable: boolean; download: boolean } }
+const Tag = 'section';
+---
+<div x-data="{ open: false }" @click.prevent="open = !open" :class="{ open }" x-on:keyup.shift.enter="a && b" x-intersect.margin.10%="c" x-cloak></div>
+<p @click={props.text} :title={props.text} x-show={props.on} :a={!props.on} x-b={props.none}>{props.text}</p>
+<ul>{props.items.map((i) => <li @click.once={props.text} :key={i} x-on:click.outside="open = '}'">{i}</li>)}</ul>
+{props.on && <b @a.b="1" x-transition:enter.duration.500ms="x">{props.on ? <i :c="d > 1">1</i> : ':c @d'}</b>}
+<Tag @click="x" :class={props.text} draggable={props.on} download={props.on}>t</Tag>
+<p {...props.spread} class:list={['a', { b: props.on }]} @click="x">s</p>
+<a draggable={props.on} contenteditable={!props.on} spellcheck={false} download={props.on}>1</a>
+<a draggable={!props.on} contenteditable={true} download={!props.on}>2</a>
+<a download={props.text} draggable="true">3</a><a download={true} draggable={false}>4</a>
+`,
 	'Numbers.xph': `---
 export interface Props { n: number }
 ---
@@ -419,6 +434,15 @@ export const cases: [string, Record<string, unknown>][] = [
 	],
 	['Empty', {}],
 	['Written', { on: true }],
+	...[true, false].map((on): [string, Record<string, unknown>] => [
+		'Alpine',
+		{
+			on,
+			items: ['a', 'b'],
+			text: `go("<&'")`,
+			spread: { '@focus': 'q', 'x-on:blur.once': 'r', draggable: !on, download: on },
+		},
+	]),
 	['Parity', { extra: { a: 'A', b: 'B' }, zero: 0, big: 1e21 }],
 	['Parity', { value: null, extra: { a: 'A', b: 'B' }, zero: 0, big: 1.5 }],
 	['Parity', { value: 'v', extra: { a: '', b: 'B' }, zero: 0, big: -0 }],

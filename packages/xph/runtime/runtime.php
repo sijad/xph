@@ -291,7 +291,7 @@ function safeUrl(string $value, string $name, string $tag): void {
 
 function attribute(string $name, mixed $value, string $tag = ''): string {
   $lower = strtolower($name);
-  if (!preg_match('/^[a-zA-Z_][\w:.-]*$/D', $name) || str_starts_with($lower, 'on') || $lower === 'srcdoc') {
+  if (!preg_match(ATTRIBUTE_NAME, $name) || str_starts_with($lower, 'on') || $lower === 'srcdoc') {
     throw new \InvalidArgumentException('Unsupported HTML attribute: ' . $name);
   }
   return attributeValue($name, $value, attributeKind($lower), $tag);
@@ -305,6 +305,10 @@ const ATTRIBUTE_URL = 3;
 const ATTRIBUTE_URL_LIST = 4;
 const ATTRIBUTE_STYLE = 5;
 const ATTRIBUTE_ANIMATION = 6;
+const ATTRIBUTE_OPTIONAL = 7;
+
+/** @internal Names as written in HTML, including Alpine's, such as `@click.prevent`. */
+const ATTRIBUTE_NAME = '/^[a-zA-Z_@:][\w:.@%-]*$/D';
 
 /** @internal Classify a validated, lowercase attribute name. */
 function attributeKind(string $lower): int {
@@ -327,7 +331,10 @@ function attributeKind(string $lower): int {
     ], true) => ATTRIBUTE_URL,
     in_array($lower, ['srcset', 'imagesrcset', 'ping', 'archive'], true) => ATTRIBUTE_URL_LIST,
     in_array($lower, ['to', 'from', 'by', 'values'], true) => ATTRIBUTE_ANIMATION,
-    str_starts_with($lower, 'aria-') || str_starts_with($lower, 'data-') => ATTRIBUTE_ARIA_DATA,
+    str_starts_with($lower, 'aria-') || str_starts_with($lower, 'data-') || str_starts_with($lower, 'x-') ||
+      $lower[0] === '@' || $lower[0] === ':' ||
+      in_array($lower, ['contenteditable', 'draggable', 'spellcheck'], true) => ATTRIBUTE_ARIA_DATA,
+    $lower === 'download' => ATTRIBUTE_OPTIONAL,
     in_array($lower, [
       'allowfullscreen',
       'async',
@@ -402,7 +409,7 @@ function attributeValue(string $name, mixed $value, int $kind, string $tag = '',
   } elseif ($kind === ATTRIBUTE_BOOLEAN) {
     return $value === false ? '' : ' ' . $name;
   } elseif ($value === false) return '';
-  if ($value === true) $value = 'true';
+  if ($value === true) $value = $kind === ATTRIBUTE_OPTIONAL ? '' : 'true';
   return ' ' . $name . '="' . escape($value) . '"';
 }
 
@@ -631,7 +638,7 @@ function scopedClassProps(string $scope, array ...$groups): array {
 function attributes(array $props, string $tag = ''): string {
   $out = '';
   foreach ($props as $name => $value) {
-    if (!is_string($name) || !preg_match('/^[a-zA-Z_][\w.-]*$/D', $name) || preg_match('/^on/i', $name) || $name === 'slot') {
+    if (!is_string($name) || !preg_match(ATTRIBUTE_NAME, $name) || preg_match('/^on/i', $name) || $name === 'slot') {
       throw new \InvalidArgumentException('Unsupported spread attribute');
     }
     $lower = strtolower($name);

@@ -329,7 +329,7 @@ const rules: Rule[] = [
 	{
 		code: 'unsupported-attribute',
 		match:
-			/^(?:Unsupported attribute|Unsupported HTML attribute|Unsupported spread attribute|Unsupported asset attribute|Spread attributes require|Style requires|Style properties require|Content directives cannot be combined|Fragment only supports)/,
+			/^(?:Unsupported attribute|Unsupported HTML attribute|Unsupported spread attribute|Unsupported asset attribute|Components take props|Spread attributes require|Style requires|Style properties require|Content directives cannot be combined|Fragment only supports)/,
 	},
 	{ code: 'unsafe-url', match: /^Unsafe URL scheme/ },
 	{

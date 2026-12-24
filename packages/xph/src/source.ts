@@ -50,6 +50,16 @@ export function byteOffset(source: string, bytes: number) {
 	}
 	return offset;
 }
+/**
+ * An attribute name in the same length that TSX can parse, since `@click.prevent` is no JSX name.
+ * Lowering reads the name from the source.
+ */
+export const jsxName = (name: string) =>
+	/^[\w-]+(?::[\w-]+)?$/.test(name)
+		? name
+		: name.replace(/[^\w-]/g, (c) => (c === ':' || c === '%' ? '_' : '$'));
+/** Attributes that TSX cannot parse, where nothing has been parsed yet. */
+const ALPINE = /(?<=\s)(?:@[\w:.@%-]+(?=[\s=/>])|(?::|x-)[\w:.@%-]+(?==["'`{]))/g;
 const EXPRESSION_PREFIX = 'const __ = (';
 const scanner = ts.createScanner(true, ts.LanguageVariant.JSX);
 /** Lengths by text. A component is parsed more than once, and again after each edit elsewhere in it. */
@@ -130,6 +140,7 @@ export function extractServerScript(
 	const blocks: ServerBlock[] = [],
 		diagnostics: Diagnostic[] = [];
 	let masked = source;
+	const measured = source.replace(ALPINE, jsxName);
 	// Scan HTML tags, skipping frontmatter, comments, quoted attributes and raw text bodies.
 	let i = findFrontmatter(source)?.end ?? 0;
 	while (i < source.length) {
@@ -139,7 +150,7 @@ export function extractServerScript(
 			continue;
 		}
 		if (source[i] === '{') {
-			const length = expressionLength(source.slice(i + 1));
+			const length = expressionLength(measured.slice(i + 1));
 			if (length !== undefined) {
 				i += 1 + Math.max(1, length);
 				if (source[i] === '}') i++;

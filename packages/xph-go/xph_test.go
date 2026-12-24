@@ -84,7 +84,10 @@ func TestAttributes(t *testing.T) {
 	out.Attr("title", AttrText, "div", Ptr(`a"b`))
 	out.Attr("title", AttrText, "div", (*string)(nil))
 	out.Attr("width", AttrText, "img", 2.5)
-	if got := out.String(); got != ` disabled aria-hidden="true" title="a&quot;b" width="2.5"` {
+	out.Attribute("draggable", "a", false)
+	out.Attribute("download", "a", true)
+	out.Attribute("@click.once", "a", "b")
+	if got := out.String(); got != ` disabled aria-hidden="true" title="a&quot;b" width="2.5" draggable="false" download="" @click.once="b"` {
 		t.Error(got)
 	}
 }

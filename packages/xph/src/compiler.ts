@@ -98,9 +98,10 @@ export async function prepare(
 	}
 
 	let ast: TemplateRoot;
+	let tsx: string;
 	try {
 		const parsed = await parseTemplate(extracted.masked);
-		ast = parsed.ast;
+		({ ast, tsx } = parsed);
 		for (const d of parsed.diagnostics) {
 			const label = d.labels?.[0];
 			diagnostics.push({
@@ -120,7 +121,7 @@ export async function prepare(
 	const fm = await analyzeFrontmatter(ctx, ast);
 	if (options.contractsOnly) return { result, done: true };
 
-	const { inputs, refs } = gatherExpressions(source, ast, (name) => isDynamicTag(ctx, fm, name));
+	const { inputs, refs } = gatherExpressions(tsx, ast, (name) => isDynamicTag(ctx, fm, name));
 	const methods = new Set(
 		result.server.kind === 'object'
 			? Object.entries(result.server.fields)

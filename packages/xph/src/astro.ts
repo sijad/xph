@@ -1,4 +1,5 @@
 import { parse, type DiagnosticMessage } from '@astrojs/compiler-rs';
+import { jsxName } from './source.js';
 
 interface Span {
 	start: number;
@@ -38,9 +39,12 @@ export const templateChildren = (node: TemplateNode): TemplateNode[] =>
 export const tagName = (node: TemplateNode) => (isTemplateElement(node) ? node.name : undefined);
 
 /** Normalize the Rust ESTree AST for the PHP compiler. Offsets are UTF-16. */
-export async function parseTemplate(
-	source: string,
-): Promise<{ ast: TemplateRoot; diagnostics: DiagnosticMessage[] }> {
+export async function parseTemplate(source: string): Promise<{
+	ast: TemplateRoot;
+	diagnostics: DiagnosticMessage[];
+	/** The source, with the attribute names in expressions as TSX can parse them. */
+	tsx: string;
+}> {
 	const parsed = parse(source);
 	// The Rust parser's ESTree nodes are untyped JSON; this adapter is the one place that reads them.
 	function attribute(node: any): TemplateAttribute {
@@ -69,6 +73,15 @@ export async function parseTemplate(
 						: (value?.value ?? ''),
 		};
 	}
+	let tsx = source;
+	const maskNames = (node: any): void => {
+		if (!node || typeof node !== 'object') return;
+		if (node.type === 'JSXAttribute' && node.name) {
+			const { start, end } = node.name;
+			tsx = tsx.slice(0, start) + jsxName(source.slice(start, end)) + tsx.slice(end);
+		}
+		for (const child of Object.values(node)) maskNames(child);
+	};
 	function normalize(node: any): TemplateNode {
 		const span = { start: node.start ?? 0, end: node.end ?? 0 };
 		switch (node.type) {
@@ -128,6 +141,9 @@ export async function parseTemplate(
 			case 'JSXExpressionContainer':
 				if (node.expression.type === 'JSXEmptyExpression')
 					return { type: 'empty-expression', ...span };
+				// Few expressions have such names, and walking the parser's nodes is slow.
+				if (/\s(?:[@:]|[\w-]+[:.])/.test(source.slice(span.start, span.end)))
+					maskNames(node.expression);
 				return { type: 'expression', ...span };
 			case 'AstroComment':
 				return { type: 'comment', value: node.value, ...span };
@@ -138,5 +154,6 @@ export async function parseTemplate(
 		}
 	}
 	// The root's normalization above always produces a 'root' node.
-	return { ast: normalize(parsed.ast) as TemplateRoot, diagnostics: parsed.diagnostics };
+	const ast = normalize(parsed.ast) as TemplateRoot;
+	return { ast, diagnostics: parsed.diagnostics, tsx };
 }

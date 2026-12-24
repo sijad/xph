@@ -1,5 +1,5 @@
 import * as ts from './ts.js';
-import { isBooleanAttribute } from './static-html.js';
+import { ATTRIBUTE_NAME, isBooleanAttribute } from './static-html.js';
 import { decodeHTMLAttribute } from 'entities';
 import {
 	isTemplateElement,
@@ -16,7 +16,7 @@ import {
 	type Expressions,
 } from './expressions.js';
 import { isFragment, type Frontmatter } from './frontmatter.js';
-import { expressionLength, knownExpressionLength, type ServerBlock } from './source.js';
+import { expressionLength, jsxName, knownExpressionLength, type ServerBlock } from './source.js';
 import type { Assets } from './styles.js';
 import type { CompileContext } from './context.js';
 import type { IR } from './types.js';
@@ -52,7 +52,8 @@ interface ElementInput<T> {
 	tag: () => ts.Expression;
 }
 
-const SIMPLE_NAME = /^[a-zA-Z_:][\w:.-]*$/;
+/** What precedes `:` in a directive of Astro or xph. Other names are attributes, such as `x-on:click`. */
+const DIRECTIVE = /^(?:class|client|define|is|server|set|transition):/;
 /**
  * React's names for attributes whose HTML or SVG name is spelled differently. HTML ignores them,
  * so they would fail silently. Names that differ only in case, such as `tabIndex`, work.
@@ -135,7 +136,14 @@ export function gatherExpressions(
 		else if (n.type === 'component') {
 			// Type-check component props as JSX. Keep the opening tag verbatim so every
 			// attribute keeps its source offset.
-			const opening = source.slice(n.start, n.openingEnd);
+			let opening = source.slice(n.start, n.openingEnd);
+			// Lowering reports the attributes that TSX cannot parse.
+			for (const a of n.attributes)
+				if (a.name && jsxName(a.name) !== a.name)
+					opening =
+						opening.slice(0, a.start - n.start) +
+						' '.repeat(a.end - a.start) +
+						opening.slice(a.end - n.start);
 			input(
 				opening.endsWith('/>')
 					? opening
@@ -329,6 +337,15 @@ export abstract class Lowering {
 		);
 	}
 
+	/** As the source has it: `jsxName` may have replaced characters. */
+	private attributeName(node: ts.Node): string {
+		const name = node.getText();
+		const { start, end } = this.expressions.range(node);
+		return /[$_]/.test(name) && end - start === name.length
+			? this.ctx.source.slice(start, end)
+			: name;
+	}
+
 	protected jsxElement(
 		n: ts.JsxOpeningLikeElement,
 		children: ts.NodeArray<ts.JsxChild> | ts.JsxChild[],
@@ -346,7 +363,7 @@ export abstract class Lowering {
 					at: a,
 					...expressions.range(a.expression),
 				};
-			const key = a.name.getText();
+			const key = this.attributeName(a.name);
 			if (!a.initializer)
 				return { kind: 'static', name: key, value: true, at: a, ...expressions.range(a) };
 			if (ts.isStringLiteral(a.initializer))
@@ -399,7 +416,7 @@ export abstract class Lowering {
 				!(a.kind === 'static' && typeof a.value === 'string' && a.value)
 			)
 				report('Slot names must be non-empty string literals.', a.at);
-			if (!SIMPLE_NAME.test(a.name)) {
+			if (!ATTRIBUTE_NAME.test(a.name)) {
 				report('Unsupported attribute.', a.at);
 				continue;
 			}
@@ -430,8 +447,10 @@ export abstract class Lowering {
 					report('Content directives cannot be combined.', a.at);
 				if (a.name === 'set:html') html = code;
 				else text = code;
-			} else if (a.name.includes(':') && a.name !== 'class:list')
+			} else if (a.name !== 'class:list' && DIRECTIVE.test(a.name))
 				report('Unsupported directive ' + a.name, a.at);
+			else if (component && /[^\w-]/.test(a.name) && a.name !== 'class:list')
+				report(`Components take props: put \`${a.name}\` on an element.`, a.at);
 			else attributes.push({ name: a.name, code, start: a.start, end: a.end });
 		}
 		const children = n.children();
@@ -752,7 +771,12 @@ export abstract class Lowering {
 			if (component) continue;
 			for (const property of t.getProperties()) {
 				const name = property.name;
-				if (!/^[a-zA-Z_][\w.-]*$/.test(name) || /^on/i.test(name) || name === 'slot')
+				if (
+					!ATTRIBUTE_NAME.test(name) ||
+					DIRECTIVE.test(name) ||
+					/^on/i.test(name) ||
+					name === 'slot'
+				)
 					return expressions.fail(node, 'Unsupported spread attribute ' + name);
 				const value = checker.getTypeOfSymbol(property);
 				if (name.toLowerCase() === 'style') {
