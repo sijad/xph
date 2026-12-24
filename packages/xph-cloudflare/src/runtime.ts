@@ -100,13 +100,22 @@ export function redirect(
 	return new Response(null, { status, headers: { location: String(location) } });
 }
 
-/** The first of an error and its causes that `matches`: xph wraps what a server block throws. */
-function thrown<T>(error: unknown, matches: (e: object) => T | undefined): T | undefined {
+/** Whether an error or one of its causes is a `notFound()`. */
+function isNotFound(error: unknown): boolean {
 	for (let e = error, depth = 0; e && typeof e === 'object' && depth < 20; depth++) {
-		const match = matches(e);
-		if (match) return match;
+		if ((e as Record<symbol, unknown>)[NOT_FOUND]) return true;
 		e = (e as { cause?: unknown }).cause;
 	}
+	return false;
+}
+
+/**
+ * The `Response` that was thrown, also from a server block, whose errors xph wraps. One that is
+ * the cause of any other error, such as a failed `fetch()`, is not an answer to the visitor.
+ */
+function thrownResponse(error: unknown): Response | undefined {
+	for (let depth = 0; hasDetails(error) && depth < 20; depth++) error = error.cause;
+	return error instanceof Response ? error : undefined;
 }
 
 const MAX_DECODES = 10;
@@ -304,14 +313,12 @@ async function errorPage(
 		const props = status === 500 ? { error: message(error) } : {};
 		return await render(router, context, page, props, status);
 	} catch (e) {
-		const response = thrown(e, asResponse);
+		const response = thrownResponse(e);
 		if (response) return response;
 		log(e);
 		return fallback();
 	}
 }
-
-const asResponse = (e: object) => (e instanceof Response ? e : undefined);
 
 /** The response of `answer`, or of what it throws: a `Response`, `notFound()` or a failure. */
 async function settle(
@@ -325,10 +332,9 @@ async function settle(
 			throw new Error(`${context.path} was not answered with a Response.`);
 		return response;
 	} catch (error) {
-		const response = thrown(error, asResponse);
+		const response = thrownResponse(error);
 		if (response) return response;
-		if (thrown(error, (e) => (e as Record<symbol, unknown>)[NOT_FOUND]))
-			return errorPage(router, context, 404);
+		if (isNotFound(error)) return errorPage(router, context, 404);
 		log(error);
 		return errorPage(router, context, 500, error);
 	}

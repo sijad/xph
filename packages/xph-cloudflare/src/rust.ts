@@ -97,28 +97,32 @@ const acceptsCrossSite = (source = '') =>
 		topLevel(source),
 	);
 
-/** The async functions a file has for the router: its own and those it re-exports. */
-function functionsIn(source: string): { names: Set<string>; glob: boolean } {
+/**
+ * The async functions a file has for the router: its own and those it re-exports. `others` are
+ * its public functions that don't seem to be async.
+ */
+function functionsIn(source: string): { names: Set<string>; others: Set<string>; glob: boolean } {
 	const code = topLevel(source);
 	const names = new Set<string>();
+	const others = new Set<string>();
 	for (const [, async, name, signature] of code.matchAll(
 		new RegExp(PUB + String.raw`(async\s+)?fn\s+(?:r#)?(\w+)([^{;]*)`, 'g'),
 	))
-		if (async || /->[^]*\bFuture\b/.test(signature)) names.add(name);
+		// Also aliases, such as the `BoxFuture` and `LocalBoxFuture` of the futures crate.
+		(async || /->[^]*Future\b/.test(signature) ? names : others).add(name);
 	let glob = false;
 	for (const [, tree] of code.matchAll(new RegExp(PUB + String.raw`use\b([^;]*);`, 'g')))
 		// Each name ends its path: `a::b`, `b as c`, or `*`.
 		for (const [, name] of tree.matchAll(/(?:r#)?(\w+|\*)\s*(?=[,}]|$)/g))
 			if (name === '*') glob = true;
 			else names.add(name);
-	return { names, glob };
+	return { names, others, glob };
 }
 
+const isHandler = (name: string) => name === 'all' || METHODS.includes(name);
+
 /** The handlers of an endpoint: its functions named after methods. */
-const handlersIn = (source: string) =>
-	new Set(
-		[...functionsIn(source).names].filter((name) => name === 'all' || METHODS.includes(name)),
-	);
+const handlersIn = (source: string) => new Set([...functionsIn(source).names].filter(isHandler));
 
 /** The arm that answers with an endpoint, whose module is `endpoint_<index>`. */
 function endpointArm(handlers: Set<string>, index: number): string {
@@ -620,8 +624,21 @@ async function checkRust({ srcDir, routes, middleware }: Project): Promise<Diagn
 	for (const { type, file } of routes) {
 		if (type !== 'endpoint') continue;
 		const source = await readFile(file, 'utf8');
-		const { glob } = functionsIn(source);
-		if (!handlersIn(source).size)
+		const { names, others, glob } = functionsIn(source);
+		const handlers = handlersIn(source);
+		// Without any handler, the error below says what to declare.
+		if (handlers.size)
+			for (const name of others)
+				if (isHandler(name) && !names.has(name))
+					diagnostics.push({
+						...error(
+							`${pathIn(srcDir, file)}: \`${name}\` is not async, so it gets no route.`,
+							file,
+							`Declare it as \`pub async fn ${name}\`, or with a return type that names a \`Future\`. If it is not a handler, rename it or make it private.`,
+						),
+						severity: 'warning',
+					});
+		if (!handlers.size)
 			diagnostics.push(
 				error(
 					`${pathIn(srcDir, file)} has no handler.`,

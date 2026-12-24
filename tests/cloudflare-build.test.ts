@@ -1,15 +1,17 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { build, type Config } from '../packages/xph-cloudflare/src/build.js';
+import { failedIn } from '../packages/xph/src/js/runtime.js';
 import { rustMatcher } from '../packages/xph-cloudflare/src/rust.js';
 import {
 	cookieOf,
 	documentOf,
 	handle,
 	isCrossSite,
+	notFound,
 	routePath,
 	type MiddlewareHandler,
 	type RouteEntry,
@@ -335,12 +337,21 @@ describe('endpoints and middleware', () => {
 		expect(await find('pub fn get(cx: Context) -> impl Future<Output = Result> {}')).toEqual([
 			'get',
 		]);
+		for (const type of [
+			"LocalBoxFuture<'static, Result>",
+			"futures::future::BoxFuture<'_, Result>",
+		])
+			expect(await find(get + `pub fn post(cx: Context) -> ${type} {}`)).toEqual(['get,post']);
+		expect(await find(get + 'pub fn post(cx: Context) -> Reply {}\npub fn helper() {}')).toEqual([
+			'get',
+			'warning',
+		]);
 		expect(
 			await find(
 				get +
 					'/* /* */\npub async fn delete() {}\n*/\nconst A: &str = r#"\npub async fn put() {} "{"#;\nconst B: char = \'{\';\nmod inner {\npub async fn post() {}\n}\npub fn options() {}\nasync fn patch() {}\npub(self) async fn all() {}',
 			),
-		).toEqual(['get']);
+		).toEqual(['get', 'warning']);
 		expect(await find(get + 'pub use crate::shared::*;')).toEqual(['get', 'warning']);
 		expect(await find('pub use crate::shared::*;')).toEqual(['', 'error']);
 		// A comment must not turn off the check of other sites' forms.
@@ -425,6 +436,52 @@ describe('middleware', () => {
 				return next();
 			});
 		expect(seen).toEqual(['/réservé', '/réservé', '/a b', '/admin']);
+	});
+});
+
+describe('errors', () => {
+	/** The response of an endpoint, or of a page's server block, that throws. */
+	const answer = (error: unknown, type: 'endpoint' | 'page') => {
+		const fail = async () => {
+			throw error;
+		};
+		const entry = { route: '/a', pattern: /^\/a$/, params: [], status: 200 };
+		const page = {
+			id: 'a',
+			render: () =>
+				fail().catch((e) => {
+					throw failedIn(e, 'a');
+				}),
+		};
+		return handle(
+			{
+				routes: [type === 'page' ? { ...entry, page } : { ...entry, endpoint: { GET: fail } }],
+				renderer: () => ({
+					render: (component) => component.render(),
+					styles: () => '',
+					scripts: () => '',
+				}),
+			},
+			new Request('https://a.test/a'),
+		);
+	};
+
+	it.each(['endpoint', 'page'] as const)('answers with what an %s throws', async (type) => {
+		const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+		try {
+			const response = () => new Response('internal', { status: 401 });
+			expect((await answer(response(), type)).status).toBe(401);
+			expect((await answer(notFound(), type)).status).toBe(404);
+			expect((await answer(new Error('No post', { cause: notFound() }), type)).status).toBe(404);
+			expect(log).not.toHaveBeenCalled();
+
+			// The response of another service is not one for the visitor.
+			const failed = await answer(new Error('API failed', { cause: response() }), type);
+			expect([failed.status, await failed.text()]).toEqual([500, 'Internal server error']);
+			expect(log).toHaveBeenCalledOnce();
+		} finally {
+			log.mockRestore();
+		}
 	});
 });
 
