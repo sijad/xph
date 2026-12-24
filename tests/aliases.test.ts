@@ -190,8 +190,10 @@ import { Menu } from '~/Menu';
 <Menu.Item publicClientData={{ n: 1 }} />
 <script>
 import { marker } from '~/lib/browser';
-console.log(marker);
-</script>`,
+import logo from '~/ui/logo.svg';
+console.log(marker, logo.width);
+</script>
+<script src="~/lib/browser.ts"></script>`,
 	});
 	const server = new LanguageServer(() => {}, { target: 'js', root, renderers: [react()] });
 	const uri = pathToFileURL(join(root, 'src/Page.xph')).href;
@@ -210,6 +212,17 @@ console.log(marker);
 		expect(await definition('{ki|nd}')).toEqual([uriOf('lib/data.ts')]);
 		expect(await definition('<Menu.It|em')).toEqual([uriOf('Menu.tsx')]);
 		expect(await definition('log(mar|ker')).toEqual([uriOf('lib/browser.ts')]);
+		expect(await definition('src="~/lib/brow|ser')).toEqual([uriOf('lib/browser.ts')]);
+		const ask = (method: string, marker: string) =>
+			server.query(`textDocument/${method}`, {
+				textDocument: { uri },
+				position: position(text, text.indexOf(marker.replace('|', '')) + marker.indexOf('|')),
+			});
+		expect(JSON.stringify(await ask('hover', 'logo.wid|th'))).toContain('width: number');
+		const { items } = await ask('completion', 'logo.|width');
+		expect(items.map((item: any) => item.label)).toEqual(
+			expect.arrayContaining(['src', 'width', 'height', 'format']),
+		);
 	} finally {
 		await server.handle({ id: 1, method: 'shutdown', params: {} });
 	}

@@ -16,7 +16,7 @@ import { formatComponent, FormattingSyntaxError, projectFormatOptions } from './
 import { DiagnosticsWorker, type DiagnosticsRequest } from './diagnostics.js';
 import { StylesheetLanguageService } from './css.js';
 import { queryCSSModule, type ScriptRegion } from './css-modules.js';
-import { ScriptLanguageService } from './scripts.js';
+import { ScriptLanguageService, scriptFile } from './scripts.js';
 import {
 	cssPropertyDeclarations,
 	declarationsOf,
@@ -819,6 +819,11 @@ export class LanguageServer {
 				this.unsaved(),
 			);
 			if (answer) return doc.text === text ? answer : null;
+		}
+		if (method === 'textDocument/definition') {
+			const file = scriptFile(fileURLToPath(uri), doc.text, offset);
+			const start = { line: 0, character: 0 };
+			if (file) return [{ uri: pathToFileURL(file).href, range: { start, end: start } }];
 		}
 		if (html?.embedded === 'script') {
 			const { text } = doc;

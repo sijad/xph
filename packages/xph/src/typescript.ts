@@ -1,4 +1,5 @@
 import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { SVG_TYPE } from './images.js';
 import { pathOptions } from './aliases.js';
 import * as ts from './ts.js';
@@ -8,7 +9,9 @@ import type { Diagnostic } from './types.js';
  * stylesheets lets scripts load one lazily with `import('./x.css')` (side-effect imports are
  * never checked).
  */
-const clientTypes = '/__xph_client__.d.ts';
+const ambientTypes = '/__xph_client__.d.ts';
+/** The same for editors and projects: what they import as `xph/client`. */
+export const clientTypes = fileURLToPath(new URL('../runtime/client.d.ts', import.meta.url));
 /** Check browser programs independently from server and build-time bindings. */
 export function checkBrowser(code: string, filename: string, offset: number): Diagnostic[] {
 	const name = ts.typescriptName(filename);
@@ -16,7 +19,7 @@ export function checkBrowser(code: string, filename: string, offset: number): Di
 		new Map([
 			[name, code],
 			[
-				clientTypes,
+				ambientTypes,
 				// The first of two patterns that match wins.
 				['css', 'scss', 'sass']
 					.map(

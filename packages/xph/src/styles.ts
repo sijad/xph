@@ -210,14 +210,17 @@ export class Assets {
 				: undefined;
 		if (src) {
 			const path = withoutAlias(src.value, dirname(filename));
-			if (/^(?:\/|[a-z][a-z\d+.-]*:)/i.test(path) || !path)
-				error(
-					'A script\'s src is a file of the project, such as "./menu.ts". Add is:inline to keep the URL as written.',
-					src.start,
-				);
-			else if (path.startsWith('.') && !isExistingFile(resolve(dirname(filename), path)))
-				error(`Cannot find ${src.value}.`, src.start);
-			else if (text.trim()) error('A script with src cannot have code of its own.', n.start);
+			const problem =
+				/^(?:\/|[a-z][a-z\d+.-]*:)/i.test(path) || !path
+					? 'A script\'s src is a file of the project, such as "./menu.ts". Add is:inline to keep the URL as written.'
+					: path.startsWith('.') && !isExistingFile(resolve(dirname(filename), path))
+						? `Cannot find ${src.value}.`
+						: undefined;
+			if (problem) {
+				error(problem, src.start, src.end);
+				return;
+			}
+			if (text.trim()) error('A script with src cannot have code of its own.', n.start);
 			text = `import ${JSON.stringify(path)};`;
 		}
 		if (n.name === 'script' && !src)
