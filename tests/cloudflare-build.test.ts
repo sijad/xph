@@ -5,7 +5,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { build, type Config } from '../packages/xph-cloudflare/src/build.js';
 import { rustMatcher } from '../packages/xph-cloudflare/src/rust.js';
-import { cookieOf, documentOf } from '../packages/xph-cloudflare/src/runtime.js';
+import {
+	cookieOf,
+	documentOf,
+	isCrossSite,
+	routePath,
+} from '../packages/xph-cloudflare/src/runtime.js';
 
 const roots: string[] = [];
 afterAll(() => Promise.all(roots.map((root) => rm(root, { recursive: true, force: true }))));
@@ -93,7 +98,7 @@ describe('output', () => {
 		const worker = await readFile(join(root, 'dist/server/worker.js'), 'utf8');
 		expect(worker).toContain(`import page0 from "./components/pages/index.js";`);
 		expect(worker).not.toContain('_draft');
-		expect(await readdir(join(root, 'dist/client'))).toEqual(['assets', 'robots.txt']);
+		expect(await readdir(join(root, 'dist/client'))).toEqual(['_headers', 'assets', 'robots.txt']);
 		expect((await readdir(join(root, 'dist/client/assets')))[0]).toMatch(/\.css$/);
 	});
 
@@ -313,6 +318,106 @@ describe('endpoints, middleware and handlers', () => {
 		expect(router).toContain('method_not_allowed("GET, HEAD, POST")');
 		expect(router).toContain('middleware::on_request(context.clone(), next).await');
 	});
+});
+
+describe('static files', () => {
+	const page = { 'src/pages/index.xph': '<p>home</p>' };
+	const rule =
+		'/assets/*\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable\n';
+	const headers = async (files: Record<string, string>) => {
+		const { root, config } = await project({ ...page, ...files });
+		await build(config);
+		return readFile(join(root, 'dist/client/_headers'), 'utf8').catch(() => undefined);
+	};
+
+	it('caches the built assets, after the rules of public/_headers', async () => {
+		expect(await headers({})).toBe(rule);
+		expect(await headers({ 'public/_headers': '/*\n  X-A: 1' })).toBe(`/*\n  X-A: 1\n\n${rule}`);
+	});
+
+	it('leaves them alone when the project has its own rule or files there', async () => {
+		const own = '/assets/*\r\n  Cache-Control: no-store\r\n';
+		expect(await headers({ 'public/_headers': own })).toBe(own);
+		expect(await headers({ 'public/assets/logo.svg': '<svg />' })).toBeUndefined();
+	});
+});
+
+describe('security', () => {
+	// Most cases come from Astro's tests of middleware bypasses and of its origin check.
+	const paths: [path: string, routed: string | undefined][] = [
+		['/admin', '/admin'],
+		['/%61dmin', '/admin'],
+		['/%2561dmin', '/admin'],
+		['/%25%32%3561dmin', '/admin'],
+		['/%252525252525252525252561dmin', undefined],
+		['/users/%5Cadmin', '/users//admin'],
+		['/a/%252e%252e/admin', undefined],
+		['/a/%252E/admin', undefined],
+		['/%25/%252e%252e/admin', undefined],
+		['/a..b/...', '/a..b/...'],
+		['/a%2Fb', '/a%2Fb'],
+		['/files/%25%3F.pdf', '/files/%%3F.pdf'],
+		['/data/%25', '/data/%'],
+		['/%C0%AF', undefined],
+	];
+	const form = 'application/x-www-form-urlencoded';
+	const self = 'https://a.test';
+	const requests: [method: string, type: string, site: string, origin: string, cross: boolean][] = [
+		['GET', form, 'cross-site', 'https://evil.test', false],
+		['OPTIONS', form, 'cross-site', 'https://evil.test', false],
+		['POST', form, '', 'https://evil.test', true],
+		['DELETE', 'Text/Plain; charset=utf-8', '', 'https://evil.test', true],
+		['POST', 'text/ping', '', 'https://evil.test', true],
+		['POST', '', 'cross-site', '', true],
+		['POST', form, 'same-site', self, true],
+		['POST', form, 'same-origin', 'https://evil.test', false],
+		['POST', form, 'none', '', false],
+		['POST', form, '', self, false],
+		['POST', form, '', 'http://a.test', true],
+		['POST', form, '', 'https://a.test:8443', true],
+		['POST', form, '', 'null', true],
+		['POST', form, '', '', false],
+		['POST', 'application/json', 'cross-site', 'https://evil.test', false],
+	];
+
+	it('gives middleware the path that routes are matched with', () => {
+		for (const [path, routed] of paths) expect([path, routePath(path)]).toEqual([path, routed]);
+	});
+
+	it('recognizes forms of other sites', () => {
+		for (const [method, type, site, origin, cross] of requests) {
+			const headers = new Headers({ 'content-type': type, 'sec-fetch-site': site, origin });
+			const request = { method, headers } as Request;
+			expect([method, type, site, origin, isCrossSite(request, self)]).toEqual([
+				method,
+				type,
+				site,
+				origin,
+				cross,
+			]);
+		}
+	});
+
+	it.skipIf(!hasRustc())(
+		'does the same in Rust',
+		async () => {
+			const [routed, cross, origins] = await Promise.all([
+				runRust(
+					'router::route_path(&arg).unwrap_or("-".into())',
+					paths.map(([path]) => path),
+				),
+				runRust(
+					`{ let part: Vec<&str> = arg.split('|').collect(); let get = |i: usize| Some(part[i].to_string()); router::is_cross_site(part[0], get(1), get(2), get(3), "${self}").to_string() }`,
+					requests.map((request) => request.slice(0, 4).join('|')),
+				),
+				runRust('router::origin(&arg)', ['https://a.test:8443/b?c', 'https://a.test?b']),
+			]);
+			expect(routed).toEqual(paths.map(([, path]) => path ?? '-'));
+			expect(cross).toEqual(requests.map((request) => String(request[4])));
+			expect(origins).toEqual(['https://a.test:8443', 'https://a.test']);
+		},
+		60_000,
+	);
 });
 
 describe('reading requests', () => {

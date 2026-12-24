@@ -197,6 +197,35 @@ describe.skipIf(!enabled).each([
 		expect(broken.status).toBe(500);
 		expect(broken.body).toContain('500: Internal server error');
 
+		// Every spelling of a path gets the same checks.
+		for (const path of ['/admin', '/admin/', '/%61dmin', '/%2561dmin', '/%25%36%31dmin'])
+			expect([path, (await get(path)).status]).toEqual([path, 403]);
+		expect((await get('/x/%252e%252e/admin')).status).toBe(400);
+		expect((await get('/%75sers/jo')).status).toBe(401);
+		expect((await get('/users/jo', { headers })).body).toContain('user jo');
+
+		// Forms of other sites.
+		const form = (path: string, more: Record<string, string>) =>
+			get(path, {
+				method: 'POST',
+				body: 'a=1',
+				headers: { 'content-type': 'application/x-www-form-urlencoded', ...more },
+			});
+		expect((await form('/api/echo', { origin: 'https://evil.test' })).status).toBe(403);
+		expect((await form('/api/echo', { 'sec-fetch-site': 'cross-site' })).status).toBe(403);
+		expect((await form('/api/echo', { origin: base })).status).toBe(201);
+		expect((await form('/api/callback', { origin: 'https://evil.test' })).body).toBe('called back');
+
+		// Headers: cookies stay apart, and middleware can change those of a fetched response.
+		expect(page.headers.getSetCookie()).toEqual(['a=1', 'b=2', 'seen=1']);
+		const proxied = await get('/api/proxy');
+		expect([proxied.status, proxied.headers.get('x-middleware')]).toEqual([200, '200']);
+		expect(proxied.body).toContain('<svg');
+		const [stylesheet] = /\/assets\/\w+\.css/.exec(home)!;
+		expect((await get(stylesheet)).headers.get('cache-control')).toBe(
+			'public, max-age=31536000, immutable',
+		);
+
 		expect((await get('/cdn-cgi/handler/scheduled?cron=*+*+*+*+*')).body).toBe('ok');
 	}, 600_000);
 });

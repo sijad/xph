@@ -124,8 +124,8 @@ JavaScript:
 </script>
 ```
 
-`context()` needs `"compatibility_flags": ["nodejs_als"]` in `wrangler.jsonc`, or
-`nodejs_compat`.
+`context()` needs a `compatibility_date` of 2026-08-04 or later in `wrangler.jsonc`, or
+`"compatibility_flags": ["nodejs_als"]`.
 
 Rust:
 
@@ -196,6 +196,10 @@ pub async fn post(context: Context) -> Result {
 }
 ```
 
+Forms that other sites post get a 403, as in Astro. To accept them, such as from a sign-in
+provider, an endpoint has `export const checkOrigin = false;`, or in Rust
+`pub const CHECK_ORIGIN: bool = false;`. JSON requests are not checked.
+
 ## Middleware
 
 `src/middleware.ts` or `src/middleware.rs` runs before every page and endpoint, and before the
@@ -237,7 +241,7 @@ use crate::users::{User, find_user};
 pub async fn on_request(context: Context, next: Next) -> Result {
     match find_user(context.cookie("session")).await? {
         Some(user) => context.insert::<User>(user),
-        None if context.request().path().starts_with("/admin") => {
+        None if context.path().starts_with("/admin") => {
             return Err(redirect("/login", 302));
         }
         None => {}
@@ -247,6 +251,10 @@ pub async fn on_request(context: Context, next: Next) -> Result {
     Ok(response)
 }
 ```
+
+Check paths with `context.url.pathname`, or `context.path()` in Rust, which are decoded as
+routes are. The path in `context.request` isn't: there `/admin` can also be `/%61dmin`.
+`context.route`, or `context.route()`, is the route that matched, such as `/admin/[id]`.
 
 The router declares the endpoint and middleware modules, so leave them out of `src/lib.rs`.
 
@@ -281,7 +289,8 @@ npm install --save-dev xph xph-cloudflare wrangler
   `#[path = "../dist/server/views/mod.rs"] mod views;`, and call `router::handle(request, env).await` from the
   `#[event(fetch)]` function.
 
-It copies `public/` and the built CSS and JavaScript to `dist/client`. Serve it with
+It copies `public/` and the built CSS and JavaScript to `dist/client`, with a rule in
+`_headers` that lets browsers cache the built files. Serve it with
 Workers Static Assets, and run the build from Wrangler:
 
 ```jsonc

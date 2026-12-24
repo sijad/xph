@@ -25,8 +25,12 @@ export interface Locals {}
 
 /** The request being answered. Endpoints and middleware receive it; server blocks call `context()`. */
 export interface Context {
+	/** The request as it was sent. Check paths with `url` or `route`: its own URL may be encoded. */
 	readonly request: Request;
+	/** The request's URL, with the path that routes are matched with: `/%61dmin` is `/admin`. */
 	readonly url: URL;
+	/** The route that matched, such as `/blog/[slug]`; undefined when none did. */
+	readonly route: string | undefined;
 	/** The route's parameters; a rest parameter that matched no segments is undefined. */
 	readonly params: Record<string, string | undefined>;
 	readonly locals: Locals;
@@ -122,6 +126,16 @@ export function decodePathname(pathname: string): string | undefined {
 	return decoded;
 }
 
+/**
+ * The path that routes are matched with, which middleware sees too, so that no other spelling of
+ * a path gets past its checks. Undefined, for a 400, when it can't be decoded, or when decoding
+ * reveals `..` segments, which a URL would resolve to another path.
+ */
+export function routePath(pathname: string): string | undefined {
+	const path = decodePathname(pathname)?.replaceAll('\\', '/');
+	return path === undefined || /\/(?:\.|%2e){1,2}(?:\/|$)/i.test(path) ? undefined : path;
+}
+
 /** Where to redirect a path that ends in more than one slash, as Astro does. */
 export function trailingSlashRedirect(pathname: string): string | undefined {
 	if (pathname === '/' || (/^[/\\]{2}/.test(pathname) && !/^\/+$/.test(pathname))) return undefined;
@@ -194,6 +208,7 @@ class RequestContext implements Context {
 	constructor(
 		readonly request: Request,
 		readonly url: URL,
+		readonly route: string | undefined,
 		readonly params: Record<string, string | undefined>,
 	) {}
 
@@ -328,18 +343,54 @@ function answer(
 	);
 }
 
+/** Content types a page of another site can send without the browser asking first (CORS). */
+const FORM_TYPES =
+	/^\s*(?:application\/x-www-form-urlencoded|multipart\/form-data|text\/plain|text\/ping)\s*(?:;|$)/i;
+
+/**
+ * Whether a page of another site sent the request, with the visitor's cookies, as Astro checks
+ * it. Requests that aren't from browsers have neither header.
+ */
+export function isCrossSite(request: Request, origin: string): boolean {
+	const { method, headers } = request;
+	if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
+	const type = headers.get('content-type');
+	if (type && !FORM_TYPES.test(type)) return false;
+	const site = headers.get('sec-fetch-site');
+	if (site) return site !== 'same-origin' && site !== 'none';
+	const sender = headers.get('origin');
+	return !!sender && sender !== origin;
+}
+
+/** The response, with headers that middleware can change: those of `fetch()` are immutable. */
+function mutable(response: Response): Response {
+	try {
+		response.headers.delete('x-xph-mutable');
+		return response;
+	} catch {
+		return new Response(response.body, response);
+	}
+}
+
 /** Answers a request with the page or endpoint its path routes to, through the middleware. */
 export async function handle(router: Router, request: Request): Promise<Response> {
 	const url = new URL(request.url);
 	const location = trailingSlashRedirect(url.pathname);
 	if (location !== undefined)
 		return redirect(location + url.search, request.method === 'GET' ? 301 : 308);
-	const pathname = decodePathname(url.pathname);
+	const pathname = routePath(url.pathname);
 	if (pathname === undefined) return new Response(null, { status: 400 });
 	const match = matchRoute(router.routes, pathname);
-	const context = new RequestContext(request, url, match?.params ?? {});
-	const next = () => settle(router, context, () => answer(router, context, match));
+	if (match?.entry.endpoint?.checkOrigin !== false && isCrossSite(request, url.origin))
+		return plain(`Cross-site ${request.method} form submissions are forbidden`, 403);
+	// Setting a path removes these characters, which would hide them from middleware.
+	url.pathname = pathname.replace(/[\t\n\r]/g, encodeURIComponent);
+	const context = new RequestContext(request, url, match?.entry.route, match?.params ?? {});
 	const { middleware } = router;
+	const next = async () => {
+		const response = await settle(router, context, () => answer(router, context, match));
+		return middleware ? mutable(response) : response;
+	};
 	return scope.run(context, () =>
 		middleware ? settle(router, context, () => middleware(context, next)) : next(),
 	);

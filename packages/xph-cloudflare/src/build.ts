@@ -1,4 +1,4 @@
-import { cp, mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import {
 	build as buildXph,
@@ -106,6 +106,18 @@ function backendOf(config: Config): Backend {
 }
 
 /**
+ * Lets browsers keep the built assets, whose names change with their content. Not when `public/`
+ * has files of its own in that directory. The rule comes last and replaces what `/*` may set.
+ */
+async function writeHeaders(client: string, assetBase: string) {
+	const path = join(client, '_headers');
+	const own = await readFile(path, 'utf8').catch(() => '');
+	if (own.split(/\r?\n/).includes(`${assetBase}*`)) return;
+	const rule = `${assetBase}*\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable\n`;
+	await writeFile(path, own ? `${own.trimEnd()}\n\n${rule}` : rule);
+}
+
+/**
  * Build the components, then the router: `worker.js` in outDir for JavaScript, `router.rs`
  * beside outDir for Rust. Static files (`public/` and the built assets) go to `dist/client`.
  */
@@ -166,9 +178,11 @@ export async function build(config: Config, options: Options = {}): Promise<Resu
 	const publicDir = join(root, 'public');
 	if (await exists(publicDir)) await cp(publicDir, client, { recursive: true });
 	const assets = join(client, ...assetBase.split('/').filter(Boolean));
+	const onlyBuilt = !(await exists(assets));
 	await mkdir(assets, { recursive: true });
 	for (const component of result.components.values())
 		for (const asset of component.assets)
 			await writeFile(join(assets, asset.filename), asset.content);
+	if (onlyBuilt && assets !== client) await writeHeaders(client, assetBase);
 	return result;
 }
