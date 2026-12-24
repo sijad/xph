@@ -168,7 +168,7 @@ export interface Server {
   Server {
     heading: props.title.to_uppercase(),
     count: props.items.len() as f64,
-    label: |name: String| format!("{name}!"),
+    label: |name: &str| format!("{name}!"),
   }
 </script>
 
@@ -176,10 +176,12 @@ export interface Server {
 <p>{server.label(props.title)}</p>
 ```
 
-Field names are snake case (`itemCount` becomes `item_count`). Server methods are closures,
-which may borrow `props`. Each is a type parameter of `Server` (`Server<LabelFn>` where
-`LabelFn: Fn(String) -> String`), so calling one is a direct call. Shared types are available
-as `types::Name` inside the block.
+Field names are snake case (`itemCount` becomes `item_count`). Shared types are available as
+`types::Name` inside the block.
+
+Server methods are closures, which may borrow `props`. They receive strings as `&str`, arrays as
+`&[T]` and objects as `&types::Name`, or an `Option` of these. Numbers, booleans, dates and
+string unions are passed by value.
 
 xph adds the `Ok` to the block's value. A `return` leaves the function, which returns a
 `Result`, so it is `return Ok(Server { … })` or `return Err(…)`. An error the block returns

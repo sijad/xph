@@ -124,6 +124,10 @@ export function hasDefault(rt: RT): boolean {
 	}
 }
 
+/** Types whose values are copied, so that Server methods take them by value. */
+const BY_VALUE = new Set<RT['k']>(['number', 'bool', 'unit', 'enum', 'date']);
+export const byValue = (rt: RT): boolean => BY_VALUE.has(unwrap(rt).k);
+
 /** `<A, B>`, or nothing for no parameters. */
 export const generics = (params: string[]) => (params.length ? `<${params.join(', ')}>` : '');
 
@@ -172,7 +176,7 @@ export class RustTypes {
 				return `::xph::IndexMap<String, ${this.code(rt.of, lifetime)}>`;
 			case 'fn':
 				// A bound: Server methods are generic closures, as `serverMethods` declares them.
-				return `Fn(${rt.params.map((p) => this.code(p.rt, lifetime)).join(', ')}) -> ${this.code(rt.returns, lifetime)}`;
+				return `Fn(${rt.params.map((p) => this.param(p.rt, lifetime)).join(', ')}) -> ${this.code(rt.returns, lifetime)}`;
 			case 'local':
 				return rt.name === 'Server'
 					? `Server${generics(serverMethods(rt.of.fields).map(() => '_'))}`
@@ -182,6 +186,15 @@ export class RustTypes {
 			case 'union':
 				return this.register(rt);
 		}
+	}
+
+	/** The type of a Server method's parameter: borrowed, so that a call copies no data. */
+	private param(rt: RT, lifetime?: string): string {
+		if (byValue(rt)) return this.code(rt, lifetime);
+		if (rt.k === 'option') return `Option<${this.param(rt.of, lifetime)}>`;
+		if (rt.k === 'string') return '&str';
+		if (rt.k === 'vec') return `&[${this.code(rt.of, lifetime)}]`;
+		return `&${this.code(rt, lifetime)}`;
 	}
 
 	/** The field holding a struct's index-signature keys, named apart from its fields. */

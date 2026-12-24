@@ -264,7 +264,7 @@ return ['upper' => strtoupper($props['name']), 'double' => fn(float $x): float =
   Server {
     upper: props.name.to_uppercase(),
     double: |x: f64| x * 2.0,
-    label: Box::new(|name: String, n: f64| format!("{name}#{n}")),
+    label: Box::new(|name: &str, n: f64| format!("{name}#{n}")),
   }
 </script>`,
 	go: `<script is:server>
