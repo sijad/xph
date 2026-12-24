@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
+import type { Root } from 'postcss';
 import * as ts from './ts.js';
 import { decodeHTMLAttribute } from 'entities';
 import {
@@ -13,6 +14,9 @@ import { contract, hasFunction, interfaceContract, SyntaxOnlyContractError } fro
 import { contractResolver } from './resolved-contracts.js';
 import { literalValue, serializable } from './literal.js';
 import type { CompileContext } from './context.js';
+import type { Expressions } from './expressions.js';
+import { isCSSModule, isRemote } from './bundle.js';
+import { readCSSModule } from './styles.js';
 import { ISLAND_FILE, islandName, rendererFor, type Island } from './islands.js';
 import type { Contract, Mapping } from './types.js';
 
@@ -36,7 +40,10 @@ export interface Frontmatter {
 	executable: string;
 	/** Why the frontmatter must run (the first statement outside the literal tier), if it must. */
 	runtime?: string;
-	cssImports: string[];
+	/** Imported stylesheets, in order. Those of CSS modules are already read, for their class names. */
+	cssImports: { path: string; css?: Root }[];
+	/** The names bound to all the classes of a CSS module. */
+	cssModules: Set<string>;
 	svgImports: Map<string, SvgImport>;
 	/** Components of other frameworks, by the name they are used as. */
 	islands: Map<string, Island>;
@@ -66,6 +73,7 @@ export async function analyzeFrontmatter(
 		constantNames: [],
 		executable: '',
 		cssImports: [],
+		cssModules: new Set(),
 		svgImports: new Map(),
 		islands: new Map(),
 	};
@@ -238,8 +246,12 @@ async function analyzeImport(
 		fm.svgImports.set(name, await readSvg(resolve(dirname(ctx.filename), path)));
 		fm.prefix += `declare function ${name}(props: { [name: string]: unknown }): JSX.Element;\n`;
 	} else if (path.endsWith('.css')) {
-		if (clause) throw new Error('CSS imports must use side-effect syntax: import "./styles.css";');
-		fm.cssImports.push(path);
+		if (isCSSModule(path) && !isRemote(path)) return analyzeCSSModule(ctx, fm, n, sf, path);
+		if (clause)
+			throw new Error(
+				'CSS imports must use side-effect syntax: import "./styles.css"; Only a CSS module, such as "./styles.module.css", exports its classes.',
+			);
+		fm.cssImports.push({ path });
 	} else if (!typeOnly && (await analyzeIsland(ctx, fm, n, path, uses))) {
 		// A component used only in a type is checked, but not run.
 		declareTypes(fm, n, sf, (name) => uses.type(name) && !fm.islands.has(name));
@@ -259,6 +271,100 @@ async function analyzeImport(
 		if (names.length || !clause) needsRuntime(`import '${path}'`);
 		execute(n.getText(sf), n);
 	}
+}
+
+/** The type that Vite and Astro give a CSS module. Every target can index it by a prop. */
+const CLASSES = '{ readonly [name: string]: string }';
+
+/** An import of a CSS module, whose classes are constants of the component. */
+async function analyzeCSSModule(
+	ctx: CompileContext,
+	fm: Frontmatter,
+	n: ts.ImportDeclaration,
+	sf: ts.SourceFile,
+	path: string,
+) {
+	const clause = n.importClause;
+	if (clause?.phaseModifier !== undefined)
+		throw new Error('CSS modules export their classes as values: import styles from "…";');
+	const bindings = clause?.namedBindings;
+	const wholes = [clause?.name, bindings && ts.isNamespaceImport(bindings) && bindings.name];
+	const named = bindings && ts.isNamedImports(bindings) ? [...bindings.elements] : [];
+	const bind = (name: string, value: unknown, type: string) => {
+		fm.constantNames.push(name);
+		fm.constants[name] = value;
+		fm.executable += `const ${name} = ${JSON.stringify(value)};\n`;
+		fm.prefix += `declare const ${name}: ${type};\n`;
+	};
+	let classes: Record<string, string> = {};
+	try {
+		// Only the names matter to discovery, which reads contracts.
+		if (!ctx.options.contractsOnly) {
+			const sheet = await readCSSModule(ctx, path, fm.start + n.getStart(sf));
+			classes = sheet.classes ?? {};
+			fm.cssImports.push({ path, css: sheet.css });
+		}
+	} catch (e) {
+		// The classes are unknown, so that using them is no error of its own.
+		for (const name of wholes) if (name) bind(name.text, {}, CLASSES);
+		for (const { name, propertyName } of named)
+			if ((propertyName ?? name).text === 'default') bind(name.text, {}, CLASSES);
+			else bind(name.text, '', 'string');
+		throw new Error(`Asset: ${(e as Error).message}`, { cause: e });
+	}
+	for (const name of wholes)
+		if (name) {
+			bind(name.text, classes, CLASSES);
+			fm.cssModules.add(name.text);
+		}
+	for (const binding of named) {
+		const exported = (binding.propertyName ?? binding.name).text;
+		if (exported === 'default') {
+			bind(binding.name.text, classes, CLASSES);
+			fm.cssModules.add(binding.name.text);
+			continue;
+		}
+		if (!Object.hasOwn(classes, exported) && !ctx.options.contractsOnly)
+			ctx.error(
+				unknownClass(exported, classes),
+				fm.start + binding.getStart(sf),
+				fm.start + binding.end,
+			);
+		bind(binding.name.text, classes[exported] ?? '', 'string');
+	}
+}
+
+const unknownClass = (name: string, classes: Record<string, string>) =>
+	`The CSS module has no class "${name}". It has: ${Object.keys(classes).join(', ') || 'none'}.`;
+
+/** Report classes that a component reads from a CSS module that has none of that name. */
+export function checkClassNames(fm: Frontmatter, expressions: Expressions) {
+	if (!fm.cssModules.size) return;
+	const visit = (node: ts.Node) => {
+		if (
+			(ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
+			ts.isIdentifier(node.expression) &&
+			fm.cssModules.has(node.expression.text)
+		) {
+			const key = ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
+			const name = ts.isPropertyAccessExpression(node)
+				? node.name.text
+				: ts.isStringLiteral(key) || ts.isNoSubstitutionTemplateLiteral(key)
+					? key.text
+					: undefined;
+			// Undefined for a parameter of the same name.
+			const classes = name !== undefined && expressions.staticValue(node.expression)?.value;
+			if (classes && !Object.hasOwn(classes, name!))
+				expressions.diagnostics.push({
+					message: unknownClass(name!, classes as Record<string, string>),
+					severity: 'error',
+					source: 'xph',
+					...expressions.range(key),
+				});
+		}
+		ts.forEachChild(node, visit);
+	};
+	visit(expressions.file);
 }
 
 /** The type of an island's element, whose component has these props. */

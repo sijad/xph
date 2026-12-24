@@ -442,14 +442,15 @@ export class GoExpressions extends Expressions {
 	}
 
 	private objectLiteral(n: ts.ObjectLiteralExpression, rt: RT): string {
-		const struct = structOf(rt)!;
 		const values = new Map<string, ts.Expression>();
 		for (const p of n.properties) {
-			if (ts.isPropertyAssignment(p) && !ts.isComputedPropertyName(p.name))
-				values.set((p.name as ts.Identifier).text, p.initializer);
+			if (ts.isPropertyAssignment(p)) values.set(this.propertyKey(p), p.initializer);
 			else if (ts.isShorthandPropertyAssignment(p)) values.set(p.name.text, p.name);
 			else return this.fail(p, 'Only explicit object properties are supported.');
 		}
+		if (rt.k === 'map')
+			return `${this.types.code(rt)}{${[...values].map(([key, value]) => `{Key: ${goString(key)}, Value: ${this.emitAs(value, rt.of)}}`).join(', ')}}`;
+		const struct = structOf(rt)!;
 		const fields = this.types.fields(struct);
 		const extra = this.types.extra(struct);
 		const entries: string[] = [];
@@ -629,7 +630,7 @@ export class GoExpressions extends Expressions {
 		}
 		if (ts.isObjectLiteralExpression(n)) {
 			const rt = this.typeAt(n);
-			if (!structOf(rt)) return this.fail(n, 'Unsupported object literal.');
+			if (rt.k !== 'map' && !structOf(rt)) return this.fail(n, 'Unsupported object literal.');
 			return { code: this.objectLiteral(n, rt), rt };
 		}
 		if (ts.isPrefixUnaryExpression(n)) {

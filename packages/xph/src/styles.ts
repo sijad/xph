@@ -24,7 +24,7 @@ import { isTemplateElement, templateChildren, type TemplateNode } from './astro.
 import type { Frontmatter } from './frontmatter.js';
 
 /** Bundle a component `<script>` into one minified browser module. */
-async function bundleScript(code: string, filename: string, inputs: Set<string>) {
+async function bundleScript(code: string, filename: string, inputs: Set<string>, root: string) {
 	const entry = '\0xph-script';
 	try {
 		const output = await build({
@@ -40,7 +40,7 @@ async function bundleScript(code: string, filename: string, inputs: Set<string>)
 					},
 					load: (id) => (id === entry ? { code, moduleType: 'ts' } : undefined),
 				},
-				cssPlugin(inputs),
+				cssPlugin(inputs, root),
 			],
 			write: false,
 			output: { format: 'esm', minify: true, codeSplitting: false },
@@ -53,11 +53,42 @@ async function bundleScript(code: string, filename: string, inputs: Set<string>)
 	}
 }
 
+/** The project's PostCSS plugins, whose warnings are about the code at `offset`. */
+async function projectPlugins(ctx: CompileContext, offset: number): Promise<PostCSS> {
+	ctx.postcss ??= loadPostCSS(dirname(ctx.filename));
+	return {
+		config: await ctx.postcss,
+		read: (file) => addInputs(ctx, [file]),
+		warn: (message) =>
+			ctx.diagnostics.push({
+				source: 'xph',
+				severity: 'warning',
+				start: offset,
+				end: offset,
+				message,
+			}),
+	};
+}
+
+/** The CSS module that a component's frontmatter imports at `offset`. */
+export async function readCSSModule(ctx: CompileContext, path: string, offset: number) {
+	const inputs = new Set<string>();
+	try {
+		return await bundleCSSFile(
+			resolveCSS(path, dirname(ctx.filename)),
+			inputs,
+			await projectPlugins(ctx, offset),
+			ctx.options.root ?? process.cwd(),
+		);
+	} finally {
+		addInputs(ctx, inputs);
+	}
+}
+
 /** Collects a component's `<style>`/`<script>` assets; inline ones stay in the template as text. */
 export class Assets {
 	/** `is:inline` elements and their source text, emitted verbatim by lowering. */
 	readonly inline = new Map<TemplateNode, string>();
-	private postcssConfig?: ReturnType<typeof loadPostCSS>;
 	constructor(private ctx: CompileContext) {}
 
 	get hasCSS() {
@@ -79,25 +110,7 @@ export class Assets {
 		// Plugins see the scoped stylesheet, as in Astro, so a nesting plugin resolves `&` against
 		// a parent that is already scoped or global. Once listeners run in plugin order, first.
 		const scope = prepare ? [{ postcssPlugin: 'xph-scope', Once: prepare }] : [];
-		return runPostCSS(text, this.ctx.filename, scope, await this.plugins(offset));
-	}
-
-	/** The project's PostCSS plugins, whose warnings are about the code at `offset`. */
-	private async plugins(offset: number): Promise<PostCSS> {
-		const { ctx } = this;
-		this.postcssConfig ??= loadPostCSS(dirname(ctx.filename));
-		return {
-			config: await this.postcssConfig,
-			read: (file) => addInputs(ctx, [file]),
-			warn: (message) =>
-				ctx.diagnostics.push({
-					source: 'xph',
-					severity: 'warning',
-					start: offset,
-					end: offset,
-					message,
-				}),
-		};
+		return runPostCSS(text, this.ctx.filename, scope, await projectPlugins(this.ctx, offset));
 	}
 
 	private async cssImports(fm: Frontmatter) {
@@ -105,14 +118,15 @@ export class Assets {
 		const inputs = new Set<string>();
 		try {
 			const directory = dirname(ctx.filename);
-			const plugins = await this.plugins(fm.start);
+			const plugins = await projectPlugins(ctx, fm.start);
 			const sheets: Root[] = [];
 			// Each by itself, as in Astro.
-			for (const path of fm.cssImports)
+			for (const { path, css } of fm.cssImports)
 				sheets.push(
-					isRemote(path)
-						? remoteCSS(path)
-						: await bundleCSSFile(resolveCSS(path, directory), inputs, plugins),
+					css ??
+						(isRemote(path)
+							? remoteCSS(path)
+							: (await bundleCSSFile(resolveCSS(path, directory), inputs, plugins, directory)).css),
 				);
 			const joined = sheets.map((sheet) => joinCSS([sheet]));
 			dropRepeated(joined);
@@ -193,7 +207,7 @@ export class Assets {
 			content =
 				type === 'css'
 					? minifyCSS(await bundleCSS(content, dirname(filename), inputs), filename + '.css')
-					: await bundleScript(content, filename, inputs);
+					: await bundleScript(content, filename, inputs, ctx.options.root ?? process.cwd());
 			ctx.result.assets.push({ type, content, filename: `${hash(content)}.${type}` });
 		} catch (e) {
 			error(`Asset: ${(e as Error).message}`, n.start);

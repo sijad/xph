@@ -91,9 +91,9 @@ export class JsExpressions extends Expressions {
 				.map((p) => {
 					if (ts.isShorthandPropertyAssignment(p) && !p.objectAssignmentInitializer)
 						return `[${jsLiteral(p.name.text)}]: ${this.emit(p.name)}`;
-					if (!ts.isPropertyAssignment(p) || ts.isComputedPropertyName(p.name))
+					if (!ts.isPropertyAssignment(p))
 						return this.fail(p, 'Only explicit object properties are supported.');
-					return `[${jsLiteral((p.name as ts.Identifier).text)}]: ${this.emit(p.initializer)}`;
+					return `[${jsLiteral(this.propertyKey(p))}]: ${this.emit(p.initializer)}`;
 				})
 				.join(', ')}})`;
 		if (ts.isPrefixUnaryExpression(n)) {

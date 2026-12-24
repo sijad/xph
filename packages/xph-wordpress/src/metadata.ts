@@ -41,7 +41,8 @@ async function run(source: string, filename: string, templateOnly: boolean): Pro
 				},
 				load(id) {
 					if (id === entry) return { code, moduleType: 'ts' };
-					if (id.startsWith(stub)) return { code: 'export default undefined;', moduleType: 'js' };
+					// CommonJS, so that the classes of a CSS module are undefined however they are imported.
+					if (id.startsWith(stub)) return { code: 'module.exports = {};', moduleType: 'js' };
 				},
 			},
 		],

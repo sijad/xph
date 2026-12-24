@@ -7,7 +7,7 @@ import { emptyContract } from './contracts.js';
 import { addInputs, hash, type CompileContext } from './context.js';
 import { ReportedError, type Expressions } from './expressions.js';
 import { islandScript } from './islands.js';
-import { analyzeFrontmatter, type Frontmatter } from './frontmatter.js';
+import { analyzeFrontmatter, checkClassNames, type Frontmatter } from './frontmatter.js';
 import {
 	compressWhitespace,
 	gatherExpressions,
@@ -158,6 +158,7 @@ async function finishPrepared(
 	expressions.typeCheck();
 	const constants = await evaluateBuildTime(ctx, fm, expressions);
 	expressions.constants = constants;
+	checkClassNames(fm, expressions);
 	result.virtual = { code: expressions.code, mappings: expressions.mappings };
 	diagnostics.push(...expressions.diagnostics);
 

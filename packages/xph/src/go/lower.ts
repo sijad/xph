@@ -126,6 +126,20 @@ export class GoLowering extends Lowering {
 				.join(', ')}}, false)`;
 		if (ts.isConditionalExpression(node))
 			return `func() xph.Data { if ${gx.condition(node.condition)} { return xph.ToData(${this.classCode(node.whenTrue)}) }; return xph.ToData(${this.classCode(node.whenFalse)}) }()`;
+		if (
+			ts.isBinaryExpression(node) &&
+			gx.computedClasses(node.right) &&
+			node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+		)
+			return `func() xph.Data { if ${gx.condition(node.left)} { return xph.ToData(${this.classCode(node.right)}) }; return xph.ToData(nil) }()`;
+		const computed = gx.computedClasses(node);
+		if (computed)
+			return `xph.ClassList([]xph.Data{${computed
+				.map(
+					([name, condition]) =>
+						`func() xph.Data { if ${gx.condition(condition)} { return xph.ToData(${goString(name)}) }; return xph.ToData(nil) }()`,
+				)
+				.join(', ')}}, false)`;
 		const type = checker.getTypeAtLocation(node);
 		const types = ts.members(type);
 		const list = (t: ts.Type) => checker.isArrayType(t) || checker.isTupleType(t);

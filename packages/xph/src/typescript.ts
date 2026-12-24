@@ -1,8 +1,9 @@
 import * as ts from './ts.js';
 import type { Diagnostic } from './types.js';
 /**
- * Ambient declarations for browser scripts. Stylesheets have no exports; declaring them lets
- * scripts load one lazily with `import('./x.css')` (side-effect imports are never checked).
+ * Ambient declarations for browser scripts. Only CSS modules have exports; declaring other
+ * stylesheets lets scripts load one lazily with `import('./x.css')` (side-effect imports are
+ * never checked).
  */
 const clientTypes = '/__xph_client__.d.ts';
 /** Check browser programs independently from server and build-time bindings. */
@@ -11,7 +12,12 @@ export function checkBrowser(code: string, filename: string, offset: number): Di
 	const program = ts.createProgram(
 		new Map([
 			[name, code],
-			[clientTypes, `declare module '*.css' {}`],
+			[
+				clientTypes,
+				// The first of two patterns that match wins.
+				`declare module '*.module.css' { const classes: { readonly [name: string]: string }; export default classes; }
+declare module '*.css' {}`,
+			],
 		]),
 		{
 			strict: true,

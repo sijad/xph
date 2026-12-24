@@ -546,6 +546,21 @@ To let a parent's scoped styles match an element in a child component, spread
 `{...props}` onto that element. With `scopedStyleStrategy: 'class'` or `'where'`,
 `class={props.class}` is enough.
 
+### CSS Modules
+
+Import a `.module.css` file to use its classes by name, in components, browser scripts and
+islands. A class that the file does not have is an error in a component.
+
+```astro
+---
+import styles from './card.module.css';
+export interface Props { size: 'small' | 'large'; active: boolean }
+---
+<div class={styles[props.size]} class:list={{ [styles.active]: props.active }} />
+```
+
+`composes`, `:global(...)` and `:local(...)` work as in Astro.
+
 ### PostCSS
 
 xph uses your project's PostCSS configuration, such as `postcss.config.mjs` or the
@@ -642,7 +657,8 @@ A React, Preact, Vue or Svelte component in a template is an island: the server
 sends its data, and the browser loads and renders it. Install the framework and
 add its renderer: `xph/react`, `xph/preact`, `xph/vue` or `xph/svelte`.
 
-`.vue` and `.svelte` files support plain CSS, without Sass or CSS Modules.
+`.vue` and `.svelte` files support plain CSS, without Sass or `<style module>`. They can import
+`.module.css` files.
 
 If islands import `.css` files, add `"xph/client"` to `types` in `tsconfig.json`, so
 that TypeScript accepts them.

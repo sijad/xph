@@ -357,7 +357,7 @@ async function buildProject(
 						},
 					},
 					...(await islandPlugins(config, realRoot, browserInputs, dev)),
-					cssPlugin(browserInputs, {
+					cssPlugin(browserInputs, realRoot, {
 						plugins: async () => ({
 							config: await loadPostCSS(realRoot),
 							// Not `browserInputs`: Tailwind also reads files of the server, for their classes.

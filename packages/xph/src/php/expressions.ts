@@ -266,9 +266,9 @@ export class PhpExpressions extends Expressions {
 					.map((p) => {
 						if (ts.isShorthandPropertyAssignment(p) && !p.objectAssignmentInitializer)
 							return phpLiteral(p.name.text) + ' => ' + this.emit(p.name);
-						if (!ts.isPropertyAssignment(p) || ts.isComputedPropertyName(p.name))
+						if (!ts.isPropertyAssignment(p))
 							return this.fail(p, 'Only explicit object properties are supported.');
-						return phpLiteral((p.name as ts.Identifier).text) + ' => ' + this.emit(p.initializer);
+						return phpLiteral(this.propertyKey(p)) + ' => ' + this.emit(p.initializer);
 					})
 					.join(', ') +
 				']'

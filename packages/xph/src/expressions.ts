@@ -365,6 +365,31 @@ export abstract class Expressions {
 		return parts.filter((part) => part !== '');
 	}
 
+	/**
+	 * The classes and conditions of an object literal in `class:list` with computed names. A struct
+	 * would hold the written names first, and so change the order.
+	 */
+	computedClasses(n: ts.Expression): [string, ts.Expression][] | undefined {
+		if (
+			!ts.isObjectLiteralExpression(n) ||
+			!n.properties.some((p) => ts.isPropertyAssignment(p) && ts.isComputedPropertyName(p.name))
+		)
+			return;
+		return n.properties.map((p) => {
+			if (ts.isPropertyAssignment(p)) return [this.propertyKey(p), p.initializer];
+			if (ts.isShorthandPropertyAssignment(p)) return [p.name.text, p.name];
+			return this.fail(p, 'Only explicit object properties are supported.');
+		});
+	}
+
+	/** The name of an object literal's property: as written, or a constant such as `[styles.active]`. */
+	protected propertyKey(p: ts.PropertyAssignment): string {
+		if (!ts.isComputedPropertyName(p.name)) return (p.name as ts.Identifier).text;
+		const key = this.staticValue(p.name.expression)?.value;
+		if (typeof key === 'string') return key;
+		return this.fail(p, 'Only explicit object properties are supported.');
+	}
+
 	/** Array literals: no spreads or holes, and not tuples. */
 	protected checkArrayLiteral(n: ts.ArrayLiteralExpression) {
 		for (const element of n.elements)

@@ -34,7 +34,9 @@ export interface Props {
   extra: { title: string; 'data-x'?: string };
   active: boolean;
 }
+const names: Record<string, string> = { on: 'is-on', a: 'is-a b', color: 'color' };
 ---
+<p class={names[props.tag]} class:list={['base', { [names.on]: props.active, [names['a']]: !props.active }, props.active && { [names.a]: true, plain: props.size }]} style={{ [names.color]: props.tag }}>computed</p>
 <a href={props.href} aria-label={props.label} data-size={props.size} title={props.label ?? 'none'}>link</a>
 <button disabled={props.disabled} hidden={!props.active} aria-pressed={props.active}>b</button>
 <div style={{ fontSize: props.size, color: 'red' }} class:list={['base', { active: props.active, off: !props.active }]}>styled</div>

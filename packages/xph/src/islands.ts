@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:p
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { OutputOptions, Plugin } from 'rolldown';
 import { ResolverFactory } from 'rolldown/experimental';
+import { isCSSModule } from './bundle.js';
 import type { Config, IslandCompiler, Renderer } from './types.js';
 
 /*
@@ -267,7 +268,8 @@ export function devOutput(root: string, revisions: Revisions, digest: Map<string
 		},
 	};
 	const chunkOf = (id: string) => {
-		if (id.startsWith('\0') || id.includes('?') || id.endsWith('.css')) return null;
+		if (id.startsWith('\0') || id.includes('?') || (id.endsWith('.css') && !isCSSModule(id)))
+			return null;
 		const dependency = /^.*[/\\]node_modules[/\\]((?:@[^/\\]+[/\\])?[^/\\]+)/.exec(id);
 		// xph's own modules load at different times.
 		const own = id.startsWith(ownDirectory);

@@ -133,6 +133,20 @@ export class RustLowering extends Lowering {
 				.join(', ')}]), false)`;
 		if (ts.isConditionalExpression(node))
 			return `(if ${rx.condition(node.condition)} { ::xph::to_data(&(${this.classCode(node.whenTrue)})) } else { ::xph::to_data(&(${this.classCode(node.whenFalse)})) })`;
+		if (
+			ts.isBinaryExpression(node) &&
+			rx.computedClasses(node.right) &&
+			node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+		)
+			return `(if ${rx.condition(node.left)} { ::xph::to_data(&(${this.classCode(node.right)})) } else { ::xph::Data::Null })`;
+		const computed = rx.computedClasses(node);
+		if (computed)
+			return `::xph::class_list(&::xph::Data::List(vec![${computed
+				.map(
+					([name, condition]) =>
+						`(if ${rx.condition(condition)} { ::xph::to_data(&(${rustString(name)})) } else { ::xph::Data::Null })`,
+				)
+				.join(', ')}]), false)`;
 		const type = checker.getTypeAtLocation(node);
 		const types = ts.members(type);
 		const list = (t: ts.Type) => checker.isArrayType(t) || checker.isTupleType(t);
