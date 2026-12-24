@@ -1,8 +1,10 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "{{name}}",
-  "main": "dist/server/worker.js",
+  "main": "src/worker.ts",
   "compatibility_date": "2026-06-01",
+  // For context() in server blocks, which reads the request.
+  "compatibility_flags": ["nodejs_als"],
   // Runs before `wrangler dev` and `wrangler deploy`, and again when src/ changes in dev.
   "build": {
     "command": "npx xph-cloudflare build",

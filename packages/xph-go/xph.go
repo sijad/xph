@@ -16,6 +16,7 @@
 package xph
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -65,7 +66,7 @@ func (e *Error) Message() string { return e.message }
 // Components returns the component ids from the failing component outward.
 func (e *Error) Components() []string { return e.components }
 
-// Unwrap returns the error a server block panicked with, if any.
+// Unwrap returns the error the render panicked with, if any.
 func (e *Error) Unwrap() error { return e.cause }
 
 // Fail aborts the current render with a message. Rendering reports it as an *Error.
@@ -77,7 +78,11 @@ func Fail(message string) {
 func asError(recovered any) *Error {
 	switch value := recovered.(type) {
 	case *Error:
-		return value
+		if len(value.components) > 0 {
+			return value
+		}
+		// A copy: a server block can panic with an error that other renders use too.
+		return &Error{message: value.message, cause: value}
 	case error:
 		return &Error{message: value.Error(), cause: value}
 	default:
@@ -153,14 +158,19 @@ var sizeHints sync.Map // string → *atomic.Int64
 const maxSizeHint = 1 << 20
 
 // Render renders the component to HTML.
-func (c Component[P]) Render(props P) (html HTML, err error) {
+func (c Component[P]) Render(props P) (HTML, error) {
+	return c.RenderContext(context.Background(), props)
+}
+
+// RenderContext renders the component to HTML. Server blocks receive ctx.
+func (c Component[P]) RenderContext(ctx context.Context, props P) (html HTML, err error) {
 	defer catch(&err)
 	hint, ok := sizeHints.Load(c.ID)
 	if !ok {
 		hint, _ = sizeHints.LoadOrStore(c.ID, new(atomic.Int64))
 	}
 	size := hint.(*atomic.Int64)
-	var out Out
+	out := Out{ctx: ctx}
 	out.buffer.Grow(int(size.Load()))
 	c.RenderInto(&out, &props, nil)
 	size.Store(int64(min(out.buffer.Len(), maxSizeHint)))
@@ -169,10 +179,16 @@ func (c Component[P]) Render(props P) (html HTML, err error) {
 
 // RenderWith renders the component and includes its assets in r.
 func (c Component[P]) RenderWith(r *Renderer, props P) (HTML, error) {
+	return c.RenderWithContext(context.Background(), r, props)
+}
+
+// RenderWithContext renders the component and includes its assets in r. Server blocks
+// receive ctx.
+func (c Component[P]) RenderWithContext(ctx context.Context, r *Renderer, props P) (HTML, error) {
 	if err := r.Prepare(c.ID); err != nil {
 		return "", err
 	}
-	return c.Render(props)
+	return c.RenderContext(ctx, props)
 }
 
 // AssetKind is the kind of a built asset.

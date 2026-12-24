@@ -1,0 +1,18 @@
+---
+export interface Server { q: string; user: string }
+---
+
+<script is:server>
+  import { context } from "xph-cloudflare/context";
+
+  const { url, locals, response } = context();
+  // Other requests are answered while this one waits.
+  await new Promise((done) => setTimeout(done, Number(url.searchParams.get("wait") ?? 0)));
+  response.status = 203;
+  response.headers.append("set-cookie", "a=1");
+  response.headers.append("set-cookie", "b=2");
+  response.headers.set("content-security-policy", "frame-ancestors 'none'");
+  return { q: context().url.searchParams.get("q") ?? "", user: locals.user ?? "" };
+</script>
+
+<p>{server.q}:{server.user}</p>

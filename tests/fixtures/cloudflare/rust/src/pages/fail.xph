@@ -1,0 +1,5 @@
+<script is:server>
+  crate::router::context().set_status(201);
+  crate::router::context().response_headers().set("x-failed", "yes")?;
+  return Err("secret".into());
+</script>

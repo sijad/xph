@@ -1,11 +1,21 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { build, type Config } from '../packages/xph-cloudflare/src/build.js';
+import { failedIn } from '../packages/xph/src/js/runtime.js';
 import { rustMatcher } from '../packages/xph-cloudflare/src/rust.js';
-import { documentOf } from '../packages/xph-cloudflare/src/runtime.js';
+import {
+	cookieOf,
+	documentOf,
+	handle,
+	isCrossSite,
+	notFound,
+	routePath,
+	type MiddlewareHandler,
+	type RouteEntry,
+} from '../packages/xph-cloudflare/src/runtime.js';
 
 const roots: string[] = [];
 afterAll(() => Promise.all(roots.map((root) => rm(root, { recursive: true, force: true }))));
@@ -81,7 +91,7 @@ describe('props', () => {
 });
 
 describe('output', () => {
-	it('writes worker.js and the static files for JavaScript', async () => {
+	it('writes router.js and the static files for JavaScript', async () => {
 		const { root, config } = await project({
 			'public/robots.txt': 'User-agent: *',
 			'src/components/Box.xph': '<div><slot /></div><style>div { color: red }</style>',
@@ -90,10 +100,10 @@ describe('output', () => {
 		});
 		const result = await build(config);
 		expect(messages(result)).toEqual([]);
-		const worker = await readFile(join(root, 'dist/server/worker.js'), 'utf8');
-		expect(worker).toContain(`import page0 from "./components/pages/index.js";`);
-		expect(worker).not.toContain('_draft');
-		expect(await readdir(join(root, 'dist/client'))).toEqual(['assets', 'robots.txt']);
+		const router = await readFile(join(root, 'dist/server/router.js'), 'utf8');
+		expect(router).toContain(`import page0 from "./components/pages/index.js";`);
+		expect(router).not.toContain('_draft');
+		expect(await readdir(join(root, 'dist/client'))).toEqual(['_headers', 'assets', 'robots.txt']);
 		expect((await readdir(join(root, 'dist/client/assets')))[0]).toMatch(/\.css$/);
 	});
 
@@ -199,6 +209,428 @@ describe('documents', () => {
 			expect(await runRust('router::document(arg, "<S>", "<J>")', html)).toEqual(
 				cases.map(([, , document]) => document),
 			);
+		},
+		60_000,
+	);
+});
+
+describe('endpoints and middleware', () => {
+	const page = { 'src/pages/index.xph': '<p>home</p>' };
+	const tsconfig = {
+		'tsconfig.json':
+			'{ "compilerOptions": { "strict": true, "module": "nodenext", "lib": ["es2024", "dom"], "types": [] }, "include": ["src"] }',
+		'package.json': '{ "type": "module" }',
+	};
+
+	it('puts them into router.js', async () => {
+		const { root, config } = await project({
+			...page,
+			'src/pages/api/[id].ts': 'export const GET = () => new Response("ok");',
+			'src/middleware.ts': 'export const onRequest = (_: unknown, next: () => any) => next();',
+		});
+		expect(messages(await build(config))).toEqual([]);
+		const router = await readFile(join(root, 'dist/server/router.js'), 'utf8');
+		expect(router).toContain('import * as endpoint0 from "../../src/pages/api/[id].ts";');
+		expect(router).toContain('import { onRequest } from "../../src/middleware.ts";');
+		expect(router).toContain('export const handle = (request) => answer(router, request);');
+		expect(await readFile(join(root, 'dist/server/router.d.ts'), 'utf8')).toContain(
+			'export declare function handle(request: Request): Promise<Response>;',
+		);
+		expect(router).toContain('status: 200, endpoint: endpoint0 }');
+	});
+
+	it('type-checks them', async () => {
+		const { config } = await project({
+			...page,
+			...tsconfig,
+			'src/pages/text.ts': 'export const GET = () => "text";',
+			'src/pages/own.ts':
+				'const n: number = "one";\nexport function POST() { return new Response(String(n)); }',
+			'src/pages/syntax.ts': 'export const GET = () => {',
+			'src/pages/locals.ts':
+				"import type {} from './index.js';\nexport const GET = (context: { cookie(name: string): string | undefined }) => new Response(context.cookie('a'));",
+			'src/middleware.ts': 'export const onRequest = () => 1;',
+		});
+		const result = await build(config, { write: false });
+		const found = result.diagnostics.map((d) => [
+			d.filename!.split('/src/')[1],
+			d.message.split('\n')[0],
+		]);
+		expect(found).toContainEqual([
+			'pages/text.ts',
+			"GET: Type '() => string' is not assignable to type 'APIRoute'.",
+		]);
+		expect(found).toContainEqual([
+			'pages/own.ts',
+			"Type 'string' is not assignable to type 'number'.",
+		]);
+		expect(found).toContainEqual(['pages/syntax.ts', "'}' expected."]);
+		expect(found).toContainEqual([
+			'middleware.ts',
+			"onRequest: Type '() => number' is not assignable to type 'MiddlewareHandler'.",
+		]);
+		const text = result.diagnostics.find((d) => d.filename!.endsWith('text.ts'))!;
+		expect([text.start, text.end]).toEqual([13, 16]);
+	});
+
+	it('accepts plain JavaScript, with and without a tsconfig.json', async () => {
+		const files = {
+			...page,
+			'src/pages/a.js': 'export const GET = (context) => new Response(context.url.pathname);',
+			'src/middleware.js': 'export function onRequest(context, next) { return next(); }',
+		};
+		for (const more of [{}, tsconfig]) {
+			const { config } = await project({ ...files, ...more });
+			expect(messages(await build(config, { write: false }))).toEqual([]);
+		}
+	});
+
+	it.each(['js', 'rust'] as const)('requires handlers in %s', async (target) => {
+		const files =
+			target === 'js'
+				? { 'src/pages/a.ts': 'export const get = 1;', 'src/middleware.ts': 'export {};' }
+				: {
+						'src/pages/a.rs': 'fn get() {}\n// pub async fn get()\n',
+						'src/middleware.rs': 'pub fn on_request() {}',
+					};
+		const { config } = await project({ ...page, ...files }, target);
+		const extension = target === 'js' ? 'ts' : 'rs';
+		expect(messages(await build(config, { write: false }))).toEqual(
+			target === 'js'
+				? [`pages/a.${extension} exports no handler.`, 'middleware.ts does not export onRequest.']
+				: [`pages/a.${extension} has no handler.`, 'middleware.rs has no on_request function.'],
+		);
+	});
+
+	it('finds destructured handlers in JavaScript', async () => {
+		const { config } = await project({
+			...page,
+			...tsconfig,
+			'src/pages/auth.ts':
+				'const make = () => ({ GET: () => new Response(), more: [() => new Response()] });\nexport const { GET, more: [POST] } = make();',
+			'src/pages/wrong.ts': 'export const { GET } = { GET: () => 1 };',
+		});
+		expect(messages(await build(config, { write: false })).map((m) => m.split('\n')[0])).toEqual([
+			"GET: Type '() => number' is not assignable to type 'APIRoute'.",
+		]);
+	});
+
+	it('finds handlers in Rust as rustc does', async () => {
+		const find = async (source: string) => {
+			const files = { ...page, 'src/pages/a.rs': source };
+			const { root, config } = await project(files, 'rust');
+			const result = await build(config);
+			const router = await readFile(join(root, 'src/router.rs'), 'utf8').catch(() => '');
+			const names = [...router.matchAll(/reply\(endpoint_0::(\w+)/g)].map(([, name]) => name);
+			return [[...new Set(names)].join(), ...result.diagnostics.map((d) => d.severity)];
+		};
+		const get = 'pub async fn get(cx: Context) -> Result { Ok(()) }\n';
+		expect(await find(get + 'pub use crate::shared::post;')).toEqual(['get,post']);
+		expect(await find('pub use crate::{a::{get, send as post}, b::r#delete, put as _};')).toEqual([
+			'get,post,delete',
+		]);
+		expect(
+			await find(
+				"pub(crate) async fn get<'a, T: From<&'a str>>() {}\n  pub(in crate::router) async fn put() {}",
+			),
+		).toEqual(['get,put']);
+		expect(await find('pub fn get(cx: Context) -> impl Future<Output = Result> {}')).toEqual([
+			'get',
+		]);
+		for (const type of [
+			"LocalBoxFuture<'static, Result>",
+			"futures::future::BoxFuture<'_, Result>",
+		])
+			expect(await find(get + `pub fn post(cx: Context) -> ${type} {}`)).toEqual(['get,post']);
+		expect(await find(get + 'pub fn post(cx: Context) -> Reply {}\npub fn helper() {}')).toEqual([
+			'get',
+			'warning',
+		]);
+		expect(
+			await find(
+				get +
+					'/* /* */\npub async fn delete() {}\n*/\nconst A: &str = r#"\npub async fn put() {} "{"#;\nconst B: char = \'{\';\nmod inner {\npub async fn post() {}\n}\npub fn options() {}\nasync fn patch() {}\npub(self) async fn all() {}',
+			),
+		).toEqual(['get', 'warning']);
+		expect(await find(get + 'pub use crate::shared::*;')).toEqual(['get', 'warning']);
+		expect(await find('pub use crate::shared::*;')).toEqual(['', 'error']);
+		// A comment must not turn off the check of other sites' forms.
+		const { root, config } = await project(
+			{ ...page, 'src/pages/a.rs': get + '/*\npub const CHECK_ORIGIN: bool = false;\n*/' },
+			'rust',
+		);
+		await build(config);
+		expect(await readFile(join(root, 'src/router.rs'), 'utf8')).toContain(
+			'const CROSS_SITE: &[usize] = &[];',
+		);
+	});
+
+	it('puts them into router.rs', async () => {
+		const { root, config } = await project(
+			{
+				...page,
+				'src/pages/api/[id].rs':
+					'pub async fn get(cx: Context) -> Result {}\npub async fn post(cx: Context) -> Result {}',
+				'src/middleware.rs': 'pub async fn on_request(cx: Context, next: Next) -> Result {}',
+			},
+			'rust',
+		);
+		expect(messages(await build(config))).toEqual([]);
+		const router = await readFile(join(root, 'src/router.rs'), 'utf8');
+		expect(router).toContain('#[path = "pages/api/[id].rs"]\npub mod endpoint_0;');
+		expect(router).toContain('"HEAD" => reply(endpoint_0::get(context.clone()).await),');
+		expect(router).toContain('method_not_allowed("GET, HEAD, POST")');
+		expect(router).toContain('reply(middleware::on_request(context.clone(), next).await)');
+	});
+});
+
+describe('middleware', () => {
+	const entry = (route: string, render: () => string, status = 200): RouteEntry => ({
+		route,
+		pattern: new RegExp(`^${route}$`),
+		params: [],
+		status,
+		page: { id: route, render: async () => render() },
+	});
+	const answer = (path: string, routes: RouteEntry[], middleware: MiddlewareHandler) =>
+		handle(
+			{
+				routes,
+				middleware,
+				renderer: () => ({
+					render: (page) => page.render(),
+					styles: () => '',
+					scripts: () => '',
+				}),
+			},
+			new Request('https://a.test' + path),
+		);
+
+	it('sets the status and headers of a page before next()', async () => {
+		const middleware: MiddlewareHandler = ({ response }, next) => {
+			response.status = 203;
+			response.headers.set('x-frame-options', 'DENY');
+			return next();
+		};
+		const routes = [entry('/a', () => 'a'), entry('/404', () => 'missing', 404)];
+		for (const [path, status] of [
+			['/a', 203],
+			['/404', 404],
+			['/none', 404],
+		] as const) {
+			const { status: actual, headers } = await answer(path, routes, middleware);
+			expect([path, actual, headers.get('x-frame-options'), headers.get('content-type')]).toEqual([
+				path,
+				status,
+				'DENY',
+				'text/html; charset=utf-8',
+			]);
+		}
+	});
+
+	it('gets the decoded path', async () => {
+		const seen: string[] = [];
+		for (const path of ['/r%C3%A9serv%C3%A9', '/réservé', '/a%20b', '/%2561dmin'])
+			await answer(path, [], (context, next) => {
+				seen.push(context.path);
+				return next();
+			});
+		expect(seen).toEqual(['/réservé', '/réservé', '/a b', '/admin']);
+	});
+});
+
+describe('errors', () => {
+	/** The response of an endpoint, or of a page's server block, that throws. */
+	const answer = (error: unknown, type: 'endpoint' | 'page') => {
+		const fail = async () => {
+			throw error;
+		};
+		const entry = { route: '/a', pattern: /^\/a$/, params: [], status: 200 };
+		const page = {
+			id: 'a',
+			render: () =>
+				fail().catch((e) => {
+					throw failedIn(e, 'a');
+				}),
+		};
+		return handle(
+			{
+				routes: [type === 'page' ? { ...entry, page } : { ...entry, endpoint: { GET: fail } }],
+				renderer: () => ({
+					render: (component) => component.render(),
+					styles: () => '',
+					scripts: () => '',
+				}),
+			},
+			new Request('https://a.test/a'),
+		);
+	};
+
+	it.each(['endpoint', 'page'] as const)('answers with what an %s throws', async (type) => {
+		const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+		try {
+			const response = () => new Response('internal', { status: 401 });
+			expect((await answer(response(), type)).status).toBe(401);
+			expect((await answer(notFound(), type)).status).toBe(404);
+			expect((await answer(new Error('No post', { cause: notFound() }), type)).status).toBe(404);
+			expect(log).not.toHaveBeenCalled();
+
+			// The response of another service is not one for the visitor.
+			const failed = await answer(new Error('API failed', { cause: response() }), type);
+			expect([failed.status, await failed.text()]).toEqual([500, 'Internal server error']);
+			expect(log).toHaveBeenCalledOnce();
+		} finally {
+			log.mockRestore();
+		}
+	});
+});
+
+describe('static files', () => {
+	const page = { 'src/pages/index.xph': '<p>home</p>' };
+	const rule =
+		'/assets/*\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable\n';
+	const headers = async (files: Record<string, string>) => {
+		const { root, config } = await project({ ...page, ...files });
+		await build(config);
+		return readFile(join(root, 'dist/client/_headers'), 'utf8').catch(() => undefined);
+	};
+
+	it('caches the built assets, after the rules of public/_headers', async () => {
+		expect(await headers({})).toBe(rule);
+		expect(await headers({ 'public/_headers': '/*\n  X-A: 1' })).toBe(`/*\n  X-A: 1\n\n${rule}`);
+	});
+
+	it('leaves them alone when the project has its own rule or files there', async () => {
+		const own = '/assets/*\r\n  Cache-Control: no-store\r\n';
+		expect(await headers({ 'public/_headers': own })).toBe(own);
+		expect(await headers({ 'public/assets/logo.svg': '<svg />' })).toBeUndefined();
+	});
+});
+
+describe('security', () => {
+	// Most cases come from Astro's tests of middleware bypasses and of its origin check.
+	const paths: [path: string, routed: string | undefined][] = [
+		['/admin', '/admin'],
+		['/%61dmin', '/admin'],
+		['/%2561dmin', '/admin'],
+		['/%25%32%3561dmin', '/admin'],
+		['/%252525252525252525252561dmin', undefined],
+		['/users/%5Cadmin', '/users//admin'],
+		['/a/%252e%252e/admin', undefined],
+		['/a/%252E/admin', undefined],
+		['/%25/%252e%252e/admin', undefined],
+		['/a..b/...', '/a..b/...'],
+		['/a%2Fb', '/a%2Fb'],
+		['/files/%25%3F.pdf', '/files/%%3F.pdf'],
+		['/data/%25', '/data/%'],
+		['/%C0%AF', undefined],
+	];
+	const form = 'application/x-www-form-urlencoded';
+	const self = 'https://a.test';
+	const requests: [method: string, type: string, site: string, origin: string, cross: boolean][] = [
+		['GET', form, 'cross-site', 'https://evil.test', false],
+		['OPTIONS', form, 'cross-site', 'https://evil.test', false],
+		['POST', form, '', 'https://evil.test', true],
+		['DELETE', 'Text/Plain; charset=utf-8', '', 'https://evil.test', true],
+		['POST', 'text/ping', '', 'https://evil.test', true],
+		['POST', '', 'cross-site', '', true],
+		['POST', form, 'same-site', self, true],
+		['POST', form, 'same-origin', 'https://evil.test', false],
+		['POST', form, 'none', '', false],
+		['POST', form, '', self, false],
+		['POST', form, '', 'http://a.test', true],
+		['POST', form, '', 'https://a.test:8443', true],
+		['POST', form, '', 'null', true],
+		['POST', form, '', '', false],
+		['POST', 'application/json', 'cross-site', 'https://evil.test', false],
+	];
+
+	it('gives middleware the path that routes are matched with', () => {
+		for (const [path, routed] of paths) expect([path, routePath(path)]).toEqual([path, routed]);
+	});
+
+	it('recognizes forms of other sites', () => {
+		for (const [method, type, site, origin, cross] of requests) {
+			const headers = new Headers({ 'content-type': type, 'sec-fetch-site': site, origin });
+			const request = { method, headers } as Request;
+			expect([method, type, site, origin, isCrossSite(request, self)]).toEqual([
+				method,
+				type,
+				site,
+				origin,
+				cross,
+			]);
+		}
+	});
+
+	it.skipIf(!hasRustc())(
+		'does the same in Rust',
+		async () => {
+			const [routed, cross, origins] = await Promise.all([
+				runRust(
+					'router::route_path(&arg).unwrap_or("-".into())',
+					paths.map(([path]) => path),
+				),
+				runRust(
+					`{ let part: Vec<&str> = arg.split('|').collect(); let get = |i: usize| Some(part[i].to_string()); router::is_cross_site(part[0], get(1), get(2), get(3), "${self}").to_string() }`,
+					requests.map((request) => request.slice(0, 4).join('|')),
+				),
+				runRust('router::origin(&arg)', ['https://a.test:8443/b?c', 'https://a.test?b']),
+			]);
+			expect(routed).toEqual(paths.map(([, path]) => path ?? '-'));
+			expect(cross).toEqual(requests.map((request) => String(request[4])));
+			expect(origins).toEqual(['https://a.test:8443', 'https://a.test']);
+		},
+		60_000,
+	);
+});
+
+describe('reading requests', () => {
+	const cookies = [
+		'n=1',
+		'a=b; n="two"; n=3',
+		'n=J%C3%B6',
+		'n=%',
+		'n=%+f',
+		'nn=1',
+		'',
+		'n=a=b',
+		'n="',
+	];
+	const queries = [
+		'?n=1',
+		'?a=1&n=x+y%26&n=2',
+		'?n',
+		'?%6E=1',
+		'?nn=1',
+		'',
+		'?n=%zz%C3%B6',
+		'?&&n=%2B',
+	];
+
+	it('reads cookies', () => {
+		expect(cookies.map((header) => cookieOf(header, 'n') ?? '-')).toEqual([
+			'1',
+			'two',
+			'Jö',
+			'%',
+			'%+f',
+			'-',
+			'-',
+			'a=b',
+			'"',
+		]);
+	});
+
+	it.skipIf(!hasRustc())(
+		'does the same in Rust',
+		async () => {
+			const [cookie, query] = await Promise.all([
+				runRust('router::cookie_value(&arg, "n").unwrap_or("-".into())', cookies),
+				runRust('router::query_value(&arg, "n").unwrap_or("-".into())', queries),
+			]);
+			expect(cookie).toEqual(cookies.map((header) => cookieOf(header, 'n') ?? '-'));
+			expect(query).toEqual(queries.map((text) => new URLSearchParams(text).get('n') ?? '-'));
 		},
 		60_000,
 	);

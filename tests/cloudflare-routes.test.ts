@@ -45,7 +45,7 @@ async function project(pages: string[]) {
 }
 const routesOf = async (pages: string[]) => {
 	const root = await project(pages);
-	return scanRoutes(join(root, 'src/pages'), join(root, 'src'));
+	return scanRoutes(join(root, 'src/pages'), join(root, 'src'), ['.ts', '.js']);
 };
 
 /** What the JavaScript router does with a path, in the shape of the cases. */
@@ -200,6 +200,17 @@ describe('invalid routes', () => {
 	it('allows the same shape with a different kind of parameter', async () => {
 		const routes = await routesOf(['[a].xph', '[...b].xph']);
 		expect(routes.map((route) => route.route)).toEqual(['/[a]', '/[...b]']);
+	});
+
+	it('makes endpoints of source files, but not of error pages', async () => {
+		const routes = await routesOf(['a.xph', 'b.ts', 'c.js', 'd.d.ts', '_e.ts', 'f.css', '.g/h.ts']);
+		expect(routes.map(({ route, type }) => [route, type])).toEqual([
+			['/a', 'page'],
+			['/b', 'endpoint'],
+			['/c', 'endpoint'],
+		]);
+		expect(await failure(['a.xph', 'a.ts'])).toContain('both serve /a');
+		expect(await failure(['404.ts'])).toBe('pages/404.ts must be a page: 404.xph.');
 	});
 
 	it('rejects malformed names', async () => {

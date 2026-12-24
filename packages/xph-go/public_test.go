@@ -1,6 +1,8 @@
 package xph
 
 import (
+	"errors"
+	"sync"
 	"testing"
 	"time"
 )
@@ -48,5 +50,29 @@ func TestDate(t *testing.T) {
 	}
 	if err := FromData("soon", &back); err == nil {
 		t.Error("read a date that is none")
+	}
+}
+
+func TestSharedErrors(t *testing.T) {
+	missing := NewError("no such page")
+	page := Component[struct{}]{ID: "Page", RenderInto: func(*Out, *struct{}, Slots) {
+		defer InComponent("Page")
+		panic(missing)
+	}}
+	var wait sync.WaitGroup
+	for range 10 {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			_, err := page.Render(struct{}{})
+			var failure *Error
+			if !errors.Is(err, missing) || !errors.As(err, &failure) || failure.Details() != "no such page (in Page.xph)" {
+				t.Errorf("got %v", err)
+			}
+		}()
+	}
+	wait.Wait()
+	if missing.Error() != "no such page" {
+		t.Errorf("a render changed the error: %v", missing)
 	}
 }

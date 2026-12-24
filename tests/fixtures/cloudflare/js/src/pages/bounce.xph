@@ -1,0 +1,3 @@
+<script is:server>
+  throw new Response("bounce", { status: 401, headers: { "x-bounce": "1" } });
+</script>

@@ -18,7 +18,7 @@ export const go: TargetBackend<GoExpressions, GoLowering> = {
 	guide: {
 		language: 'Go',
 		serverBlock:
-			'a `<script is:server>` block: the body of a Go function that receives `props *Props` and ends with `return Server{…}` (exported PascalCase fields; leading `import` lines are allowed)',
+			'a `<script is:server>` block: the body of a Go function that receives `ctx context.Context` and `props *Props`, and ends with `return Server{…}` (exported PascalCase fields; leading `import` lines are allowed)',
 		docs: 'go',
 	},
 	serverBlock: goServerBlock,

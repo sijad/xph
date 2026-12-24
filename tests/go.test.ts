@@ -355,6 +355,14 @@ describe.skipIf(!hasGo)('Go target names and folding', () => {
 				// The whole server value converts with its JSON names.
 				'Game.xph':
 					'---\nexport interface Server { pageTitle: string; "data-x": string; note?: string }\n---\n<script is:server>\nreturn Server{PageTitle: "T", DataX: "y"}\n</script>\n<a {...server}>x</a>',
+				// Server blocks receive the context, also in slots, and may declare or import their own.
+				'Ctx.xph':
+					'---\nexport interface Server { user: string }\n---\n<script is:server>\nreturn Server{User: ctx.Value("user").(string)}\n</script>\n{server.user}',
+				'OwnCtx.xph':
+					'---\nexport interface Server { user: string }\n---\n<script is:server>\nimport "context"\n\nctx := context.WithValue(ctx, "user", "own")\nreturn Server{User: ctx.Value("user").(string)}\n</script>\n{server.user}',
+				'Box.xph': '<p title={xph.slots.render("default")}><slot /></p>',
+				'Contexts.xph':
+					'---\nimport Box from "./Box.xph";\nimport Ctx from "./Ctx.xph";\nimport OwnCtx from "./OwnCtx.xph";\n---\n<Box><Ctx /> <OwnCtx /></Box>',
 				'GameServer.xph': '<p>gs</p>',
 				'CardProps.xph': '<p>cp</p>',
 				'Card.xph': '<p>c</p>',
@@ -381,6 +389,7 @@ describe.skipIf(!hasGo)('Go target names and folding', () => {
 				`package main
 
 import (
+	"context"
 	"fmt"
 
 	views "app/go"
@@ -401,6 +410,7 @@ func main() {
 	show(views.CardProps2.Render(views.CardProps2Props{}))
 	show(views.Windows.Render(views.WindowsProps{}))
 	show(views.Nav.Render(views.NavProps{}))
+	show(views.Contexts.RenderContext(context.WithValue(context.Background(), "user", "jo"), views.ContextsProps{}))
 }
 `,
 			);
@@ -413,6 +423,7 @@ func main() {
 				'<p>cp</p>',
 				'<p>w</p>',
 				'<p>n</p>',
+				'<p title="jo own">jo own</p>',
 			]);
 		} finally {
 			await rm(root, { recursive: true, force: true });

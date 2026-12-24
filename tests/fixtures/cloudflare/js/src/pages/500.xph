@@ -1,0 +1,5 @@
+---
+export interface Props { error?: string }
+---
+
+<p>500: {props.error}</p>

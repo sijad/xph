@@ -162,7 +162,7 @@ export function emitGo(
 			flush();
 			const inner = body;
 			({ body, markup, indent } = saved);
-			return `func() string {\nout := &xph.Out{}\n${inner}return out.String()\n}()`;
+			return `func() string {\nout := out.New()\n${inner}return out.String()\n}()`;
 		});
 
 	const staticAttributes = new WeakMap<object, string>();
@@ -429,7 +429,7 @@ export function emitGo(
 	if (hasServer) go += structDecl(types, server, `${self}Server`, false);
 	for (const declaration of expressions.statics.values()) go += declaration + '\n\n';
 	if (hasServer) {
-		go += `func server${self}(props *${self}Props) ${self}Server {\n`;
+		go += `func server${self}(ctx xph.Context, props *${self}Props) ${self}Server {\n`;
 		go += `\ttype Props = ${self}Props\n\ttype Server = ${self}Server\n`;
 		if (block) {
 			// The markers let xph lsp splice an edited block into the generated file; the line
@@ -437,12 +437,13 @@ export function emitGo(
 			const before = ctx.source.slice(0, block.contentStart);
 			const sourceLine = before.split('\n').length;
 			const column = block.contentStart - before.lastIndexOf('\n');
-			go += `\t${SERVER_BLOCK_START}\n//line ${SOURCE_TOKEN}:${sourceLine}:${column}\n${split.code}\n${RESTORE}\n\t${SERVER_BLOCK_END}\n}\n\n`;
+			// Its own scope lets the block declare a variable named ctx.
+			go += `\t{\n\t${SERVER_BLOCK_START}\n//line ${SOURCE_TOKEN}:${sourceLine}:${column}\n${split.code}\n${RESTORE}\n\t${SERVER_BLOCK_END}\n\t}\n}\n\n`;
 		} else go += '\tpanic("unreachable")\n}\n\n';
 	}
 	go += `func render${self}(out *xph.Out, props *${self}Props, slots xph.Slots) {\n`;
 	go += `\tdefer xph.InComponent(${goString(id)})\n`;
-	if (hasServer) go += `\tserver := server${self}(props)\n\t_ = server\n`;
+	if (hasServer) go += `\tserver := server${self}(out.Context(), props)\n\t_ = server\n`;
 	go += body;
 	go += '}\n\n';
 	go += `// ${self} is the \`${id}\` component.\nvar ${self} = xph.Component[${self}Props]{ID: ${goString(id)}, RenderInto: render${self}}\n`;

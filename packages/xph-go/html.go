@@ -1,6 +1,7 @@
 package xph
 
 import (
+	"context"
 	"math"
 	"strconv"
 	"strings"
@@ -457,6 +458,28 @@ func ScopedClassProps(scope string, groups ...Props) Props {
 // Out is rendered HTML being written by a component.
 type Out struct {
 	buffer strings.Builder
+	ctx    context.Context
+}
+
+// Context is context.Context, for generated code, whose server blocks may import that package.
+type Context = context.Context
+
+// Context returns the context of the render.
+func (o *Out) Context() Context {
+	if o.ctx == nil {
+		return context.Background()
+	}
+	return o.ctx
+}
+
+// New returns an empty Out of the same render.
+func (o *Out) New() *Out { return &Out{ctx: o.ctx} }
+
+// SlotString renders a slot to a string; empty when no content was supplied for it.
+func (o *Out) SlotString(slots Slots, name string, args []Data) string {
+	out := o.New()
+	slots.Render(out, name, args)
+	return out.String()
 }
 
 // Raw appends trusted markup.

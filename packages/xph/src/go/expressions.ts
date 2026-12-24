@@ -494,7 +494,7 @@ export class GoExpressions extends Expressions {
 							.join(', ')}}`
 					: `xph.Args(${this.typed(list).code})`;
 			return {
-				code: `slots.RenderString(${name.rt.k === 'string' ? name.code : `xph.String(${name.code})`}, ${args})`,
+				code: `out.SlotString(slots, ${name.rt.k === 'string' ? name.code : `xph.String(${name.code})`}, ${args})`,
 				rt: string,
 			};
 		}

@@ -24,7 +24,7 @@ func renderList(out *xph.Out, props *ListProps, slots xph.Slots) {
 		__xph_local_686 := float64(__xph_index)
 		_ = __xph_local_686
 		out.Raw("<li>")
-		out.HTML(slots.RenderString("default", []xph.Data{xph.ToData(__xph_local_680), xph.ToData(__xph_local_686)}))
+		out.HTML(out.SlotString(slots, "default", []xph.Data{xph.ToData(__xph_local_680), xph.ToData(__xph_local_686)}))
 		out.Raw("</li>")
 	}
 	out.Raw(" </ul> ")

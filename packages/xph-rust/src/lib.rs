@@ -59,27 +59,74 @@ pub use value::{
 /// accident. [`Error::message`] and [`Error::components`] keep the details, as PHP's
 /// `getPrevious()` does.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Error {
+pub struct Error(Details);
+
+/// What an [`Error`] holds, as its source: errors that wrap an [`Error`], such as anyhow's, may
+/// give access only to its source. Its `Display` doesn't have the message either.
+#[derive(Debug, Clone, PartialEq)]
+struct Details {
     message: String,
     components: Vec<&'static str>,
     code: Option<&'static str>,
 }
 
+impl fmt::Display for Details {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (self.code, self.components.first()) {
+            (Some(code), _) => f.write_str(code),
+            (None, Some(component)) => write!(f, "in {component}.xph"),
+            (None, None) => Ok(()),
+        }
+    }
+}
+
+impl std::error::Error for Details {}
+
 impl Error {
     pub fn new(message: impl Into<String>) -> Self {
-        Self {
+        Self(Details {
             message: message.into(),
             components: Vec::new(),
             code: None,
-        }
+        })
     }
 
-    /// The error a server block returned. An [`Error`] is kept as it is; any other becomes
-    /// one with its message.
+    /// The error a server block returned. An [`Error`] is kept as it is. Any other, such as
+    /// anyhow's, becomes one with its message and those of its sources, and keeps the
+    /// message, components and code of an [`Error`] among them.
     pub fn from_server(error: Box<dyn std::error::Error + 'static>) -> Self {
         match error.downcast::<Error>() {
             Ok(error) => *error,
-            Err(error) => Self::new(error.to_string()),
+            Err(error) => {
+                let mut text = error.to_string();
+                // Some errors include their source in their own message.
+                let add = |text: &mut String, message: &str| {
+                    if !text.contains(message) {
+                        text.push_str(&format!(": {message}"));
+                    }
+                };
+                let mut source = error.source();
+                while let Some(error) = source {
+                    let inner = match error.downcast_ref::<Error>() {
+                        Some(error) => Some(error.clone()),
+                        None => error.downcast_ref::<Details>().cloned().map(Error),
+                    };
+                    if let Some(Error(mut inner)) = inner {
+                        // The error's `Display`, which hides its message, may be there already.
+                        let shown = Error(inner.clone()).to_string();
+                        if let Some(start) = text.strip_suffix(&shown) {
+                            text = format!("{start}{}", inner.message);
+                        } else {
+                            add(&mut text, &inner.message);
+                        }
+                        inner.message = text;
+                        return Error(inner);
+                    }
+                    add(&mut text, &error.to_string());
+                    source = error.source();
+                }
+                Self::new(text)
+            }
         }
     }
 
@@ -87,20 +134,20 @@ impl Error {
     /// that answers the request.
     #[must_use]
     pub fn with_code(mut self, code: &'static str) -> Self {
-        self.code = Some(code);
+        self.0.code = Some(code);
         self
     }
 
     pub fn code(&self) -> Option<&'static str> {
-        self.code
+        self.0.code
     }
 
     /// The message and the component chain, such as `Missing value (in Child.xph < Page.xph)`.
     pub fn details(&self) -> String {
-        let mut text = self.message.clone();
-        if let Some(component) = self.components.first() {
+        let mut text = self.0.message.clone();
+        if let Some(component) = self.0.components.first() {
             text.push_str(&format!(" (in {component}.xph"));
-            for parent in &self.components[1..] {
+            for parent in &self.0.components[1..] {
                 text.push_str(&format!(" < {parent}.xph"));
             }
             text.push(')');
@@ -111,23 +158,23 @@ impl Error {
     /// Record a component the error passed through.
     #[must_use]
     pub fn in_component(mut self, id: &'static str) -> Self {
-        self.components.push(id);
+        self.0.components.push(id);
         self
     }
 
     pub fn message(&self) -> &str {
-        &self.message
+        &self.0.message
     }
 
     /// Component ids from the failing component outward.
     pub fn components(&self) -> &[&'static str] {
-        &self.components
+        &self.0.components
     }
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.components.last() {
+        match self.0.components.last() {
             Some(outermost) => {
                 write!(f, "Render failed for component {outermost}.xph")
             }
@@ -136,7 +183,12 @@ impl fmt::Display for Error {
     }
 }
 
-impl std::error::Error for Error {}
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        // Only when there is more to know than the error's `Display`.
+        (self.0.code.is_some() || !self.0.components.is_empty()).then_some(&self.0 as _)
+    }
+}
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -597,5 +649,63 @@ impl<'m> Renderer<'m> {
             }
         }
         tags
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anyhow::Context;
+
+    fn from<E: Into<ServerError>>(error: E) -> Error {
+        Error::from_server(error.into())
+    }
+
+    #[test]
+    fn keeps_the_code_through_other_error_types() {
+        let missing = || Error::new("No such post").with_code("not_found");
+        assert_eq!(from(missing()), missing());
+        assert_eq!(from(anyhow::Error::from(missing())), missing());
+        let wrapped = from(Err::<(), _>(missing()).context("loading").unwrap_err());
+        assert_eq!(wrapped.code(), Some("not_found"));
+        assert_eq!(wrapped.message(), "loading: No such post");
+    }
+
+    #[test]
+    fn keeps_what_failed_in_a_component() {
+        let failed = || Error::new("no such table: posts").in_component("Card");
+        assert_eq!(from(anyhow::Error::from(failed())), failed());
+        let expected = "card: no such table: posts (in Card.xph)";
+        let context = || Err::<(), _>(failed()).context("card").unwrap_err();
+        assert_eq!(from(context()).details(), expected);
+        assert_eq!(
+            from(context().context("page")).details(),
+            format!("page: {expected}")
+        );
+        let late = anyhow::Error::from(failed()).context("card");
+        assert_eq!(from(late).details(), expected);
+        // Only `details()` and `message()` have the message.
+        assert_eq!(
+            format!("{:#}", context()),
+            "card: Render failed for component Card.xph: in Card.xph"
+        );
+        assert_eq!(
+            from(context()).to_string(),
+            "Render failed for component Card.xph"
+        );
+        let coded = from(anyhow::Error::from(failed().with_code("not_found")));
+        assert_eq!(coded, failed().with_code("not_found"));
+    }
+
+    #[test]
+    fn keeps_the_messages_of_sources() {
+        let error = "x".parse::<i32>().context("reading the id").unwrap_err();
+        let error = from(error);
+        assert_eq!(error.code(), None);
+        assert_eq!(
+            error.message(),
+            "reading the id: invalid digit found in string"
+        );
+        assert_eq!(from("text").message(), "text");
     }
 }

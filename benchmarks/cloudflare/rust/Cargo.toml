@@ -8,6 +8,7 @@ publish = false
 [workspace]
 
 [lib]
+path = "src/worker.rs"
 crate-type = ["cdylib"]
 
 [dependencies]

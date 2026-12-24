@@ -184,8 +184,8 @@ as `types::Name` inside the block.
 xph adds the `Ok` to the block's value. A `return` leaves the function, which returns a
 `Result`, so it is `return Ok(Server { … })` or `return Err(…)`. An error the block returns
 fails the render, like any render error. An `xph::Error` keeps its
-code (`xph::Error::new(…).with_code("not_found")`), so the code that answers the request can
-tell what failed with `error.code()`.
+code (`xph::Error::new(…).with_code("not_found")`), also inside another error such as anyhow's,
+so the code that answers the request can tell what failed with `error.code()`.
 
 ### Checks
 
@@ -230,7 +230,6 @@ Props and Server contracts map to Rust types:
 | `{ kind: 'a'; … } \| { kind: 'b'; … }`     | an enum tagged by `kind`, one variant per member                |
 | other unions of object or array types      | an untagged enum: the first variant that matches is taken       |
 | object types and interfaces                | a struct in `types`, named after the interface when it has one  |
-| `unknown`, `any`                           | `xph::Data`                                                     |
 | Server methods                             | a closure: a type parameter of `Server` bounded by `Fn(…) -> …` |
 
 Every generated type derives `Debug`, `Clone` and `PartialEq`, and structs derive `Default` when

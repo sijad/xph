@@ -1,0 +1,3 @@
+<script is:server>
+  return Err(crate::router::redirect("/new?a=1", 301));
+</script>

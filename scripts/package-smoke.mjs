@@ -101,14 +101,14 @@ try {
 	const cfProject = join(project, 'cloudflare');
 	await cp(join(root, 'templates/cloudflare-js'), cfProject, { recursive: true });
 	run(['exec', 'xph-cloudflare', 'build', join(cfProject, 'xph.config.ts')], project);
-	const worker = await readFile(join(cfProject, 'dist/server/worker.js'), 'utf8');
-	if (!worker.includes("from 'xph-cloudflare/runtime'") || !worker.includes('/blog/[slug]'))
-		throw new Error('Packed xph-cloudflare wrote an incorrect worker.js.');
-	const { createWorker } = await import(
+	const router = await readFile(join(cfProject, 'dist/server/router.js'), 'utf8');
+	if (!router.includes("from 'xph-cloudflare/runtime'") || !router.includes('/blog/[slug]'))
+		throw new Error('Packed xph-cloudflare wrote an incorrect router.js.');
+	const { handle } = await import(
 		pathToFileURL(join(project, 'node_modules/xph-cloudflare/dist/runtime.js')).href
 	);
-	if (typeof createWorker !== 'function')
-		throw new Error('Packed xph-cloudflare/runtime is missing createWorker.');
+	if (typeof handle !== 'function')
+		throw new Error('Packed xph-cloudflare/runtime is missing handle.');
 	const block = JSON.parse(
 		await readFile(join(wpProject, 'dist/blocks/xph-example/card/block.json'), 'utf8'),
 	);

@@ -21,8 +21,10 @@ export default {
 Add the runtime module, which uses only the standard library:
 
 ```sh
-go get github.com/sijad/xph/packages/xph-go
+go get github.com/sijad/xph/packages/xph-go@latest
 ```
+
+Run this again whenever you update the `xph` npm package.
 
 Then run `npx xph build` (or `npx xph dev`, which rebuilds on changes). To build with
 `go generate ./...`, add a directive to a file in your main package:
@@ -58,6 +60,9 @@ html, err := views.Page.Render(views.PageProps{
 })
 ```
 
+In a request handler, pass the request's context, which server blocks receive as `ctx`:
+`views.Page.RenderContext(r.Context(), props)`.
+
 `xph.HTML` is a string type. Convert it with `template.HTML(html)` to put it in an
 `html/template` view.
 
@@ -68,7 +73,7 @@ renderer := xph.NewRenderer(views.Manifest)
 if err := renderer.Prepare("Page"); err != nil { // before emitting styles
 	return err
 }
-body, err := views.Page.RenderWith(renderer, props)
+body, err := views.Page.RenderWith(renderer, props) // or RenderWithContext(ctx, renderer, props)
 head := renderer.Styles()  // <link rel="stylesheet" …>
 tail := renderer.Scripts() // <script type="module" …>
 ```
@@ -106,12 +111,13 @@ example page, its routes, and `xph dev` as part of `laravel dev`.
 A render error's message names only the outermost component, such as
 `Render failed for component Page.xph`, so that details don't leak into pages.
 `(*xph.Error).Details()` has the original message and the components it passed through, and
-`errors.Unwrap` returns an error a server block panicked with.
+`errors.Is` and `errors.As` find an error a server block panicked with, such as `sql.ErrNoRows`.
 
 ## Server blocks
 
 On the Go target, `<script is:server>` holds the body of a Go function that receives
-`props *Props` and returns `Server`. Imports at the start of the block are moved to the top of
+`ctx context.Context` and `props *Props`, and returns `Server`. It fails the render with
+`panic(err)`. Imports at the start of the block are moved to the top of
 the generated file:
 
 ```astro
@@ -189,7 +195,6 @@ Props and Server contracts map to Go types:
 | `{ kind: 'a'; … } \| { kind: 'b'; … }`     | a struct with a pointer field per variant, tagged by `kind`       |
 | other unions of object or array types      | the same, untagged: decoding takes the first variant that matches |
 | object types and interfaces                | a struct, named after the interface when it has one               |
-| `unknown`, `any`                           | `xph.Data` (`any` holding JSON's shapes)                          |
 | Server methods                             | `func(…) …` fields                                                |
 
 Set exactly one field of a union, such as `views.ImageOrText{Image: &views.Image{Src: "a.png"}}`.
