@@ -319,8 +319,6 @@ attributes use presence; ordinary false/nullish values omit the attribute. ARIA
 and data booleans become `"true"` or `"false"`. Empty
 strings and zero are preserved.
 
-Alpine attributes such as `@click` and `:class` work on elements.
-
 `style` accepts a CSS string or an object.
 
 ```astro
