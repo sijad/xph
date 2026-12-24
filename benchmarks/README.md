@@ -8,41 +8,41 @@ Median microseconds per operation; lower is better. Percentages show the fastest
 
 | Fixture          |     xph | Blade |   Twig | Inertia | Fastest | Less time than others                            |
 | ---------------- | ------: | ----: | -----: | ------: | ------- | ------------------------------------------------ |
-| static           |   14.40 |  1.68 |  34.24 |   10.34 | Blade   | 88.30% vs xph; 95.08% vs Twig; 83.71% vs Inertia |
-| escaped          | 1175.67 |  2.60 |  81.96 |   10.77 | Blade   | 99.78% vs xph; 96.82% vs Twig; 75.81% vs Inertia |
-| list-100         | 1185.97 |  8.36 | 186.35 |   11.23 | Blade   | 99.30% vs xph; 95.51% vs Twig; 25.59% vs Inertia |
-| control-flow-100 | 1173.56 | 10.43 | 249.53 |   12.34 | Blade   | 99.11% vs xph; 95.82% vs Twig; 15.48% vs Inertia |
-| dashboard-nested | 1512.53 | 25.22 | 545.54 |   16.20 | Inertia | 98.93% vs xph; 35.76% vs Blade; 97.03% vs Twig   |
+| static           |   14.93 |  1.66 |  34.59 |   10.15 | Blade   | 88.85% vs xph; 95.19% vs Twig; 83.59% vs Inertia |
+| escaped          | 1023.26 |  2.67 |  82.66 |   10.53 | Blade   | 99.74% vs xph; 96.77% vs Twig; 74.63% vs Inertia |
+| list-100         | 1221.57 |  7.99 | 185.98 |   11.22 | Blade   | 99.35% vs xph; 95.71% vs Twig; 28.84% vs Inertia |
+| control-flow-100 | 1264.32 | 10.17 | 244.27 |   11.99 | Blade   | 99.20% vs xph; 95.84% vs Twig; 15.23% vs Inertia |
+| dashboard-nested | 1702.80 | 25.11 | 541.78 |   15.90 | Inertia | 99.07% vs xph; 36.69% vs Blade; 97.07% vs Twig   |
 
 ### Rust
 
 | Fixture          |     xph | MiniJinja | Fastest   | Less time than others |
 | ---------------- | ------: | --------: | --------- | --------------------- |
-| static           |   14.64 |      0.19 | MiniJinja | 98.73% vs xph         |
-| escaped          | 1140.18 |      0.36 | MiniJinja | 99.97% vs xph         |
-| list-100         | 1498.54 |      1.05 | MiniJinja | 99.93% vs xph         |
-| control-flow-100 | 1545.69 |      1.63 | MiniJinja | 99.89% vs xph         |
-| dashboard-nested | 2280.74 |      3.79 | MiniJinja | 99.83% vs xph         |
+| static           |   16.18 |      0.21 | MiniJinja | 98.72% vs xph         |
+| escaped          | 1178.83 |      0.36 | MiniJinja | 99.97% vs xph         |
+| list-100         | 1530.27 |      1.03 | MiniJinja | 99.93% vs xph         |
+| control-flow-100 | 1544.59 |      1.64 | MiniJinja | 99.89% vs xph         |
+| dashboard-nested | 2627.77 |      3.72 | MiniJinja | 99.86% vs xph         |
 
 ### Go
 
 | Fixture          |     xph | html/template | Fastest       | Less time than others |
 | ---------------- | ------: | ------------: | ------------- | --------------------- |
-| static           |   15.70 |          0.70 | html/template | 95.54% vs xph         |
-| escaped          | 1198.73 |          1.40 | html/template | 99.88% vs xph         |
-| list-100         | 1587.04 |          2.98 | html/template | 99.81% vs xph         |
-| control-flow-100 | 1507.17 |          4.24 | html/template | 99.72% vs xph         |
-| dashboard-nested | 2303.15 |          8.65 | html/template | 99.62% vs xph         |
+| static           |   15.81 |          0.73 | html/template | 95.40% vs xph         |
+| escaped          | 1618.42 |          1.31 | html/template | 99.92% vs xph         |
+| list-100         | 2088.44 |          2.61 | html/template | 99.88% vs xph         |
+| control-flow-100 | 1635.49 |          4.02 | html/template | 99.75% vs xph         |
+| dashboard-nested | 2483.16 |          8.39 | html/template | 99.66% vs xph         |
 
 ### JavaScript
 
 | Fixture          |     xph | React | Astro |  Kita | Fastest | Less time than others                          |
 | ---------------- | ------: | ----: | ----: | ----: | ------- | ---------------------------------------------- |
-| static           |   12.99 | 10.34 | 10.31 | 10.55 | Astro   | 20.66% vs xph; 0.31% vs React; 2.34% vs Kita   |
-| escaped          | 1027.97 | 10.77 | 11.03 | 11.27 | React   | 98.95% vs xph; 2.35% vs Astro; 4.49% vs Kita   |
-| list-100         | 1105.21 | 11.23 | 13.03 | 11.50 | React   | 98.98% vs xph; 13.79% vs Astro; 2.36% vs Kita  |
-| control-flow-100 | 1176.03 | 12.34 | 14.06 | 12.06 | Kita    | 98.97% vs xph; 2.33% vs React; 14.24% vs Astro |
-| dashboard-nested | 1649.00 | 16.20 | 21.19 | 16.60 | React   | 99.02% vs xph; 23.56% vs Astro; 2.42% vs Kita  |
+| static           |   13.83 | 10.15 | 10.74 | 10.35 | React   | 26.63% vs xph; 5.50% vs Astro; 1.97% vs Kita   |
+| escaped          | 1059.06 | 10.53 | 11.05 | 10.64 | React   | 99.01% vs xph; 4.73% vs Astro; 1.06% vs Kita   |
+| list-100         | 1258.84 | 11.22 | 12.86 | 11.49 | React   | 99.11% vs xph; 12.77% vs Astro; 2.33% vs Kita  |
+| control-flow-100 | 1374.73 | 11.99 | 14.47 | 14.31 | React   | 99.13% vs xph; 17.09% vs Astro; 16.21% vs Kita |
+| dashboard-nested | 1702.00 | 15.90 | 21.45 | 16.29 | React   | 99.07% vs xph; 25.87% vs Astro; 2.40% vs Kita  |
 
 ## Rendering
 
@@ -50,41 +50,41 @@ Median microseconds per operation; lower is better. Percentages show the fastest
 
 | Fixture          |    xph |  Blade |   Twig | Inertia | Fastest | Less time than others                              |
 | ---------------- | -----: | -----: | -----: | ------: | ------- | -------------------------------------------------- |
-| static           |   0.15 |   1.36 |   0.75 |   92.61 | xph     | 88.94% vs Blade; 79.97% vs Twig; 99.84% vs Inertia |
-| escaped          |   0.50 |   1.96 |   1.36 |   86.00 | xph     | 74.52% vs Blade; 63.20% vs Twig; 99.42% vs Inertia |
-| list-100         |  17.35 |  49.49 |  48.43 |  203.58 | xph     | 64.95% vs Blade; 64.18% vs Twig; 91.48% vs Inertia |
-| control-flow-100 |  20.25 |  49.06 |  54.21 |  189.04 | xph     | 58.73% vs Blade; 62.65% vs Twig; 89.29% vs Inertia |
-| dashboard-nested | 172.39 | 383.67 | 363.85 |  804.74 | xph     | 55.07% vs Blade; 52.62% vs Twig; 78.58% vs Inertia |
+| static           |   0.15 |   1.38 |   0.76 |   85.08 | xph     | 89.39% vs Blade; 80.87% vs Twig; 99.83% vs Inertia |
+| escaped          |   0.50 |   1.97 |   1.34 |   79.59 | xph     | 74.45% vs Blade; 62.61% vs Twig; 99.37% vs Inertia |
+| list-100         |  16.26 |  47.62 |  48.56 |  166.00 | xph     | 65.85% vs Blade; 66.52% vs Twig; 90.20% vs Inertia |
+| control-flow-100 |  20.43 |  48.91 |  54.30 |  162.33 | xph     | 58.22% vs Blade; 62.37% vs Twig; 87.41% vs Inertia |
+| dashboard-nested | 168.78 | 380.22 | 367.15 |  730.38 | xph     | 55.61% vs Blade; 54.03% vs Twig; 76.89% vs Inertia |
 
 ### Rust
 
 | Fixture          |   xph | MiniJinja | Inertia | Fastest | Less time than others                  |
 | ---------------- | ----: | --------: | ------: | ------- | -------------------------------------- |
-| static           |  0.01 |      0.15 |   82.95 | xph     | 92.39% vs MiniJinja; 99.99% vs Inertia |
-| escaped          |  0.19 |      0.37 |   79.73 | xph     | 50.12% vs MiniJinja; 99.77% vs Inertia |
-| list-100         |  2.86 |     17.91 |  174.56 | xph     | 84.01% vs MiniJinja; 98.36% vs Inertia |
-| control-flow-100 |  2.82 |     23.23 |  172.48 | xph     | 87.86% vs MiniJinja; 98.36% vs Inertia |
-| dashboard-nested | 31.06 |    151.71 |  713.89 | xph     | 79.53% vs MiniJinja; 95.65% vs Inertia |
+| static           |  0.01 |      0.14 |   85.21 | xph     | 91.86% vs MiniJinja; 99.99% vs Inertia |
+| escaped          |  0.18 |      0.36 |   79.90 | xph     | 49.40% vs MiniJinja; 99.77% vs Inertia |
+| list-100         |  2.81 |     18.83 |  173.13 | xph     | 85.05% vs MiniJinja; 98.37% vs Inertia |
+| control-flow-100 |  2.79 |     23.20 |  172.88 | xph     | 87.98% vs MiniJinja; 98.39% vs Inertia |
+| dashboard-nested | 31.06 |    151.98 |  707.38 | xph     | 79.56% vs MiniJinja; 95.61% vs Inertia |
 
 ### Go
 
 | Fixture          |   xph | html/template | Inertia | Fastest | Less time than others                      |
 | ---------------- | ----: | ------------: | ------: | ------- | ------------------------------------------ |
-| static           |  0.03 |          0.04 |  101.72 | xph     | 26.03% vs html/template; 99.97% vs Inertia |
-| escaped          |  0.12 |          0.74 |   92.95 | xph     | 83.25% vs html/template; 99.87% vs Inertia |
-| list-100         |  3.96 |         44.66 |  218.71 | xph     | 91.13% vs html/template; 98.19% vs Inertia |
-| control-flow-100 |  4.30 |         98.03 |  220.82 | xph     | 95.62% vs html/template; 98.05% vs Inertia |
-| dashboard-nested | 38.66 |        425.12 |  913.51 | xph     | 90.91% vs html/template; 95.77% vs Inertia |
+| static           |  0.03 |          0.04 |   99.39 | xph     | 23.83% vs html/template; 99.97% vs Inertia |
+| escaped          |  0.12 |          0.77 |   94.21 | xph     | 84.30% vs html/template; 99.87% vs Inertia |
+| list-100         |  4.04 |         44.47 |  222.89 | xph     | 90.92% vs html/template; 98.19% vs Inertia |
+| control-flow-100 |  4.02 |         97.13 |  217.43 | xph     | 95.86% vs html/template; 98.15% vs Inertia |
+| dashboard-nested | 37.91 |        419.36 |  904.60 | xph     | 90.96% vs html/template; 95.81% vs Inertia |
 
 ### JavaScript
 
 | Fixture          |    xph |  React |  Astro |   Kita | Fastest | Less time than others                            |
 | ---------------- | -----: | -----: | -----: | -----: | ------- | ------------------------------------------------ |
-| static           |   0.22 |   1.59 |   7.66 |   0.35 | xph     | 86.18% vs React; 97.13% vs Astro; 36.87% vs Kita |
-| escaped          |   0.53 |   1.77 |   8.59 |   0.58 | xph     | 69.96% vs React; 93.80% vs Astro; 8.63% vs Kita  |
-| list-100         |  10.44 |  25.88 |  31.58 |  16.75 | xph     | 59.64% vs React; 66.92% vs Astro; 37.66% vs Kita |
-| control-flow-100 |  10.32 |  25.77 |  31.39 |  15.37 | xph     | 59.96% vs React; 67.12% vs Astro; 32.86% vs Kita |
-| dashboard-nested | 105.18 | 210.04 | 197.23 | 126.01 | xph     | 49.92% vs React; 46.67% vs Astro; 16.53% vs Kita |
+| static           |   0.20 |   1.60 |   7.82 |   0.36 | xph     | 87.20% vs React; 97.38% vs Astro; 42.47% vs Kita |
+| escaped          |   0.49 |   1.74 |   8.53 |   0.63 | xph     | 72.05% vs React; 94.30% vs Astro; 22.73% vs Kita |
+| list-100         |  10.43 |  25.60 |  32.43 |  15.53 | xph     | 59.25% vs React; 67.83% vs Astro; 32.80% vs Kita |
+| control-flow-100 |  10.44 |  25.55 |  32.00 |  15.98 | xph     | 59.15% vs React; 67.38% vs Astro; 34.68% vs Kita |
+| dashboard-nested | 102.60 | 209.11 | 194.78 | 127.05 | xph     | 50.94% vs React; 47.33% vs Astro; 19.24% vs Kita |
 
 Apple M4 Pro · PHP 8.6.0 · Node v22.23.1 · Rust 1.100.1 · Blade v13.38.0 · Twig v3.30.0 · MiniJinja 2.24.0 · Inertia 3.12.0 (React 19.3.1) · Astro 7.5.3 · Kita 5.0.1 · inertia-laravel-rust 0.1.1 · Go 1.27.5 · Laravel Go 0.4.0.
 
