@@ -724,6 +724,92 @@ ${template}`,
 		expect(errors(await build(config(await page(template))))).toEqual(expected);
 	});
 
+	it.each([
+		[
+			'a required prop that may be undefined',
+			'{ title: string | JSX.Element }',
+			'<Panel publicClientData={{ title: props.at?.title }} />',
+			/^Panel needs `title`/,
+		],
+		[
+			'data with fields that elements have too',
+			'{ item: { type: string }; id: { key: string; n?: number } }',
+			'<Panel />',
+			/publicClientData/,
+		],
+		[
+			'a slot for one of several types of props',
+			"{ kind: 'a'; title: ReactNode } | { kind: 'b' }",
+			"<Panel publicClientData={{ kind: 'a' }} />",
+			/^Panel needs `title`/,
+		],
+		[
+			'a type of props that needs no slot',
+			"{ kind: 'a'; title: ReactNode } | { kind: 'b' }",
+			"<Panel publicClientData={{ kind: 'b' }} /><Panel publicClientData={{ kind: 'a' }}><b slot=\"title\">T</b></Panel>",
+			undefined,
+		],
+		[
+			'named props beside any others',
+			'{ children: ReactNode; [name: string]: ReactNode }',
+			'<Panel publicClientData={{ a: 1 }} />',
+			/^Panel needs `children`/,
+		],
+		[
+			'a slot that replaces data, as in Astro',
+			'{ label: string }',
+			'<Panel publicClientData={{ label: "x" }}><b slot="label">T</b></Panel>',
+			undefined,
+		],
+	])('checks %s', async (_, type, template, expected) => {
+		const root = await project({
+			'src/Panel.tsx': `import type { JSX, ReactNode } from 'react';
+export default function Panel(props: ${type}) { return <p>{Object.keys(props).length}</p>; }`,
+			'src/Page.xph': `---
+import Panel from './Panel.tsx';
+export interface Props { at?: { title: string } }
+---
+${template}`,
+		});
+		const found = errors(await build(config(root)));
+		expect(found).toEqual(expected ? [expect.stringMatching(expected)] : []);
+		if (expected?.source === 'publicClientData') expect(found[0]).not.toContain('as a slot');
+	});
+
+	it.each(['where', 'class', 'attribute'] as const)(
+		'keeps the slots of elements with dynamic classes and spreads, with the %s strategy',
+		async (scopedStyleStrategy) => {
+			const root = await page(`<Panel ${data}>
+	<b slot="my-title" class={props.count > 1 ? 'on' : 'off'}>T</b>
+	<i slot="footer" {...{ id: 'f' }}>F</i>
+	<u slot="fallback" class:list={['w', { x: props.count > 1 }]}>W</u>
+	text
+</Panel>
+<Named><b slot="a" class={props.count > 1 ? 'on' : 'off'}>A</b></Named>
+<x-shadow><b slot="a" class={props.count > 1 ? 'on' : 'off'}>S</b></x-shadow>
+<style>b { color: red; }</style>`);
+			await writeFile(join(root, 'src/Named.xph'), '<p><slot name="a" /></p>');
+			const file = join(root, 'src/Page.xph');
+			const source = await readFile(file, 'utf8');
+			await writeFile(file, source.replace('---\n', "---\nimport Named from './Named.xph';\n"));
+			const { html, ...rest } = await renderComponent(
+				{ ...config(root), scopedStyleStrategy },
+				'Page',
+				{
+					props: { count: 2 },
+				},
+			);
+			expect(rest.diagnostics).toEqual([]);
+			expect(html).toMatch(/<template data-xph-slot="my-title"><b [^>]*on[^>]*>T<\/b><\/template>/);
+			expect(html).toMatch(
+				/<template data-xph-slot="footer"><i [^>]*id="f"[^>]*>F<\/i><\/template>/,
+			);
+			expect(html).toMatch(/<u [^>]*w x[^>]*>W<\/u>/);
+			expect(html).toMatch(/<p[^>]*><b [^>]*on[^>]*>A<\/b><\/p>/);
+			expect(html).toMatch(/<x-shadow[^>]*><b slot="a" [^>]*on[^>]*>S<\/b>/);
+		},
+	);
+
 	it('checks the slots of Preact components', async () => {
 		const root = await project({
 			'src/Panel.tsx': `import type { ComponentChildren, JSX } from 'preact';
@@ -834,6 +920,12 @@ document.body.append(island);
 await has('deep');
 await has('7');
 log.push(text());
+const copy = island.cloneNode(true);
+// Mounting renders it again.
+copy.querySelector('.panel').textContent = '?';
+document.body.append(copy);
+await until(() => /^1.*7.*deep/.test(copy.textContent.replace(/\\s+/g, ' ')));
+log.push(copy.textContent.replace(/\\s+/g, ' '));
 console.log(JSON.stringify(log));
 process.exit();`,
 		);
@@ -845,6 +937,7 @@ process.exit();`,
 			'2T 8 1innerdeep ',
 			'3T',
 			'4T 7 1innerdeep ',
+			'1T 7 1innerdeep ',
 			'1T 7 1innerdeep ',
 		]);
 	}, 30_000);

@@ -424,6 +424,9 @@ export class Checker {
 		if (is === undefined) this.arrays.set(type, (is = this.remote.isArrayType(type)));
 		return is;
 	}
+	isTypeAssignableTo(source: Type, target: Type): boolean {
+		return this.remote.isTypeAssignableTo(source, target);
+	}
 	isTupleType(type: Type): boolean {
 		return type.isTupleType();
 	}

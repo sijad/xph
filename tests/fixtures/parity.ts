@@ -24,6 +24,7 @@ export interface Props {
 export interface Props { on: boolean }
 ---
 <my-card><b slot="title">T</b>{props.on && <i slot="icon" data-on class>I</i>}</my-card>
+<my-card><b slot="a &amp; b" class:list={['x', { on: props.on }]}>L</b><i slot="s" {...{ id: 'i' }}>S</i></my-card>
 <a download data-x hidden class title>A</a>
 <noscript><style>.js { display: none }</style></noscript>
 <template><style>p { color: red }</style><p>{props.on ? 'on' : 'off'}</p></template>

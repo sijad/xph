@@ -614,7 +614,7 @@ export abstract class Lowering {
 		data: ts.Expression | undefined,
 		report: (message: string, at: T) => void,
 	): IR[] {
-		const { checker, staticValues, file } = this.expressions;
+		const { staticValues } = this.expressions;
 		const fallback: IR[] = [];
 		const slots = new Map<string, IR[]>();
 		for (const child of n.children()) {
@@ -635,19 +635,8 @@ export abstract class Lowering {
 		const isBlank = (node: IR) =>
 			node.kind === 'text' && (!node.value.trim() || node.value.startsWith('<!--'));
 		if (slots.get('default')?.every(isBlank)) slots.delete('default');
-		const required = file.statements.find(
-			(statement): statement is ts.TypeAliasDeclaration =>
-				ts.isTypeAliasDeclaration(statement) && statement.name.text === island.requiredSlots,
-		);
-		if (required) {
-			const given = new Set([
-				...[...slots.keys()].map(slotProp),
-				...(data ? checker.getTypeAtLocation(data).getProperties() : []).map(({ name }) => name),
-			]);
-			for (const type of ts.members(checker.getTypeAtLocation(required.name)))
-				if (type.isStringLiteralType() && !given.has(type.value))
-					report(`${n.name} needs \`${type.value}\`, as a slot or in publicClientData.`, n.at);
-		}
+		for (const name of this.missingSlots(island, new Set([...slots.keys()].map(slotProp)), data))
+			report(`${n.name} needs \`${name}\`, as a slot or in publicClientData.`, n.at);
 		return [
 			...fallback,
 			...[...slots].map(([name, children]): IR => ({
@@ -660,6 +649,76 @@ export abstract class Lowering {
 				...n.location,
 			})),
 		];
+	}
+
+	/**
+	 * The props that take elements and are required, but that neither a slot nor the data gives.
+	 * TypeScript checks the rest of the data, and lets these be missing.
+	 */
+	private missingSlots(
+		island: Island,
+		given: ReadonlySet<string>,
+		data: ts.Expression | undefined,
+	): string[] {
+		const { checker, file } = this.expressions;
+		const alias = file.statements.find(
+			(statement): statement is ts.TypeAliasDeclaration =>
+				ts.isTypeAliasDeclaration(statement) && statement.name.text === island.slottedProps,
+		);
+		if (!alias) return [];
+		const typeOf = (type: ts.Type, name: string) => {
+			const property = checker.getPropertyOfType(type, name);
+			return property && checker.getTypeOfSymbol(property);
+		};
+		// Each type that the props can have, with the names of those that take elements.
+		const variants = ts.members(checker.getTypeAtLocation(alias.name)).flatMap((variant) => {
+			const [props, keys] = [typeOf(variant, 'props'), typeOf(variant, 'slots')];
+			if (!props || !keys) return [];
+			const slots = ts.members(keys);
+			const names = new Set(slots.map((type) => type.isStringLiteralType() && type.value));
+			const all = slots.some((type) => type.flags & ts.TypeFlags.String);
+			const isSlot = (name: string) => all || names.has(name);
+			return [{ properties: props.getProperties(), isSlot }];
+		});
+		const missingIn = (value: ts.Type | undefined) => {
+			let fewest: string[] | undefined;
+			for (const { properties, isSlot } of variants) {
+				const missing: string[] = [];
+				const fits = properties.every((property) => {
+					const { name } = property;
+					const slot = isSlot(name);
+					// Checked by TypeScript, unless the data has to fit only one of several types.
+					if ((slot && given.has(name)) || (!slot && variants.length === 1)) return true;
+					const type = value && typeOf(value, name);
+					const ok = type
+						? checker.isTypeAssignableTo(type, checker.getTypeOfSymbol(property))
+						: !!(property.flags & ts.SymbolFlags.Optional);
+					if (!ok && slot) missing.push(name);
+					return ok || slot;
+				});
+				if (fits && (!fewest || missing.length < fewest.length)) fewest = missing;
+			}
+			return fewest ?? [];
+		};
+		if (!data) return missingIn(undefined);
+		// In a template, the data alone was typed apart from the props. The tag has it with them.
+		const { start } = this.expressions.range(data);
+		const tag = this.expressions.nodes.find(
+			(node): node is ts.JsxSelfClosingElement =>
+				ts.isJsxSelfClosingElement(node) &&
+				this.expressions.range(node).start < start &&
+				this.expressions.range(node).end > start,
+		);
+		const attribute = tag?.attributes.properties.find(
+			(a): a is ts.JsxAttribute => ts.isJsxAttribute(a) && a.name.getText() === 'publicClientData',
+		);
+		const typed =
+			attribute?.initializer && ts.isJsxExpression(attribute.initializer)
+				? attribute.initializer.expression
+				: undefined;
+		const type = checker.getTypeAtLocation(typed ?? data);
+		if (type.flags & ts.TypeFlags.Any) return [];
+		return [...new Set(ts.members(type).flatMap(missingIn))];
 	}
 
 	/** The JSON text of an island's data, holding only what its type declares, and what it lost. */
@@ -884,8 +943,11 @@ export abstract class Lowering {
 			else attributes.push({ name: 'class', code });
 			return;
 		}
-		attributes.splice(0, attributes.length, {
-			code: this.attributeProps(attributes, scopeClass),
+		// Where an element goes is read from its attributes, so its slot stays one of them.
+		const slot = attributes.filter((a) => a.name === 'slot');
+		const merged = attributes.filter((a) => a.name !== 'slot');
+		attributes.splice(0, attributes.length, ...slot, {
+			code: this.attributeProps(merged, scopeClass),
 		});
 	}
 

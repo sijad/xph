@@ -93,6 +93,11 @@ function propsOf(element: Element) {
 /** The HTML of an island's slots. Those of islands in its fallback or slots are not its children. */
 function slotsOf(element: Element) {
 	const slots: Record<string, string> = {};
+	// Mounting removes the templates. A copy of a mounted island, such as from a page cache, has
+	// the slots that its component placed, which Astro reads from there too.
+	for (const slot of element.querySelectorAll('xph-slot'))
+		if (slot.closest('xph-island') === element && slot.innerHTML.trim())
+			slots[slot.getAttribute('name') || 'default'] = slot.innerHTML;
 	for (const child of element.children) {
 		const name = child.getAttribute('data-xph-slot');
 		if (name !== null && child.innerHTML.trim()) slots[name || 'default'] = child.innerHTML;

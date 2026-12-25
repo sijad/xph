@@ -31,8 +31,8 @@ export interface Island {
 	/** The export, such as `default`, or a member of one, such as `Menu.Item`. */
 	export: string;
 	renderer: string;
-	/** The type, in the component's file, of the props that a slot or the data has to give. */
-	requiredSlots?: string;
+	/** The type, in the component's file, of its props and which of them take elements. */
+	slottedProps?: string;
 }
 
 /** The prop that receives a slot, as Astro names it: `my-title` is `myTitle`. */

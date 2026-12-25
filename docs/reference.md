@@ -755,7 +755,7 @@ again, and start over when it removes a slot and adds it back, as in
 `{open && children}`. To keep them, hide the slot with CSS.
 
 A plain `<script>` in a slot's component runs before the slot is in the page. Use a
-custom element or an island there.
+custom element or an island there. A `<script is:inline>` in a slot never runs.
 
 ### Island data
 

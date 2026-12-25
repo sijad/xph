@@ -383,10 +383,11 @@ export function checkClassNames(fm: Frontmatter, expressions: Expressions) {
 
 /** The type of an island's element, whose component has these props. */
 const ISLAND_PROPS = `type __XphIslandProps<P> = { slot?: string; 'client:load'?: boolean; 'client:idle'?: boolean | { timeout?: number }; 'client:visible'?: boolean | { rootMargin?: string }; 'client:media'?: boolean | string; 'client:only'?: boolean | string } & ({} extends P ? { publicClientData?: P } : { publicClientData: P });
-// Props that take an element, but not just any object. Preact's children may be objects, and text.
-type __XphIsSlot<T> = unknown extends T ? false : { type: any; props: any; key: any } extends T ? { __xph: 1 } extends T ? string extends T ? true : false : true : false;
+// Props that take an element, but not just any object, nor data that shares some of its fields. Preact's children may be objects, and text.
+type __XphHasElement<T> = true extends (T extends unknown ? 'type' | 'props' | 'key' extends keyof T ? true : false : never) ? true : false;
+type __XphIsSlot<T> = unknown extends T ? false : __XphHasElement<T> extends false ? false : { type: any; props: any; key: any } extends T ? { __xph: 1 } extends T ? string extends T ? true : false : true : false;
 type __XphSlotKeys<P> = { [K in keyof P]-?: __XphIsSlot<P[K]> extends true ? K : never }[keyof P];
-type __XphRequiredSlots<P> = { [K in keyof P]-?: {} extends Pick<P, K> ? never : __XphIsSlot<P[K]> extends true ? K : never }[keyof P];
+type __XphSlots<P> = P extends unknown ? { props: P; slots: __XphSlotKeys<P> } : never;
 // A slot can give these instead.
 type __XphSlottedProps<P> = P extends unknown ? [__XphSlotKeys<P>] extends [never] ? P : Omit<P, __XphSlotKeys<P>> & Partial<Pick<P, __XphSlotKeys<P>>> : never;
 type __XphComponentProps<C> = 0 extends 1 & C ? Record<string, any> : C extends (props: infer P, ...rest: any) => any ? P : C extends new (props: infer P, ...rest: any) => any ? P : Record<string, any>;
@@ -557,14 +558,14 @@ async function analyzeIsland(
 		const props = renderer.typed
 			? `__XphComponentProps<typeof import(${JSON.stringify(path)}).${exported}>`
 			: 'Record<string, any>';
-		const requiredSlots = renderer.typed ? `__XphRequiredSlots_${fm.islands.size}` : undefined;
-		if (requiredSlots) fm.prefix += `type ${requiredSlots} = __XphRequiredSlots<${props}>;\n`;
+		const slottedProps = renderer.typed ? `__XphSlots_${fm.islands.size}` : undefined;
+		if (slottedProps) fm.prefix += `type ${slottedProps} = __XphSlots<${props}>;\n`;
 		fm.islands.set(name, {
 			name: islandName(path, exported, ctx.options.scopeId ?? 'component'),
 			path,
 			export: exported,
 			renderer: renderer.name,
-			requiredSlots,
+			slottedProps,
 		});
 		// Lowering reports other attributes, with a hint.
 		const signature = `(props: __XphIslandProps<${renderer.typed ? `__XphSlottedProps<${props}>` : props}> & { [name: string]: unknown }): JSX.Element;`;

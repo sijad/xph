@@ -1,6 +1,12 @@
 import { basename } from 'node:path';
 import { phpDoc, phpLiteral } from '../contracts.js';
-import { AttributeKind, attributeKind, escapeHTML, staticAttribute } from '../static-html.js';
+import {
+	AttributeKind,
+	attributeKind,
+	escapeHTML,
+	mergedAttributes,
+	staticAttribute,
+} from '../static-html.js';
 import type { MarkupHelper } from '../lower.js';
 import { attributeProps } from './lower.js';
 import { lineAt, position, type ServerBlock } from '../source.js';
@@ -325,9 +331,11 @@ export function emitPHP(
 			append(`echo '<' . ${tag};\n`, n, false);
 		} else markup('<' + n.name, n);
 		const element = tag ?? phpLiteral(n.name);
-		if (n.attributes.some((a) => a.name === undefined || a.name === 'class:list'))
-			append(`echo \\Xph\\attributes(${attributeProps(n.attributes)}, ${element});\n`, n);
-		else
+		const dynamic = mergedAttributes(n.attributes, staticValues);
+		if (dynamic) {
+			markup(dynamic.slot, n);
+			append(`echo \\Xph\\attributes(${attributeProps(dynamic.merged)}, ${element});\n`, n);
+		} else
 			for (const a of n.attributes) {
 				if (staticAttributes.has(a)) markup(staticAttributes.get(a)!, n);
 				else
