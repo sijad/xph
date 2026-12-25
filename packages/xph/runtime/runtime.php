@@ -568,10 +568,12 @@ function elementName(mixed $value): string {
 
 /**
  * A spread object in the order the Rust target serializes it: declared keys first, in
- * declaration order, then the other keys (such as a forwarded scope attribute).
+ * declaration order, then the other keys (such as a forwarded scope attribute). Null and
+ * undefined are an empty array: spreading them adds nothing.
  * @param list<string> $keys
  */
 function ordered(mixed $value, array $keys): mixed {
+  if ($value === null || $value === Undefined::value()) return [];
   if (!is_array($value)) return $value;
   $out = [];
   foreach ($keys as $key) if (array_key_exists($key, $value)) $out[$key] = $value[$key];

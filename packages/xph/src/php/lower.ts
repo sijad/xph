@@ -61,17 +61,21 @@ export class PhpLowering extends Lowering {
 	}
 	/**
 	 * Order a spread object like the Rust target serializes its struct: declared properties
-	 * first, in declaration order. Unions and object literals spread as they are.
+	 * first, in declaration order. Unions and object literals spread as they are. A value that can
+	 * be nullish always goes through ordered(), which makes it an empty array.
 	 */
 	protected override orderedSpread(
 		node: ts.Expression,
 		type: ts.Type,
 		component: boolean,
 		code: string,
+		nullish: boolean,
 	) {
-		if (component || type.isUnionType() || ts.isObjectLiteralExpression(node)) return code;
-		const keys = type.getProperties().map((p) => p.name);
-		return keys.length ? `\\Xph\\ordered(${code}, ${phpLiteral(keys)})` : code;
+		const keys =
+			component || type.isUnionType() || ts.isObjectLiteralExpression(node)
+				? []
+				: type.getProperties().map((p) => p.name);
+		return keys.length || nullish ? `\\Xph\\ordered(${code}, ${phpLiteral(keys)})` : code;
 	}
 	protected override classCode(node: ts.Expression): string {
 		const { expressions } = this;

@@ -3,7 +3,7 @@ import * as ts from '../ts.js';
 import type { CompileContext } from '../context.js';
 import type { MarkupHelper } from '../lower.js';
 import { position, type ServerBlock } from '../source.js';
-import { attributeKind, escapeHTML, staticAttribute } from '../static-html.js';
+import { attributeKind, escapeHTML, mergedAttributes, staticAttribute } from '../static-html.js';
 import type { IR } from '../types.js';
 import { jsLiteral, type JsExpressions } from './expressions.js';
 import { attributeProps, type JsLowering } from './lower.js';
@@ -220,11 +220,13 @@ export function emitRender(
 		}
 
 		function element(n: Element) {
-			const merged = n.attributes.some((a) => a.name === undefined || a.name === 'class:list');
+			const dynamic = mergedAttributes(n.attributes, staticValues);
 			if (n.tag) {
 				addAt(n, `{ const tag = $.elementName(${n.tag});\nout += '<' + tag;`);
-				if (merged) addAt(n, `out += $.attributes(${attributeProps(n.attributes)}, tag);`);
-				else
+				if (dynamic) {
+					markup += dynamic.slot;
+					addAt(n, `out += $.attributes(${attributeProps(dynamic.merged)}, tag);`);
+				} else
 					for (const a of n.attributes)
 						addAt(
 							a.start === undefined ? n : a,
@@ -232,9 +234,10 @@ export function emitRender(
 						);
 			} else {
 				markup += '<' + n.name;
-				if (merged)
-					addAt(n, `out += $.attributes(${attributeProps(n.attributes)}, ${jsLiteral(n.name)});`);
-				else for (const a of n.attributes) attribute(n, a);
+				if (dynamic) {
+					markup += dynamic.slot;
+					addAt(n, `out += $.attributes(${attributeProps(dynamic.merged)}, ${jsLiteral(n.name)});`);
+				} else for (const a of n.attributes) attribute(n, a);
 			}
 			markup += '>';
 			if (n.html) addAt(n, `out += $.raw(${n.html});`);

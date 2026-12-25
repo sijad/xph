@@ -728,6 +728,35 @@ export interface Props { count: number }
 </Counter>
 ```
 
+### Children and slots
+
+Islands take children and named slots, which the server renders as HTML. In React and
+Preact, the default slot arrives as `children`, and `slot="my-title"` as the `myTitle`
+prop. Vue components place them with `<slot />` and `<slot name="my-title" />`. Svelte
+components receive snippets, `children` and `my-title`.
+
+```astro
+---
+import Dialog from './Dialog.tsx';
+import Terms from './Terms.xph';
+---
+<Dialog publicClientData={{ open: false }}>
+	<span slot="title">Terms</span>
+	<Terms />
+	<button slot="fallback">Open</button>
+</Dialog>
+```
+
+A slot shows only where the component places it, but **everyone can read it in the
+page's source**. It is HTML, not elements of the framework, so the component cannot change it.
+
+Slots can contain other islands. They keep their state when the component renders
+again, and start over when it removes a slot and adds it back, as in
+`{open && children}`. To keep them, hide the slot with CSS.
+
+A plain `<script>` in a slot's component runs before the slot is in the page. Use a
+custom element or an island there. A `<script is:inline>` in a slot never runs.
+
 ### Island data
 
 `publicClientData` holds the component's props, as JSON data. **Everyone who can

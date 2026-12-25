@@ -24,6 +24,7 @@ export interface Props {
 export interface Props { on: boolean }
 ---
 <my-card><b slot="title">T</b>{props.on && <i slot="icon" data-on class>I</i>}</my-card>
+<my-card><b slot="a &amp; b" class:list={['x', { on: props.on }]}>L</b><i slot="s" {...{ id: 'i' }}>S</i></my-card>
 <a download data-x hidden class title>A</a>
 <noscript><style>.js { display: none }</style></noscript>
 <template><style>p { color: red }</style><p>{props.on ? 'on' : 'off'}</p></template>
@@ -68,6 +69,24 @@ const names: Record<string, string> = { on: 'is-on', a: 'is-a b', color: 'color'
 <props.tag class="dyn" data-n={props.size}>dynamic</props.tag>
 <img src="data:image/png;base64,AAAA" alt="" />
 <style>div { color: blue; }</style>
+`,
+	'OptionalSpread.xph': `---
+import Panel from './Panel.xph';
+export interface Props {
+  attrs?: Record<string, string>;
+  extra?: { title?: string; id: string } | null;
+  either?: { id: string } | { title: string };
+  panel?: { kind?: 'info' | 'warn'; class?: string };
+}
+---
+<p {...props.attrs}>alone</p>
+<p {...props.extra}>struct</p>
+<p {...props.either}>union</p>
+<p id="a" {...props.attrs} {...props.extra} title="z">merged</p>
+<b {...props.extra} class:list={['x']}>classes</b>
+<Panel title="T" {...props.panel}>component</Panel>
+<i {...props.extra}>scoped</i>
+<style>i { color: red; }</style>
 `,
 	'Animated.xph': `---
 export interface Props { to: string; tag: string; extra: { values: string } }
@@ -236,7 +255,14 @@ const label = 'A "label" & <b>';
   <p slot="fallback">Loading {props.user.name}</p>
 </Chart>
 <Chart client:media="(min-width: 1px)" publicClientData={{ id: props.id, size: props.size, nick: props.nick, note: props.note, label, nan: props.zero / props.zero, inf: 1 / props.zero, negative: -props.zero, on: props.zero === 0, nested: { nick: props.nick, first: props.rows[0]?.label }, none: [], lists: [[]], groups: [{ items: [] }], rest: props.zero > 0 ? [] : props.rows }} />
-<Chart client:idle publicClientData={props.user} />
+<Chart client:idle publicClientData={props.user}>
+  <b slot="my-title" class="t">{props.user.name}</b>
+  Text &amp; <i>more</i> {props.nick && <u>{props.nick}</u>}
+  <Fragment slot="list">{props.rows.map((row) => <li>{row.label}</li>)}</Fragment>
+  <Chart slot="nested" publicClientData={{ size: props.size }}><em>inner</em></Chart>
+  <p slot="fallback">Wait</p>
+  <b slot="my-title">again</b>
+</Chart>
 <Chart client:only />
 {props.until && <Dates at={props.at} until={props.until} days={props.days} names={props.names} />}
 <Dates at={props.at} until={props.until} days={props.days} names={props.names} />
@@ -382,6 +408,17 @@ export const cases: [string, Record<string, unknown>][] = [
 		},
 	],
 	['Slotted', { title: 'S<1>' }],
+	['OptionalSpread', {}],
+	['OptionalSpread', { extra: null }],
+	[
+		'OptionalSpread',
+		{
+			attrs: { 'data-x': '1', id: 'b' },
+			extra: { id: 'c', title: 't' },
+			either: { title: 'e' },
+			panel: { kind: 'info', class: 'k' },
+		},
+	],
 	[
 		'Sugar',
 		{ slug: 'a&b', n: 1.5, id: 1e21, title: 'T', items: ['x', 'y'], user: { name: 'U', age: 3 } },

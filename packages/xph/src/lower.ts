@@ -21,7 +21,7 @@ import { expressionLength, jsxName, knownExpressionLength, type ServerBlock } fr
 import type { Assets } from './styles.js';
 import type { CompileContext } from './context.js';
 import type { IR } from './types.js';
-import type { Island } from './islands.js';
+import { slotProp, type Island } from './islands.js';
 import { literalValue } from './literal.js';
 import type { RT } from './value-types.js';
 import { publicData, revivalOf, type PublicData } from './public-data.js';
@@ -224,12 +224,16 @@ export abstract class Lowering {
 	protected abstract markupValue(
 		node: ts.JsxElement | ts.JsxSelfClosingElement | ts.JsxFragment,
 	): string;
-	/** A spread object's code, ordered like the target serializes declared properties. */
+	/**
+	 * A spread object's code, ordered like the target serializes declared properties. `type` leaves
+	 * out null and undefined; `nullish` says whether the value can be either.
+	 */
 	protected abstract orderedSpread(
 		node: ts.Expression,
 		type: ts.Type,
 		component: boolean,
 		code: string,
+		nullish: boolean,
 	): string;
 	/** A `class:list` value: strings, arrays, conditionals and class → condition objects. */
 	protected abstract classCode(node: ts.Expression): string;
@@ -514,7 +518,7 @@ export abstract class Lowering {
 
 	/**
 	 * An island: an `<xph-island>` element holding what its browser script needs, with the
-	 * fallback inside. `publicClientData` is all of the component's data that leaves the server.
+	 * fallback and slots inside. `publicClientData` is all of the component's data that leaves the server.
 	 */
 	private islandElement<T>(
 		n: ElementInput<T>,
@@ -528,6 +532,7 @@ export abstract class Lowering {
 			{ name: 'style', code: this.constantCode('display:contents') },
 		];
 		let directive: string | undefined;
+		let data: ts.Expression | undefined;
 		for (const a of n.attributes) {
 			const range = { start: a.start, end: a.end };
 			if (a.kind === 'spread') {
@@ -536,8 +541,10 @@ export abstract class Lowering {
 			}
 			if (a.name === 'publicClientData') {
 				if (a.kind !== 'expression') report('publicClientData requires an object.', a.at);
-				else
-					attributes.push(...this.publicData(a.expression).map((data) => ({ ...data, ...range })));
+				else {
+					data = a.expression;
+					attributes.push(...this.publicData(data).map((part) => ({ ...part, ...range })));
+				}
 				continue;
 			}
 			if (a.name === 'slot' && a.kind === 'static' && typeof a.value === 'string' && a.value) {
@@ -595,22 +602,127 @@ export abstract class Lowering {
 					...range,
 				});
 		}
-		const children: IR[] = [];
-		for (const child of n.children()) {
-			if (child.kind === 'text' && (!child.value.trim() || child.value.startsWith('<!--')))
-				continue;
-			const slot =
-				child.kind === 'element' ? child.attributes.find((a) => a.name === 'slot') : undefined;
-			if (child.kind === 'element' && slot?.code === this.literal('fallback'))
-				children.push({ ...child, attributes: child.attributes.filter((a) => a !== slot) });
-			else {
-				report('An island can only contain a fallback, marked with slot="fallback".', n.at);
-				break;
-			}
-		}
+		const children = this.islandChildren(n, island, data, report);
 		const islands = (this.ctx.result.islands ??= []);
 		if (!islands.some((other) => other.name === island.name)) islands.push(island);
 		return { kind: 'element', name: 'xph-island', attributes, children, ...n.location };
+	}
+
+	/**
+	 * What an island contains: its fallback, and each slot in a `<template>`, which keeps the
+	 * browser from showing or running it until the component places it.
+	 */
+	private islandChildren<T>(
+		n: ElementInput<T>,
+		island: Island,
+		data: ts.Expression | undefined,
+		report: (message: string, at: T) => void,
+	): IR[] {
+		const { staticValues } = this.expressions;
+		const fallback: IR[] = [];
+		const slots = new Map<string, IR[]>();
+		for (const child of n.children()) {
+			let name = 'default';
+			let content = [child];
+			if (child.kind === 'element') {
+				const slot = child.attributes.find((a) => a.name === 'slot');
+				if (slot) name = String(staticValues.get(slot.code)?.value ?? name);
+				content =
+					child.fragment && child.html === undefined
+						? child.children
+						: [{ ...child, attributes: child.attributes.filter((a) => a !== slot) }];
+			}
+			if (name === 'fallback') fallback.push(...content);
+			else slots.set(name, [...(slots.get(name) ?? []), ...content]);
+		}
+		// What is between the other slots.
+		const isBlank = (node: IR) =>
+			node.kind === 'text' && (!node.value.trim() || node.value.startsWith('<!--'));
+		if (slots.get('default')?.every(isBlank)) slots.delete('default');
+		for (const name of this.missingSlots(island, new Set([...slots.keys()].map(slotProp)), data))
+			report(`${n.name} needs \`${name}\`, as a slot or in publicClientData.`, n.at);
+		return [
+			...fallback,
+			...[...slots].map(([name, children]): IR => ({
+				kind: 'element',
+				name: 'template',
+				attributes: [
+					{ name: 'data-xph-slot', code: this.constantCode(name === 'default' ? '' : name) },
+				],
+				children,
+				...n.location,
+			})),
+		];
+	}
+
+	/**
+	 * The props that take elements and are required, but that neither a slot nor the data gives.
+	 * TypeScript checks the rest of the data, and lets these be missing.
+	 */
+	private missingSlots(
+		island: Island,
+		given: ReadonlySet<string>,
+		data: ts.Expression | undefined,
+	): string[] {
+		const { checker, file } = this.expressions;
+		const alias = file.statements.find(
+			(statement): statement is ts.TypeAliasDeclaration =>
+				ts.isTypeAliasDeclaration(statement) && statement.name.text === island.slottedProps,
+		);
+		if (!alias) return [];
+		const typeOf = (type: ts.Type, name: string) => {
+			const property = checker.getPropertyOfType(type, name);
+			return property && checker.getTypeOfSymbol(property);
+		};
+		// Each type that the props can have, with the names of those that take elements.
+		const variants = ts.members(checker.getTypeAtLocation(alias.name)).flatMap((variant) => {
+			const [props, keys] = [typeOf(variant, 'props'), typeOf(variant, 'slots')];
+			if (!props || !keys) return [];
+			const slots = ts.members(keys);
+			const names = new Set(slots.map((type) => type.isStringLiteralType() && type.value));
+			const all = slots.some((type) => type.flags & ts.TypeFlags.String);
+			const isSlot = (name: string) => all || names.has(name);
+			return [{ properties: props.getProperties(), isSlot }];
+		});
+		const missingIn = (value: ts.Type | undefined) => {
+			let fewest: string[] | undefined;
+			for (const { properties, isSlot } of variants) {
+				const missing: string[] = [];
+				const fits = properties.every((property) => {
+					const { name } = property;
+					const slot = isSlot(name);
+					// Checked by TypeScript, unless the data has to fit only one of several types.
+					if ((slot && given.has(name)) || (!slot && variants.length === 1)) return true;
+					const type = value && typeOf(value, name);
+					const ok = type
+						? checker.isTypeAssignableTo(type, checker.getTypeOfSymbol(property))
+						: !!(property.flags & ts.SymbolFlags.Optional);
+					if (!ok && slot) missing.push(name);
+					return ok || slot;
+				});
+				if (fits && (!fewest || missing.length < fewest.length)) fewest = missing;
+			}
+			return fewest ?? [];
+		};
+		if (!data) return missingIn(undefined);
+		// In a template, the data alone was typed apart from the props. The tag has it with them.
+		const { start } = this.expressions.range(data);
+		const tag = this.expressions.nodes.find(
+			(node): node is ts.JsxSelfClosingElement =>
+				ts.isJsxSelfClosingElement(node) &&
+				this.expressions.range(node).start < start &&
+				this.expressions.range(node).end > start,
+		);
+		const attribute = tag?.attributes.properties.find(
+			(a): a is ts.JsxAttribute => ts.isJsxAttribute(a) && a.name.getText() === 'publicClientData',
+		);
+		const typed =
+			attribute?.initializer && ts.isJsxExpression(attribute.initializer)
+				? attribute.initializer.expression
+				: undefined;
+		const type = checker.getTypeAtLocation(typed ?? data);
+		if (type.flags & ts.TypeFlags.Any) return [];
+		return [...new Set(ts.members(type).flatMap(missingIn))];
 	}
 
 	/** The JSON text of an island's data, holding only what its type declares, and what it lost. */
@@ -771,7 +883,12 @@ export abstract class Lowering {
 	protected spread(node: ts.Expression, component: boolean): string {
 		const { expressions } = this;
 		const { checker } = expressions;
-		const type = checker.getTypeAtLocation(node);
+		const whole = checker.getTypeAtLocation(node);
+		// As in JSX, spreading null or undefined adds nothing.
+		const nullish = ts
+			.members(whole)
+			.some((t) => t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined));
+		const type = nullish ? checker.getNonNullableType(whole) : whole;
 		for (const t of ts.members(type)) {
 			if (
 				!(t.flags & ts.TypeFlags.Object) ||
@@ -809,7 +926,7 @@ export abstract class Lowering {
 					);
 			}
 		}
-		return this.orderedSpread(node, type, component, expressions.emit(node));
+		return this.orderedSpread(node, type, component, expressions.emit(node), nullish);
 	}
 
 	protected scopeAttributes(attributes: Attribute[]) {
@@ -835,8 +952,11 @@ export abstract class Lowering {
 			else attributes.push({ name: 'class', code });
 			return;
 		}
-		attributes.splice(0, attributes.length, {
-			code: this.attributeProps(attributes, scopeClass),
+		// Where an element goes is read from its attributes, so its slot stays one of them.
+		const slot = attributes.filter((a) => a.name === 'slot');
+		const merged = attributes.filter((a) => a.name !== 'slot');
+		attributes.splice(0, attributes.length, ...slot, {
+			code: this.attributeProps(merged, scopeClass),
 		});
 	}
 

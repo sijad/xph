@@ -139,12 +139,14 @@ export interface IslandCompilerContext {
 export type IslandCompiler = (context: IslandCompilerContext) => Plugin[] | Promise<Plugin[]>;
 /**
  * Renders a component in the browser, replacing the element's content, which is the island's
- * fallback. Returns a function that unmounts it.
+ * fallback. `slots` holds the HTML of each slot by name, `default` for the unnamed one. Returns a
+ * function that unmounts it.
  */
 export type IslandMount = (
 	element: HTMLElement,
 	Component: any,
 	props: Record<string, unknown>,
+	slots: Record<string, string>,
 ) => (() => void) | Promise<() => void>;
 /**
  * Updates a component on the page to its new version after an edit, and keeps its state where it

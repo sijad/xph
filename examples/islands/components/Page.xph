@@ -3,6 +3,10 @@ import "./tailwind.css";
 import Case from "./Case.xph";
 import ReactCounter from "./react/Counter.tsx";
 import { Doubled } from "./react/Counter.tsx";
+import ReactDialog from "./react/Dialog.tsx";
+import PreactDialog from "./preact/Dialog.tsx";
+import VueDialog from "./vue/Dialog.vue";
+import SvelteDialog from "./svelte/Dialog.svelte";
 import Broken from "./react/Broken.tsx";
 import PreactCounter from "./preact/Counter.tsx";
 import VueCounter from "./vue/Counter.vue";
@@ -60,6 +64,56 @@ export interface Props {
   >
     <Shared />
     <Shared />
+  </Case>
+
+  <h2 class="text-xl font-bold">Slots</h2>
+  <Case
+    id="react-slots"
+    title="Slots in React"
+    expect="A button that opens a dialog with a title, a counter and a note."
+  >
+    <ReactDialog>
+      <span slot="title">Hello {props.user.name}</span>
+      <p>Counting inside: <VueCounter publicClientData={{ count: props.count }} /></p>
+      <small slot="foot-note">Note</small>
+      <p slot="fallback">Loading</p>
+    </ReactDialog>
+  </Case>
+  <Case
+    id="preact-slots"
+    title="Slots in Preact"
+    expect="A button that opens a dialog with a title, a counter and a note."
+  >
+    <PreactDialog>
+      <span slot="title">Hello {props.user.name}</span>
+      <p>Counting inside: <VueCounter publicClientData={{ count: props.count }} /></p>
+      <small slot="foot-note">Note</small>
+      <p slot="fallback">Loading</p>
+    </PreactDialog>
+  </Case>
+  <Case
+    id="vue-slots"
+    title="Slots in Vue"
+    expect="A button that opens a dialog with a title, a counter and a note."
+  >
+    <VueDialog>
+      <span slot="title">Hello {props.user.name}</span>
+      <p>Counting inside: <VueCounter publicClientData={{ count: props.count }} /></p>
+      <small slot="foot-note">Note</small>
+      <p slot="fallback">Loading</p>
+    </VueDialog>
+  </Case>
+  <Case
+    id="svelte-slots"
+    title="Slots in Svelte"
+    expect="A button that opens a dialog with a title, a counter and a note."
+  >
+    <SvelteDialog>
+      <span slot="title">Hello {props.user.name}</span>
+      <p>Counting inside: <VueCounter publicClientData={{ count: props.count }} /></p>
+      <small slot="foot-note">Note</small>
+      <p slot="fallback">Loading</p>
+    </SvelteDialog>
   </Case>
 
   <h2 class="text-xl font-bold">Data</h2>

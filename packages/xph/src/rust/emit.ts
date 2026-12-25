@@ -1,4 +1,4 @@
-import { attributeKind, escapeHTML, staticAttribute } from '../static-html.js';
+import { attributeKind, escapeHTML, mergedAttributes, staticAttribute } from '../static-html.js';
 import type { CompileContext } from '../context.js';
 import type { MarkupHelper } from '../lower.js';
 import type { ServerBlock } from '../source.js';
@@ -272,9 +272,11 @@ export function emitRust(
 			line(`out.raw(&${tag});`);
 		} else raw('<' + n.name);
 		const element = tag ? `&${tag}` : rustString(n.name);
-		if (n.attributes.some((a) => a.name === undefined || a.name === 'class:list'))
-			line(`out.attributes(&${code(lowering.attributeProps(n.attributes))}, ${element})?;`);
-		else
+		const dynamic = mergedAttributes(n.attributes, staticValues);
+		if (dynamic) {
+			raw(dynamic.slot);
+			line(`out.attributes(&${code(lowering.attributeProps(dynamic.merged))}, ${element})?;`);
+		} else
 			for (const a of n.attributes) {
 				if (staticAttributes.has(a)) raw(staticAttributes.get(a)!);
 				else if (tag || !attributeKinds.has(a))

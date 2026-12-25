@@ -103,6 +103,22 @@ function safeUrl(value: string, name: string, tag: string): void {
 		throw new Error('Unsafe URL scheme in ' + name);
 }
 
+/**
+ * The attributes of an element that are merged when it renders, if any are. A slot's name is
+ * constant, and only checked as such outside the merge: a spread cannot give one.
+ */
+export function mergedAttributes<T extends { name?: string; code: string }>(
+	attributes: T[],
+	staticValues: ReadonlyMap<string, { value: unknown }>,
+): { slot: string; merged: T[] } | undefined {
+	if (!attributes.some((a) => a.name === undefined || a.name === 'class:list')) return;
+	const slot = attributes.find((a) => a.name === 'slot');
+	return {
+		slot: slot ? staticAttribute('slot', staticValues.get(slot.code)?.value, '') : '',
+		merged: attributes.filter((a) => a.name !== 'slot'),
+	};
+}
+
 /** `kind` is known for names the compiler classified. */
 export function staticAttribute(
 	name: string,

@@ -310,10 +310,12 @@ const rules: Rule[] = [
 			'Use one of `client:load` (the default), `client:idle`, `client:visible`, `client:media="(min-width: 50em)"` or `client:only`. Options must be constants.',
 	},
 	{
-		code: 'island-children',
-		match: /^An island can only contain a fallback/,
-		hint: () =>
-			'What it shows until it loads goes in `<p slot="fallback">Loading…</p>`. Pass text and data through `publicClientData`.',
+		code: 'island-slot',
+		match: /^\S+ needs `([^`]+)`, as a slot or in publicClientData/,
+		hint: (_text, _source, m) =>
+			m[1] === 'children'
+				? 'Write its content between the tags.'
+				: `Add an element with \`slot="${m[1]}"\` between the tags, such as \`<span slot="${m[1]}">…</span>\`.`,
 	},
 	{
 		code: 'react-attribute',

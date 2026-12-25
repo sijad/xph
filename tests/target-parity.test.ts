@@ -16,6 +16,7 @@ const props = `interface Props {
   name: string;
   nick?: string;
   list?: string[];
+  opt?: { id: string };
 }`;
 
 // Each template expression rule applies to every target, with the same message.
@@ -81,6 +82,9 @@ it.each([
 	],
 	['React attribute on a custom element', '<my-card className="a" />', undefined],
 	['attribute that differs only in case', '<p tabIndex="1">a</p>', undefined],
+	['optional object spread', '<p {...props.opt} />', undefined],
+	['optional list spread', '<p {...props.list} />', 'Spread attributes require an object.'],
+	['optional string spread', '<p {...props.nick} />', 'Spread attributes require an object.'],
 	['shorthand property', '{props.items.map((name) => <i {...{ name }} />)}', undefined],
 ])('%s: %s', async (_label, template, expected) => {
 	const source = `---\n${props}\n---\n${template}`;
