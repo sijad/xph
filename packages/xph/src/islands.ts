@@ -31,7 +31,15 @@ export interface Island {
 	/** The export, such as `default`, or a member of one, such as `Menu.Item`. */
 	export: string;
 	renderer: string;
+	/** The type, in the component's file, of the props that a slot or the data has to give. */
+	requiredSlots?: string;
 }
+
+/** The prop that receives a slot, as Astro names it: `my-title` is `myTitle`. */
+export const slotProp = (slot: string) =>
+	slot === 'default'
+		? 'children'
+		: slot.replace(/[-_]([a-z])/g, (_, letter) => letter.toUpperCase());
 
 /** The files that only a renderer can handle, for a hint when none is configured. */
 export const ISLAND_FILE = /\.(?:jsx|tsx|vue|svelte)$/;

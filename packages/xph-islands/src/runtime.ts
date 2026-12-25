@@ -90,6 +90,16 @@ function propsOf(element: Element) {
 	return revive(JSON.parse(prefixed), JSON.parse(types));
 }
 
+/** The HTML of an island's slots. Those of islands in its fallback or slots are not its children. */
+function slotsOf(element: Element) {
+	const slots: Record<string, string> = {};
+	for (const child of element.children) {
+		const name = child.getAttribute('data-xph-slot');
+		if (name !== null && child.innerHTML.trim()) slots[name || 'default'] = child.innerHTML;
+	}
+	return slots;
+}
+
 class XphIsland extends HTMLElement {
 	static known = new Map<string, IslandModules>();
 	/** Islands on the page whose script has not run yet. */
@@ -97,6 +107,8 @@ class XphIsland extends HTMLElement {
 
 	/** In development, after a rebuild: update the component if its code changed. */
 	refresh?: () => void;
+	/** Kept for when it mounts again, as mounting replaces what the server sent. */
+	private slots?: Record<string, string>;
 	/** Set while the island is on the page; stops waiting, loading or running. */
 	private stop?: () => void;
 
@@ -148,7 +160,8 @@ class XphIsland extends HTMLElement {
 				unmount?.();
 				unmount = undefined;
 				this.style.display = 'contents';
-				unmount = await mount(this, component, propsOf(this));
+				this.slots ??= slotsOf(this);
+				unmount = await mount(this, component, propsOf(this), this.slots);
 				if (stopped) unmount();
 			} catch (error) {
 				this.fail(error);

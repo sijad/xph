@@ -236,7 +236,14 @@ const label = 'A "label" & <b>';
   <p slot="fallback">Loading {props.user.name}</p>
 </Chart>
 <Chart client:media="(min-width: 1px)" publicClientData={{ id: props.id, size: props.size, nick: props.nick, note: props.note, label, nan: props.zero / props.zero, inf: 1 / props.zero, negative: -props.zero, on: props.zero === 0, nested: { nick: props.nick, first: props.rows[0]?.label }, none: [], lists: [[]], groups: [{ items: [] }], rest: props.zero > 0 ? [] : props.rows }} />
-<Chart client:idle publicClientData={props.user} />
+<Chart client:idle publicClientData={props.user}>
+  <b slot="my-title" class="t">{props.user.name}</b>
+  Text &amp; <i>more</i> {props.nick && <u>{props.nick}</u>}
+  <Fragment slot="list">{props.rows.map((row) => <li>{row.label}</li>)}</Fragment>
+  <Chart slot="nested" publicClientData={{ size: props.size }}><em>inner</em></Chart>
+  <p slot="fallback">Wait</p>
+  <b slot="my-title">again</b>
+</Chart>
 <Chart client:only />
 {props.until && <Dates at={props.at} until={props.until} days={props.days} names={props.names} />}
 <Dates at={props.at} until={props.until} days={props.days} names={props.names} />

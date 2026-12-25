@@ -22,6 +22,10 @@ const immediate: Record<string, string[]> = {
 	named: ['14'],
 	async: ['awaited from the app entrypoint'],
 	shared: ['Shared 0', 'Shared 0'],
+	'react-slots': ['Open'],
+	'preact-slots': ['Open'],
+	'vue-slots': ['Open'],
+	'svelte-slots': ['Open'],
 	data: [
 		'{"user":{"name":"Ann </script> \\"é\\" 😀","email":null},"tags":["a","b"],"none":[],"nested":{"on":true}}',
 	],
@@ -113,6 +117,28 @@ it('updates and styles every framework', async () => {
 	await page.locator('#shared button').first().click();
 	await page.locator('#shared button:text-is("Shared 1")').nth(1).waitFor();
 });
+
+it.each(['react', 'preact', 'vue', 'svelte'])(
+	'places slots in %s, and keeps the state of islands in them while it renders again',
+	async (id) => {
+		const card = page.locator(`#${id}-slots .island`);
+		const counter = card.locator('p button');
+		expect(await card.innerText()).toBe('Open');
+		await card.getByText('Open').click();
+		expect(await card.locator('h4').innerText()).toBe('Hello Ann </script> "é" 😀');
+		expect(await card.locator('small').innerText()).toBe('Note');
+		await counter.click();
+		await card.locator('button:text-is("Vue 8")').waitFor();
+		await card.getByText('Wider').click();
+		await card.getByText('Narrower').waitFor();
+		expect(await counter.innerText()).toBe('Vue 8');
+		// As in Astro, a slot that is taken away starts over.
+		await card.getByText('Close').click();
+		await card.getByText('Open').click();
+		await card.locator('button:text-is("Vue 7")').waitFor();
+		await card.getByText('Close').click();
+	},
+);
 
 it('styles a template with a CSS module', async () => {
 	const background = (id: string) =>

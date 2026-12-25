@@ -136,6 +136,33 @@ it.each([
 	expect(await isKept()).toBe(true);
 });
 
+it.each([
+	['react', 'react/Dialog.tsx', 'useState(open)', 'useState(!open)'],
+	['preact', 'preact/Dialog.tsx', 'useState(open)', 'useState(!open)'],
+	['vue', 'vue/Dialog.vue', 'isOpen = ref(false)', 'isOpen = ref(true)'],
+	['svelte', 'svelte/Dialog.svelte', 'isOpen = $state(false)', 'isOpen = $state(true)'],
+])('keeps the slots of an edited %s component', async (id, file, closed, open) => {
+	const card = page.locator(`#${id}-slots .island`);
+	// Svelte starts its components over.
+	if (id !== 'svelte') {
+		await card.getByText('Open').click();
+		await card.locator('p button').click();
+		await card.locator('button:text-is("Vue 8")').waitFor();
+		const undo = await edit(file, (source) => source.replace("'Close'", "'Shut'"));
+		await card.getByText('Shut').waitFor();
+		expect(await card.locator('p button').innerText()).toBe('Vue 8');
+		await undo();
+		await card.getByText('Close').click();
+	}
+	// Another script starts it over, and places the slots it had.
+	const undo = await edit(file, (source) => source.replace(closed, open));
+	await card.locator('button:text-is("Vue 7")').waitFor();
+	expect(await card.locator('h4').innerText()).toContain('Hello');
+	await undo();
+	await card.getByText('Open').waitFor();
+	expect(await isKept()).toBe(true);
+});
+
 it('keeps state when a syntax error is fixed', async () => {
 	await page.locator('#react button').click();
 	const before = await page.locator('#react button').innerText();

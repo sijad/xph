@@ -273,11 +273,6 @@ describe('island errors', () => {
 			'<Clock client:only="react" />',
 			['Clock is handled by the vue renderer.'],
 		],
-		[
-			'children',
-			'<Clock>text</Clock>',
-			['An island can only contain a fallback, marked with slot="fallback".'],
-		],
 	])('reports %s', async (_, template, expected) => {
 		expect(await messages(template)).toEqual(expected);
 	});
@@ -659,6 +654,200 @@ it.each(['js', 'php', 'rust', 'go'] as const)('sends empty lists from %s', async
 	});
 	const result = await build({ target, root, renderers: [vue()] }, { check: false });
 	expect(errors(result)).toEqual([]);
+});
+
+describe('island slots', () => {
+	const Panel = `import { useState, type ReactNode } from 'react';
+export interface PanelProps { count: number; myTitle: ReactNode; any: any; footer?: ReactNode; children: ReactNode }
+export default function Panel({ count, myTitle, footer, children }: PanelProps) {
+	const [n, set] = useState(count);
+	return <section><button className="panel" onClick={() => set(n + 1)}>{n}</button>{myTitle}{n !== 3 && children}{footer}</section>;
+}`;
+	const page = (template: string) =>
+		project({
+			'src/Counter.tsx': Counter,
+			'src/Panel.tsx': Panel,
+			'src/Inner.xph': '<strong><slot /></strong>',
+			'src/Page.xph': `---
+import Counter from './Counter.tsx';
+import Panel from './Panel.tsx';
+import Inner from './Inner.xph';
+export interface Props { count: number }
+---
+${template}`,
+		});
+	const config = (root: string) => ({ target: 'js' as const, root, renderers: [react()] });
+	const data = 'publicClientData={{ count: 1, any: 1 }}';
+
+	it('sends each slot in a template beside the fallback', async () => {
+		const root = await page(`<Panel ${data}>
+	<h2 slot="my-title">T</h2>
+	<Fragment slot="footer">a<b>b</b></Fragment>
+	<p slot="fallback">Wait</p>
+	<Inner>x{props.count}</Inner>
+	<h3 slot="my-title">U</h3>
+</Panel>`);
+		const { html } = await renderComponent(config(root), 'Page', { props: { count: 2 } });
+		expect(html.replace(/>\s+</g, '><')).toMatch(
+			/<p>Wait<\/p><template data-xph-slot(?:="")?><strong>x2<\/strong><\/template><template data-xph-slot="my-title"><h2>T<\/h2><h3>U<\/h3><\/template><template data-xph-slot="footer">a<b>b<\/b><\/template><\/xph-island>/,
+		);
+	});
+
+	it.each([
+		['both slots', `<Panel ${data}><i slot="my-title">T</i>text</Panel>`, []],
+		[
+			'text as data',
+			'<Panel publicClientData={{ count: 1, any: 1, myTitle: "T" }}>text</Panel>',
+			[],
+		],
+		[
+			'a missing slot',
+			`<Panel ${data}>text</Panel>`,
+			['Panel needs `myTitle`, as a slot or in publicClientData.'],
+		],
+		[
+			'missing children',
+			`<Panel ${data}><i slot="my-title">T</i>\n</Panel>`,
+			['Panel needs `children`, as a slot or in publicClientData.'],
+		],
+		[
+			'a slot in an expression',
+			`<Panel ${data}><i slot="my-title">T</i>{props.count && <b slot="footer">x</b>}</Panel>`,
+			['Slot assignments must be direct children of an imported component.'],
+		],
+		[
+			'a slot callback',
+			`<Panel ${data}><i slot="my-title">T</i>{(n: number) => <b>{n}</b>}</Panel>`,
+			['Slot callbacks must be direct children of a component or its slot Fragment.'],
+		],
+	])('checks %s', async (_, template, expected) => {
+		expect(errors(await build(config(await page(template))))).toEqual(expected);
+	});
+
+	it('checks the slots of Preact components', async () => {
+		const root = await project({
+			'src/Panel.tsx': `import type { ComponentChildren, JSX } from 'preact';
+export default (props: { myTitle: JSX.Element; children: ComponentChildren; data: Record<string, string> }) => <p>{props.myTitle}{props.children}</p>;`,
+			'src/Good.xph': `---
+import Panel from './Panel.tsx';
+---
+<Panel publicClientData={{ data: {} }}><i slot="my-title">T</i>x</Panel>`,
+			'src/Bad.xph': `---
+import Panel from './Panel.tsx';
+---
+<Panel publicClientData={{ data: {} }} />`,
+		});
+		expect(errors(await build({ target: 'js', root, renderers: [preact()] })).sort()).toEqual([
+			'Panel needs `children`, as a slot or in publicClientData.',
+			'Panel needs `myTitle`, as a slot or in publicClientData.',
+		]);
+	});
+
+	it('gives slots to Svelte components that use `<slot>`', async () => {
+		const root = await project({
+			'src/Old.svelte': `<b><slot name="my-title" /></b><i><slot /></i><u><slot name="none">unset</slot></u>`,
+			'src/Page.xph': `---
+import Old from './Old.svelte';
+---
+<Old><em slot="my-title">T</em>text</Old>`,
+		});
+		const config = { target: 'js' as const, root, renderers: [svelte()] };
+		const result = await build(config);
+		expect(errors(result)).toEqual([]);
+		const { html } = await renderComponent(config, 'Page', { props: {} });
+		const script = result.manifest.Page.assets.find((a) => a.type === 'js')!.url;
+		await writeFile(
+			join(root, 'page.mjs'),
+			`import { Window } from ${JSON.stringify(pathToFileURL(resolve('node_modules/happy-dom/lib/index.js')).href)};
+const window = new Window({ url: 'http://localhost/' });
+for (const name of Object.getOwnPropertyNames(window))
+	if (!(name in globalThis)) Object.defineProperty(globalThis, name, { value: window[name], configurable: true, writable: true });
+Object.assign(globalThis, { window, document: window.document, Event: window.Event, CustomEvent: window.CustomEvent });
+document.body.innerHTML = ${JSON.stringify(html)};
+await import(${JSON.stringify(pathToFileURL(join(result.outDir, script)).href)});
+const island = document.querySelector('xph-island');
+for (let i = 0; i < 300 && !island.querySelector('u'); i++) await new Promise((r) => setTimeout(r, 10));
+console.log(JSON.stringify(['b', 'i', 'u'].map((tag) => island.querySelector(tag)?.textContent)));
+process.exit();`,
+		);
+		const output = execFileSync(process.execPath, ['page.mjs'], { cwd: root, encoding: 'utf8' });
+		expect(JSON.parse(output.trim().split('\n').at(-1)!)).toEqual(['T', 'text', 'unset']);
+	}, 30_000);
+
+	it('still requires data that is no slot, also of any type', async () => {
+		const found = errors(
+			await build(
+				config(
+					await page('<Panel publicClientData={{ count: 1 }}><i slot="my-title">T</i>x</Panel>'),
+				),
+			),
+		);
+		expect(found.join()).toContain("'any' is missing");
+	});
+
+	it('mounts islands in slots, which keep their state until their slot goes', async () => {
+		const root = await page(`<Panel ${data}>
+	<i slot="my-title" class="title">T</i>
+	<Counter publicClientData={{ count: 7 }} />
+	<Panel ${data}><u slot="my-title">inner</u>deep</Panel>
+	{props.count > 5 && <p>never</p>}
+</Panel>
+<Panel ${data}><i slot="my-title">T</i>{props.count > 5 && <p>never</p>}</Panel>`);
+		const result = await build(config(root));
+		expect(errors(result)).toEqual([]);
+		const { html } = await renderComponent(config(root), 'Page', { props: { count: 1 } });
+		const script = result.manifest.Page.assets.find((a) => a.type === 'js')!.url;
+		await writeFile(
+			join(root, 'page.mjs'),
+			`import { Window } from ${JSON.stringify(pathToFileURL(resolve('node_modules/happy-dom/lib/index.js')).href)};
+const window = new Window({ url: 'http://localhost/' });
+for (const name of Object.getOwnPropertyNames(window))
+	if (!(name in globalThis)) Object.defineProperty(globalThis, name, { value: window[name], configurable: true, writable: true });
+Object.assign(globalThis, { window, document: window.document, Event: window.Event, CustomEvent: window.CustomEvent });
+Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true });
+document.body.innerHTML = ${JSON.stringify(html)};
+const [island, empty] = document.querySelectorAll('xph-island');
+const log = [document.querySelectorAll('xph-island').length];
+const until = async (done) => { for (let i = 0; i < 300 && !done(); i++) await new Promise((r) => setTimeout(r, 10)); };
+const click = (selector) => island.querySelector(selector).dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+const text = () => island.textContent.replace(/\\s+/g, ' ');
+const has = (part) => until(() => text().includes(part));
+await import(${JSON.stringify(pathToFileURL(join(result.outDir, script)).href)});
+await has('deep');
+await has('7');
+log.push(text(), empty.querySelectorAll('xph-slot').length);
+click('.react');
+await has('8');
+click('.panel');
+await until(() => island.querySelector('.panel').textContent === '2');
+log.push(text());
+click('.panel');
+await until(() => !island.querySelector('.react'));
+log.push(text());
+click('.panel');
+await has('deep');
+await has('7');
+log.push(text());
+island.remove();
+await until(() => !island.textContent);
+document.body.append(island);
+await has('deep');
+await has('7');
+log.push(text());
+console.log(JSON.stringify(log));
+process.exit();`,
+		);
+		const output = execFileSync(process.execPath, ['page.mjs'], { cwd: root, encoding: 'utf8' });
+		expect(JSON.parse(output.trim().split('\n').at(-1)!)).toEqual([
+			2,
+			'1T 7 1innerdeep ',
+			1,
+			'2T 8 1innerdeep ',
+			'3T',
+			'4T 7 1innerdeep ',
+			'1T 7 1innerdeep ',
+		]);
+	}, 30_000);
 });
 
 it('waits for a hidden fallback, and reports options the browser rejects', async () => {

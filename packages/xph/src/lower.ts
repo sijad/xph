@@ -21,7 +21,7 @@ import { expressionLength, jsxName, knownExpressionLength, type ServerBlock } fr
 import type { Assets } from './styles.js';
 import type { CompileContext } from './context.js';
 import type { IR } from './types.js';
-import type { Island } from './islands.js';
+import { slotProp, type Island } from './islands.js';
 import { literalValue } from './literal.js';
 import type { RT } from './value-types.js';
 import { publicData, revivalOf, type PublicData } from './public-data.js';
@@ -514,7 +514,7 @@ export abstract class Lowering {
 
 	/**
 	 * An island: an `<xph-island>` element holding what its browser script needs, with the
-	 * fallback inside. `publicClientData` is all of the component's data that leaves the server.
+	 * fallback and slots inside. `publicClientData` is all of the component's data that leaves the server.
 	 */
 	private islandElement<T>(
 		n: ElementInput<T>,
@@ -528,6 +528,7 @@ export abstract class Lowering {
 			{ name: 'style', code: this.constantCode('display:contents') },
 		];
 		let directive: string | undefined;
+		let data: ts.Expression | undefined;
 		for (const a of n.attributes) {
 			const range = { start: a.start, end: a.end };
 			if (a.kind === 'spread') {
@@ -536,8 +537,10 @@ export abstract class Lowering {
 			}
 			if (a.name === 'publicClientData') {
 				if (a.kind !== 'expression') report('publicClientData requires an object.', a.at);
-				else
-					attributes.push(...this.publicData(a.expression).map((data) => ({ ...data, ...range })));
+				else {
+					data = a.expression;
+					attributes.push(...this.publicData(data).map((part) => ({ ...part, ...range })));
+				}
 				continue;
 			}
 			if (a.name === 'slot' && a.kind === 'static' && typeof a.value === 'string' && a.value) {
@@ -595,22 +598,68 @@ export abstract class Lowering {
 					...range,
 				});
 		}
-		const children: IR[] = [];
-		for (const child of n.children()) {
-			if (child.kind === 'text' && (!child.value.trim() || child.value.startsWith('<!--')))
-				continue;
-			const slot =
-				child.kind === 'element' ? child.attributes.find((a) => a.name === 'slot') : undefined;
-			if (child.kind === 'element' && slot?.code === this.literal('fallback'))
-				children.push({ ...child, attributes: child.attributes.filter((a) => a !== slot) });
-			else {
-				report('An island can only contain a fallback, marked with slot="fallback".', n.at);
-				break;
-			}
-		}
+		const children = this.islandChildren(n, island, data, report);
 		const islands = (this.ctx.result.islands ??= []);
 		if (!islands.some((other) => other.name === island.name)) islands.push(island);
 		return { kind: 'element', name: 'xph-island', attributes, children, ...n.location };
+	}
+
+	/**
+	 * What an island contains: its fallback, and each slot in a `<template>`, which keeps the
+	 * browser from showing or running it until the component places it.
+	 */
+	private islandChildren<T>(
+		n: ElementInput<T>,
+		island: Island,
+		data: ts.Expression | undefined,
+		report: (message: string, at: T) => void,
+	): IR[] {
+		const { checker, staticValues, file } = this.expressions;
+		const fallback: IR[] = [];
+		const slots = new Map<string, IR[]>();
+		for (const child of n.children()) {
+			let name = 'default';
+			let content = [child];
+			if (child.kind === 'element') {
+				const slot = child.attributes.find((a) => a.name === 'slot');
+				if (slot) name = String(staticValues.get(slot.code)?.value ?? name);
+				content =
+					child.fragment && child.html === undefined
+						? child.children
+						: [{ ...child, attributes: child.attributes.filter((a) => a !== slot) }];
+			}
+			if (name === 'fallback') fallback.push(...content);
+			else slots.set(name, [...(slots.get(name) ?? []), ...content]);
+		}
+		// What is between the other slots.
+		const isBlank = (node: IR) =>
+			node.kind === 'text' && (!node.value.trim() || node.value.startsWith('<!--'));
+		if (slots.get('default')?.every(isBlank)) slots.delete('default');
+		const required = file.statements.find(
+			(statement): statement is ts.TypeAliasDeclaration =>
+				ts.isTypeAliasDeclaration(statement) && statement.name.text === island.requiredSlots,
+		);
+		if (required) {
+			const given = new Set([
+				...[...slots.keys()].map(slotProp),
+				...(data ? checker.getTypeAtLocation(data).getProperties() : []).map(({ name }) => name),
+			]);
+			for (const type of ts.members(checker.getTypeAtLocation(required.name)))
+				if (type.isStringLiteralType() && !given.has(type.value))
+					report(`${n.name} needs \`${type.value}\`, as a slot or in publicClientData.`, n.at);
+		}
+		return [
+			...fallback,
+			...[...slots].map(([name, children]): IR => ({
+				kind: 'element',
+				name: 'template',
+				attributes: [
+					{ name: 'data-xph-slot', code: this.constantCode(name === 'default' ? '' : name) },
+				],
+				children,
+				...n.location,
+			})),
+		];
 	}
 
 	/** The JSON text of an island's data, holding only what its type declares, and what it lost. */
