@@ -1,3 +1,5 @@
+// Compares xph with other engines. Usage: node benchmarks/run.mjs [--memory]
+// --memory measures the memory that they use instead of their times.
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { access, mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
@@ -10,8 +12,11 @@ import { build as bundle } from 'rolldown';
 import { build as buildXph } from '../packages/xph/dist/index.js';
 import { phpLiteral } from '../packages/xph/dist/contracts.js';
 import { compiler } from './compilers.mjs';
-import { directory as astroRoot, installTools } from './cloudflare-shared.mjs';
+import { directory as astroRoot, installTools, run as runTool } from './cloudflare-shared.mjs';
+import { measureMemory } from './memory.mjs';
+import { memoryTables, timeTables, writeReadme } from './readme.mjs';
 
+const memoryOnly = process.argv.includes('--memory');
 const root = fileURLToPath(new URL('.', import.meta.url));
 await access(join(root, 'vendor/autoload.php')).catch(() => {
 	throw new Error('Install Blade and Twig first: composer install --working-dir=benchmarks');
@@ -23,6 +28,12 @@ const inertiaVersion = await version('../node_modules/@inertiajs/react/package.j
 // Astro is the one that the Cloudflare benchmark installs.
 await installTools();
 const astroVersion = await version('./cloudflare/node_modules/astro/package.json');
+// Next.js has a package.json of its own too.
+const nextRoot = join(root, 'next');
+await access(join(nextRoot, 'node_modules')).catch(() =>
+	runTool('npm', ['ci', '--no-audit', '--no-fund'], nextRoot),
+);
+const nextVersion = await version('./next/node_modules/next/package.json');
 const reactVersion = await version('../node_modules/react/package.json');
 const kitaVersion = await version('../node_modules/@kitajs/html/package.json');
 const iterations = Number(process.env.BENCH_ITERATIONS ?? 100);
@@ -157,11 +168,6 @@ const freePort = () =>
 	});
 const run = promisify(execFile);
 const directory = await mkdtemp(join(tmpdir(), 'xph-template-bench-'));
-const median = (values) => {
-	const sorted = [...values].sort((a, b) => a - b);
-	const middle = Math.floor(sorted.length / 2);
-	return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
-};
 try {
 	const fixturesFile = join(directory, 'fixtures.json');
 	await writeFile(fixturesFile, JSON.stringify(fixtures));
@@ -239,6 +245,30 @@ export const render = (name, props) =>
 const pages = { ${fixtures.map((f, i) => `${JSON.stringify(f.name)}: Page${i}`).join(', ')} };
 export const render = (name, props) => pages[name](props);`,
 	);
+	// Next.js: an App Router app with a route for each fixture, rendered on every request.
+	for (const fixture of fixtures) {
+		const route = join(nextRoot, 'app', fixture.name);
+		await mkdir(route, { recursive: true });
+		await writeFile(join(route, 'view.jsx'), fixture.react);
+		await writeFile(join(route, 'data.json'), JSON.stringify(fixture.data));
+		await writeFile(
+			join(route, 'page.jsx'),
+			`import View from './view.jsx';
+import data from './data.json';
+export const dynamic = 'force-dynamic';
+export default function Page() { return <View {...data} />; }`,
+		);
+	}
+	const buildNext = () =>
+		runTool(
+			process.execPath,
+			[join(nextRoot, 'node_modules/next/dist/bin/next'), 'build'],
+			nextRoot,
+			{
+				NODE_ENV: 'production',
+				NEXT_TELEMETRY_DISABLED: '1',
+			},
+		);
 	const bundlePages = (input, file, importSource = 'react') =>
 		bundle({
 			input,
@@ -307,22 +337,12 @@ export const render = (name, props) => pages[name](props);`,
 		bundlePages(reactEntry, reactFile),
 		bundlePages(astroEntry, astroFile),
 		bundlePages(kitaEntry, kitaFile, '@kitajs/html'),
+		buildNext(),
 	]);
-	const compilation = {};
-	for (const engine of ['php', 'rust', 'go', 'js', 'jsx', 'astro', 'kita'])
-		compilation[engine] = timed(process.execPath, [
-			join(root, 'compile.mjs'),
-			engine,
-			fixturesFile,
-			warmup,
-			iterations,
-			samples,
-			sampleMs,
-		]);
 	// Inertia's rendering is timed from PHP, Rust and Go, each posting pages to the SSR server as
 	// Laravel, Laravel for Rust and Laravel Go do. Each gets a new server, so that none finds it
 	// warmed up by another.
-	const withSSR = async (run) => {
+	const withSSR = async (run, memoryFile) => {
 		const port = await freePort();
 		const url = `http://127.0.0.1:${port}`;
 		const server = spawn(
@@ -330,7 +350,15 @@ export const render = (name, props) => pages[name](props);`,
 			[
 				'--input-type=module',
 				'-e',
-				`const ssr = await import(${JSON.stringify(pathToFileURL(ssrFile).href)}); ssr.createServer(ssr.render, { port: ${port}, host: '127.0.0.1' });`,
+				`const ssr = await import(${JSON.stringify(pathToFileURL(ssrFile).href)}); ssr.createServer(ssr.render, { port: ${port}, host: '127.0.0.1' });${
+					memoryFile
+						? `
+process.on('SIGTERM', () => {
+	process.getBuiltinModule('fs').writeFileSync(${JSON.stringify(memoryFile)}, String(process.resourceUsage().maxRSS * 1024));
+	process.exit();
+});`
+						: ''
+				}`,
 			],
 			{ stdio: 'ignore' },
 		);
@@ -340,53 +368,20 @@ export const render = (name, props) => pages[name](props);`,
 				if (attempt === 100) throw new Error('The Inertia SSR server did not start');
 				await new Promise((done) => setTimeout(done, 50));
 			}
-			return run(url);
+			return await run(url);
 		} finally {
+			const exited = new Promise((done) => server.once('exit', done));
 			server.kill();
+			await exited;
 		}
 	};
-	/** Runs a benchmark program once for each engine. */
-	const renderEach = async (engines, command, args = []) => {
-		const results = {};
-		for (const engine of engines) {
-			const run = (url) =>
-				timed(command, [
-					...args,
-					engine,
-					fixturesFile,
-					url,
-					warmup,
-					iterations,
-					samples,
-					renders,
-					sampleMs,
-				]);
-			results[engine] = engine === 'inertia' ? await withSSR(run) : run('-');
-		}
-		return results;
-	};
-	const rust = await renderEach(
-		['xph', 'minijinja', 'inertia'],
-		join(rustCrate, 'target', 'release', 'xph-bench'),
-	);
-	const goResults = await renderEach(['xph', 'template', 'inertia'], goBinary);
-	const js = {};
-	for (const [engine, path] of [
+	const jsEngines = [
 		['xph', join(directory, 'js-views')],
 		['react', reactFile],
+		['next', join(nextRoot, 'render.mjs')],
 		['astro', astroFile],
 		['kita', kitaFile],
-	])
-		js[engine] = timed(process.execPath, [
-			join(root, 'js.mjs'),
-			engine,
-			path,
-			fixturesFile,
-			warmup,
-			samples,
-			renders,
-			sampleMs,
-		]);
+	];
 	const lock = await readFile(join(rustCrate, 'Cargo.lock'), 'utf8');
 	const crateVersion = (crate) =>
 		lock.match(new RegExp(`name = "${crate}"\\nversion = "([^"]+)"`))?.[1];
@@ -402,234 +397,199 @@ export const render = (name, props) => pages[name](props);`,
 			}) +
 			';\n',
 	);
-	const php = await renderEach(['xph', 'blade', 'twig', 'inertia'], process.env.PHP ?? 'php', [
+	const phpCommand = process.env.PHP ?? 'php';
+	const phpArgs = [
 		'-d',
 		'opcache.enable_cli=1',
 		'-d',
 		'opcache.file_update_protection=0',
 		join(root, 'run.php'),
 		directory,
-	]);
-	const results = {
-		environment: {
-			node: process.version,
-			xph: xphVersion,
-			inertia: inertiaVersion,
-			react: reactVersion,
-			astro: astroVersion,
-			kita: kitaVersion,
-			rustc: execFileSync('rustc', ['--version'], { encoding: 'utf8' }).split(' ')[1],
-			minijinja: crateVersion('minijinja'),
-			inertiaRust: crateVersion('inertia-laravel-rust'),
-			go: execFileSync(go, ['env', 'GOVERSION'], { encoding: 'utf8' }).trim().replace(/^go/, ''),
-			laravelGo,
-			cpu: cpus()[0]?.model,
-			...php.blade.environment,
-		},
-		settings: {
-			iterations,
-			samples,
-			renders,
-			warmupMs: warmup,
-			sampleMs,
-			debug: false,
-			phpCheck: false,
-		},
-		fixtures: fixtures.map((f) => ({
-			name: f.name,
-			bytes: Buffer.byteLength(php.blade.results[f.name].html),
-			compile: {
-				xph: compilation.php[f.name],
-				blade: php.blade.results[f.name].compile,
-				twig: php.twig.results[f.name].compile,
-				inertia: compilation.jsx[f.name],
-				'xph-rust': compilation.rust[f.name],
-				minijinja: rust.minijinja[f.name].compile,
-				'xph-go': compilation.go[f.name],
-				'go-template': goResults.template[f.name].compile,
-				'xph-js': compilation.js[f.name],
-				react: compilation.jsx[f.name],
-				astro: compilation.astro[f.name],
-				kita: compilation.kita[f.name],
-			},
-			render: {
-				xph: php.xph.results[f.name].render,
-				blade: php.blade.results[f.name].render,
-				twig: php.twig.results[f.name].render,
-				inertia: php.inertia.results[f.name].render,
-				'xph-rust': rust.xph[f.name].render,
-				minijinja: rust.minijinja[f.name].render,
-				'inertia-rust': rust.inertia[f.name].render,
-				'xph-go': goResults.xph[f.name].render,
-				'go-template': goResults.template[f.name].render,
-				'inertia-go': goResults.inertia[f.name].render,
-				'xph-js': js.xph[f.name].render,
-				react: js.react[f.name].render,
-				astro: js.astro[f.name].render,
-				kita: js.kita[f.name].render,
-			},
-		})),
-	};
-	for (const f of fixtures) {
-		const expected = php.blade.results[f.name].html;
-		const outputs = {
-			xph: php.xph.results[f.name].html,
-			twig: php.twig.results[f.name].html,
-			inertia: php.inertia.results[f.name].html,
-			'xph-rust': rust.xph[f.name].html.trim(),
-			minijinja: rust.minijinja[f.name].html.trim(),
-			'inertia-rust': rust.inertia[f.name].html.replaceAll('&#x27;', '&#039;'),
-			'xph-go': goResults.xph[f.name].html.trim(),
-			// html/template writes numeric entities for quotes.
-			'go-template': goResults.template[f.name].html
-				.replaceAll('&#39;', '&#039;')
-				.replaceAll('&#34;', '&quot;'),
-			'inertia-go': goResults.inertia[f.name].html.replaceAll('&#x27;', '&#039;'),
-			'xph-js': js.xph[f.name].html.trim(),
-			react: js.react[f.name].html.replaceAll('&#x27;', '&#039;'),
-		};
-		for (const [engine, actual] of Object.entries(outputs))
-			if (actual !== expected)
-				throw new Error(
-					`Output mismatch: ${f.name} (${engine})\nBlade: ${expected}\nActual: ${actual}`,
-				);
-		// Astro leaves < and > in attributes as they are, which is valid HTML.
-		const brackets = (html) => html.replaceAll('&lt;', '<').replaceAll('&gt;', '>');
-		const astro = js.astro[f.name].html
-			.trim()
-			.replaceAll('&#39;', '&#039;')
-			.replaceAll('&#34;', '&quot;');
-		if (brackets(astro) !== brackets(expected))
-			throw new Error(`Output mismatch: ${f.name} (astro)\nBlade: ${expected}\nActual: ${astro}`);
-		// Kita leaves > as it is, and escapes only quotes in attributes, which is valid HTML.
-		const expectedKita = expected
-			.replaceAll('&gt;', '>')
-			.replace(/="[^"]*"/g, (value) => value.replaceAll('&lt;', '<').replaceAll('&amp;', '&'));
-		const kita = js.kita[f.name].html.replaceAll('&#39;', '&#039;').replaceAll('&#34;', '&quot;');
-		if (kita !== expectedKita)
-			throw new Error(
-				`Output mismatch: ${f.name} (kita)\nExpected: ${expectedKita}\nActual: ${kita}`,
-			);
-	}
-	console.log(JSON.stringify(results.environment));
-	console.log(
-		`Median microseconds/op; ${samples} samples of up to ${iterations} compiles or ${renders} renders, and ${sampleMs} ms. Lower is better.`,
-	);
-	const stacks = [
-		{
-			title: 'PHP',
-			engines: [
-				['xph', 'xph'],
-				['Blade', 'blade'],
-				['Twig', 'twig'],
-				['Inertia', 'inertia'],
-			],
-		},
-		{
-			title: 'Rust',
-			engines: [
-				['xph', 'xph-rust'],
-				['MiniJinja', 'minijinja'],
-				['Inertia', 'inertia-rust'],
-			],
-		},
-		{
-			title: 'Go',
-			engines: [
-				['xph', 'xph-go'],
-				['html/template', 'go-template'],
-				['Inertia', 'inertia-go'],
-			],
-		},
-		{
-			title: 'JavaScript',
-			engines: [
-				['xph', 'xph-js'],
-				['React', 'react'],
-				['Astro', 'astro'],
-				['Kita', 'kita'],
-			],
-		},
 	];
-	const table = (stage, engines) => {
-		engines = engines.filter(([, key]) => results.fixtures[0][stage][key]);
-		return [
-			`| Fixture | ${engines.map(([label]) => label).join(' | ')} | Fastest | Less time than others |`,
-			`| --- | ${engines.map(() => '---:').join(' | ')} | --- | --- |`,
-			...results.fixtures.map((fixture) => {
-				const timings = engines.map(([engine, key]) => ({
-					engine,
-					time: median(fixture[stage][key]),
-				}));
-				const fastest = timings.reduce((best, timing) => (timing.time < best.time ? timing : best));
-				const savings = timings
-					.filter((timing) => timing !== fastest)
-					.map(
-						(timing) =>
-							`${(timing.time === 0 ? 0 : (1 - fastest.time / timing.time) * 100).toFixed(2)}% vs ${timing.engine}`,
-					)
-					.join('; ');
-				return `| ${[fixture.name, ...timings.map((timing) => timing.time.toFixed(2)), fastest.engine, savings].join(' | ')} |`;
-			}),
-		].join('\n');
-	};
-	const tables = ['compile', 'render']
-		.map((stage) =>
-			[
-				`## ${stage === 'compile' ? 'Compilation' : 'Rendering'}`,
-				...stacks.flatMap(({ title, engines }) => [`### ${title}`, table(stage, engines)]),
-			].join('\n\n'),
-		)
-		.join('\n\n');
-	console.log(tables);
-	const output = resolve(process.env.BENCH_OUTPUT ?? join(root, 'results.json'));
-	const environment = results.environment;
-	const readme = `# xph vs Blade, Twig, MiniJinja, html/template, Inertia, React, Astro and Kita
-
-Median microseconds per operation; lower is better. Percentages show the fastest engine’s reduction in time relative to each other engine.
-
-${tables}
-
-${environment.cpu} · PHP ${environment.php} · Node ${environment.node} · Rust ${environment.rustc} · Blade ${environment.blade} · Twig ${environment.twig} · MiniJinja ${environment.minijinja} · Inertia ${environment.inertia} (React ${environment.react}) · Astro ${environment.astro} · Kita ${environment.kita} · inertia-laravel-rust ${environment.inertiaRust} · Go ${environment.go} · Laravel Go ${environment.laravelGo}.
-
-[Raw results](<${relative(root, output).split('\\').join('/')}>)
-
-Every engine and compiler is timed in its own process, after ${warmup} ms of warming up, so that none affects another. Compilation includes xph's TypeScript checks; rendering uses warm caches and OPcache with debug instrumentation disabled.
-
-Inertia uses the React adapter with server-side rendering, through Inertia's Node SSR server with React's production build. Its compilation is oxc's JSX transform, without type checks. Its PHP rendering is what \`inertia-laravel\`'s HTTP gateway does for each request: it posts the page JSON to the SSR server over localhost and renders a Blade root view around the result. It uses PHP's curl with a kept-alive connection, which costs less than Laravel's HTTP client, so the timing favors Inertia slightly.
-
-The Rust tables are for [Laravel for Rust](https://github.com/laravel/laravel-rust):
-
-- xph uses the Rust target, rendering typed props in a release build. Its compilation is xph's code generation with TypeScript checks; \`rustc\` compiles the generated modules once per build and is not included.
-- MiniJinja is Laravel for Rust's default HTML view engine, configured as Laravel configures it: HTML auto-escaping with Laravel's escaper and formatter, and semi-strict undefined values. Templates are compiled once and rendered with a prepared context.
-- Inertia is \`inertia-laravel-rust\`, the adapter Laravel for Rust uses, with server-side rendering: each render builds the page, posts it to Inertia's Node SSR server for the same React pages over localhost HTTP, and renders the default root view around the result. It has no compilation step of its own.
-
-The Go tables are for Laravel Go:
-
-- xph uses the Go target, rendering typed props. Its compilation is xph's code generation with TypeScript checks; the Go compiler builds the generated package once per build and is not included.
-- html/template is the engine behind Laravel Go's views, rendering the same typed props; Laravel Go's template helpers are not used. Its compilation is parsing the template; escaping is analyzed once, on the first render.
-- Inertia is Laravel Go's \`go.laravel.com/inertia\`, the default for its starter's pages, with server-side rendering turned on (\`INERTIA_SSR=true\`). Each render is a request through a Laravel Go application whose only middleware is Inertia's: it builds the page, posts it to Inertia's Node SSR server for the same React pages over localhost HTTP, and renders an \`html/template\` root view around the result. It has no compilation step of its own.
-
-The JavaScript tables compare rendering inside Node.js, without HTTP. Each render includes encoding the HTML as UTF-8, as sending it would:
-
-- xph uses the JavaScript target. Rendering is asynchronous, so each render includes awaiting its promise. Its compilation is xph's code generation with TypeScript checks.
-- React is \`renderToString\` with React's production build, rendering the same pages as Inertia. Its compilation is oxc's JSX transform, without type checks.
-- Astro is \`renderToString\` of Astro's own render API, \`@astrojs/runtime/render\`, which passes the HTML through a \`Response\`; that matters mostly for the small pages. Its compilation is Astro's compiler, without type checks. [Whole Astro sites are compared on Cloudflare Workers](CLOUDFLARE.md).
-- Kita is [Kita Html](https://github.com/kitajs/html), whose JSX returns strings. It escapes text only in elements marked \`safe\`, so the templates mark every element with dynamic text. Its compilation is oxc's JSX transform, without type checks or Kita's check for missing \`safe\` attributes.
-
-Every engine's output is checked against Blade's before timing.
-
-[xph and Astro on Cloudflare Workers](CLOUDFLARE.md) (run with \`pnpm bench:cloudflare\`).
-
-[Cold startup, project builds, component/slot rendering, and runtime lookup comparisons](PROJECT.md) (run with \`pnpm bench:project\`).
-`;
+	const rustBinary = join(rustCrate, 'target', 'release', 'xph-bench');
 	const formatting = { useTabs: true, printWidth: 100 };
-	await writeFile(output, await format(JSON.stringify(results), { ...formatting, parser: 'json' }));
-	if (!process.env.BENCH_OUTPUT)
+	const write = async (name, results) => {
 		await writeFile(
-			join(root, 'README.md'),
-			await format(readme, { ...formatting, parser: 'markdown' }),
+			resolve(process.env.BENCH_OUTPUT ?? join(root, name)),
+			await format(JSON.stringify(results), { ...formatting, parser: 'json' }),
 		);
+		if (!process.env.BENCH_OUTPUT) await writeReadme();
+	};
+	const environment = (php) => ({
+		node: process.version,
+		xph: xphVersion,
+		inertia: inertiaVersion,
+		react: reactVersion,
+		next: nextVersion,
+		astro: astroVersion,
+		kita: kitaVersion,
+		rustc: execFileSync('rustc', ['--version'], { encoding: 'utf8' }).split(' ')[1],
+		minijinja: crateVersion('minijinja'),
+		inertiaRust: crateVersion('inertia-laravel-rust'),
+		go: execFileSync(go, ['env', 'GOVERSION'], { encoding: 'utf8' }).trim().replace(/^go/, ''),
+		laravelGo,
+		cpu: cpus()[0]?.model,
+		...php,
+	});
+	if (memoryOnly) {
+		const results = await measureMemory({
+			directory,
+			fixtures,
+			withSSR,
+			php: [phpCommand, phpArgs],
+			rust: [rustBinary, []],
+			go: [goBinary, []],
+			js: jsEngines,
+		});
+		results.environment = environment(results.environment);
+		console.log(memoryTables(results));
+		await write('memory-results.json', results);
+	} else {
+		const compilation = {};
+		for (const engine of ['php', 'rust', 'go', 'js', 'jsx', 'astro', 'kita'])
+			compilation[engine] = timed(process.execPath, [
+				join(root, 'compile.mjs'),
+				engine,
+				fixturesFile,
+				warmup,
+				iterations,
+				samples,
+				sampleMs,
+			]);
+		/** Runs a benchmark program once for each engine. */
+		const renderEach = async (engines, command, args = []) => {
+			const results = {};
+			for (const engine of engines) {
+				const run = (url) =>
+					timed(command, [
+						...args,
+						engine,
+						fixturesFile,
+						url,
+						warmup,
+						iterations,
+						samples,
+						renders,
+						sampleMs,
+					]);
+				results[engine] = engine === 'inertia' ? await withSSR(run) : run('-');
+			}
+			return results;
+		};
+		const rust = await renderEach(['xph', 'minijinja', 'inertia'], rustBinary);
+		const goResults = await renderEach(['xph', 'template', 'inertia'], goBinary);
+		const js = {};
+		for (const [engine, path] of jsEngines)
+			js[engine] = timed(process.execPath, [
+				join(root, 'js.mjs'),
+				engine,
+				path,
+				fixturesFile,
+				warmup,
+				samples,
+				renders,
+				sampleMs,
+			]);
+		const php = await renderEach(['xph', 'blade', 'twig', 'inertia'], phpCommand, phpArgs);
+		const results = {
+			environment: environment(php.blade.environment),
+			settings: {
+				iterations,
+				samples,
+				renders,
+				warmupMs: warmup,
+				sampleMs,
+				debug: false,
+				phpCheck: false,
+			},
+			fixtures: fixtures.map((f) => ({
+				name: f.name,
+				bytes: Buffer.byteLength(php.blade.results[f.name].html),
+				compile: {
+					xph: compilation.php[f.name],
+					blade: php.blade.results[f.name].compile,
+					twig: php.twig.results[f.name].compile,
+					inertia: compilation.jsx[f.name],
+					'xph-rust': compilation.rust[f.name],
+					minijinja: rust.minijinja[f.name].compile,
+					'xph-go': compilation.go[f.name],
+					'go-template': goResults.template[f.name].compile,
+					'xph-js': compilation.js[f.name],
+					react: compilation.jsx[f.name],
+					astro: compilation.astro[f.name],
+					kita: compilation.kita[f.name],
+				},
+				render: {
+					xph: php.xph.results[f.name].render,
+					blade: php.blade.results[f.name].render,
+					twig: php.twig.results[f.name].render,
+					inertia: php.inertia.results[f.name].render,
+					'xph-rust': rust.xph[f.name].render,
+					minijinja: rust.minijinja[f.name].render,
+					'inertia-rust': rust.inertia[f.name].render,
+					'xph-go': goResults.xph[f.name].render,
+					'go-template': goResults.template[f.name].render,
+					'inertia-go': goResults.inertia[f.name].render,
+					'xph-js': js.xph[f.name].render,
+					react: js.react[f.name].render,
+					next: js.next[f.name].render,
+					astro: js.astro[f.name].render,
+					kita: js.kita[f.name].render,
+				},
+			})),
+		};
+		for (const f of fixtures) {
+			const expected = php.blade.results[f.name].html;
+			const outputs = {
+				xph: php.xph.results[f.name].html,
+				twig: php.twig.results[f.name].html,
+				inertia: php.inertia.results[f.name].html,
+				'xph-rust': rust.xph[f.name].html.trim(),
+				minijinja: rust.minijinja[f.name].html.trim(),
+				'inertia-rust': rust.inertia[f.name].html.replaceAll('&#x27;', '&#039;'),
+				'xph-go': goResults.xph[f.name].html.trim(),
+				// html/template writes numeric entities for quotes.
+				'go-template': goResults.template[f.name].html
+					.replaceAll('&#39;', '&#039;')
+					.replaceAll('&#34;', '&quot;'),
+				'inertia-go': goResults.inertia[f.name].html.replaceAll('&#x27;', '&#039;'),
+				'xph-js': js.xph[f.name].html.trim(),
+				react: js.react[f.name].html.replaceAll('&#x27;', '&#039;'),
+				// Next.js renders a whole document, with scripts and markers around the page.
+				next: js.next[f.name].html
+					.match(/<(main|article|ul)>.*?<\/\1>(?=<!--|<script)/s)?.[0]
+					.replaceAll('&#x27;', '&#039;'),
+			};
+			for (const [engine, actual] of Object.entries(outputs))
+				if (actual !== expected)
+					throw new Error(
+						`Output mismatch: ${f.name} (${engine})\nBlade: ${expected}\nActual: ${actual}`,
+					);
+			// Astro leaves < and > in attributes as they are, which is valid HTML.
+			const brackets = (html) => html.replaceAll('&lt;', '<').replaceAll('&gt;', '>');
+			const astro = js.astro[f.name].html
+				.trim()
+				.replaceAll('&#39;', '&#039;')
+				.replaceAll('&#34;', '&quot;');
+			if (brackets(astro) !== brackets(expected))
+				throw new Error(`Output mismatch: ${f.name} (astro)\nBlade: ${expected}\nActual: ${astro}`);
+			// Kita leaves > as it is, and escapes only quotes in attributes, which is valid HTML.
+			const expectedKita = expected
+				.replaceAll('&gt;', '>')
+				.replace(/="[^"]*"/g, (value) => value.replaceAll('&lt;', '<').replaceAll('&amp;', '&'));
+			const kita = js.kita[f.name].html.replaceAll('&#39;', '&#039;').replaceAll('&#34;', '&quot;');
+			if (kita !== expectedKita)
+				throw new Error(
+					`Output mismatch: ${f.name} (kita)\nExpected: ${expectedKita}\nActual: ${kita}`,
+				);
+		}
+		console.log(JSON.stringify(results.environment));
+		console.log(
+			`Median microseconds/op; ${samples} samples of up to ${iterations} compiles or ${renders} renders, and ${sampleMs} ms. Lower is better.`,
+		);
+		console.log(timeTables(results));
+		await write('results.json', results);
+	}
 } finally {
 	await rm(directory, { recursive: true, force: true });
 }

@@ -2,9 +2,6 @@
 
 declare(strict_types=1);
 
-require __DIR__ . '/vendor/autoload.php';
-require __DIR__ . '/../packages/xph/runtime/runtime.php';
-
 use Illuminate\Container\Container;
 use Illuminate\Events\Dispatcher;
 use Illuminate\Filesystem\Filesystem;
@@ -17,34 +14,47 @@ use Twig\Environment;
 use Twig\Loader\FilesystemLoader;
 use Twig\Source;
 
-// One engine per process: run.mjs runs this once for each.
+// One engine per process, which loads only that engine: run.mjs runs this once for each.
 [$script, $directory, $engine, $fixturesFile, $ssr, $warmup, $iterations, $samples, $renders, $sampleMs] = $argv;
-$files = new Filesystem();
-$compiler = new BladeCompiler($files, $directory . '/cache');
-$files->ensureDirectoryExists($directory . '/cache');
-$resolver = new EngineResolver();
-$resolver->register('blade', fn() => new CompilerEngine($compiler, $files));
-$container = new Container();
-$factory = new Factory($resolver, new FileViewFinder($files, [$directory]), new Dispatcher($container));
-$factory->setContainer($container);
-$factory->share('__env', $factory);
-$twig = new Environment(new FilesystemLoader($directory), [
-  'cache' => $directory . '/twig-cache',
-  'auto_reload' => false,
-  'autoescape' => 'html',
-]);
-\Xph\configure($directory, false);
+// Set to measure memory, which compiling would add to.
+$renderOnly = getenv('BENCH_RENDER_ONLY') === '1';
+if ($engine === 'xph') {
+  require __DIR__ . '/../packages/xph/runtime/runtime.php';
+  \Xph\configure($directory, false);
+} else {
+  require __DIR__ . '/vendor/autoload.php';
+}
+if ($engine === 'blade' || $engine === 'inertia') {
+  $files = new Filesystem();
+  $compiler = new BladeCompiler($files, $directory . '/cache');
+  $files->ensureDirectoryExists($directory . '/cache');
+  $resolver = new EngineResolver();
+  $resolver->register('blade', fn() => new CompilerEngine($compiler, $files));
+  $container = new Container();
+  $factory = new Factory($resolver, new FileViewFinder($files, [$directory]), new Dispatcher($container));
+  $factory->setContainer($container);
+  $factory->share('__env', $factory);
+}
+if ($engine === 'twig') {
+  $twig = new Environment(new FilesystemLoader($directory), [
+    'cache' => $directory . '/twig-cache',
+    'auto_reload' => false,
+    'autoescape' => 'html',
+  ]);
+}
 $fixtures = json_decode(file_get_contents($fixturesFile), true, 512, JSON_THROW_ON_ERROR);
 
-// Laravel's default root view, as inertia-laravel's @inertiaHead and @inertia directives render it.
-file_put_contents($directory . '/inertia-root.blade.php', '<!DOCTYPE html><html><head><meta charset="utf-8">{!! implode("\n", $ssr[\'head\']) !!}</head><body>{!! $ssr[\'body\'] !!}</body></html>');
-// One kept-alive connection to the SSR server, as an HTTP client reuses across requests.
-$http = curl_init($ssr . '/render');
-curl_setopt_array($http, [
-  CURLOPT_POST => true,
-  CURLOPT_RETURNTRANSFER => true,
-  CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Accept: application/json'],
-]);
+if ($engine === 'inertia') {
+  // Laravel's default root view, as inertia-laravel's @inertiaHead and @inertia directives render it.
+  file_put_contents($directory . '/inertia-root.blade.php', '<!DOCTYPE html><html><head><meta charset="utf-8">{!! implode("\n", $ssr[\'head\']) !!}</head><body>{!! $ssr[\'body\'] !!}</body></html>');
+  // One kept-alive connection to the SSR server, as an HTTP client reuses across requests.
+  $http = curl_init($ssr . '/render');
+  curl_setopt_array($http, [
+    CURLOPT_POST => true,
+    CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Accept: application/json'],
+  ]);
+}
 
 /** inertia-laravel's HttpGateway: post the page to the SSR server and render the root view. */
 function inertia(\CurlHandle $http, Factory $factory, string $name, array $data): string {
@@ -90,10 +100,9 @@ foreach ($fixtures as $fixture) {
     'twig' => fn() => $twig->render($name . '.html.twig', $data),
     'inertia' => fn() => inertia($http, $factory, $name, $data),
   };
-  $twigSource = new Source($fixture['twig'], $name . '.html.twig');
-  $compile = match ($engine) {
+  $compile = match ($renderOnly ? null : $engine) {
     'blade' => fn() => $compiler->compileString($fixture['blade']),
-    'twig' => fn() => $twig->compileSource($twigSource),
+    'twig' => fn() => $twig->compileSource(new Source($fixture['twig'], $name . '.html.twig')),
     default => null,
   };
   // xph may preserve one newline after its frontmatter; ignore only outer whitespace.
@@ -110,8 +119,10 @@ foreach ($fixtures as $fixture) {
 echo json_encode([
   'environment' => [
     'php' => PHP_VERSION,
-    'blade' => \Composer\InstalledVersions::getPrettyVersion('illuminate/view'),
-    'twig' => \Composer\InstalledVersions::getPrettyVersion('twig/twig'),
+    ...($engine === 'xph' ? [] : [
+      'blade' => \Composer\InstalledVersions::getPrettyVersion('illuminate/view'),
+      'twig' => \Composer\InstalledVersions::getPrettyVersion('twig/twig'),
+    ]),
     'os' => PHP_OS_FAMILY,
     'opcache.enable_cli' => ini_get('opcache.enable_cli'),
     'opcache.active' => function_exists('opcache_get_status') && opcache_get_status(false) !== false,

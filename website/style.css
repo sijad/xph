@@ -724,7 +724,8 @@ html .bench.shows-cloudflare [data-bench='cloudflare'] {
 }
 .bench-bar {
 	/* Leave room for the value label beside the longest bar. */
-	width: calc(var(--size) * 0.78);
+	flex-shrink: 0;
+	width: calc(var(--size) * 0.5);
 	min-width: 4px;
 	height: 28px;
 	border-radius: 0 7px 7px 0;
@@ -734,6 +735,11 @@ html .bench.shows-cloudflare [data-bench='cloudflare'] {
 	font-size: 15px;
 	white-space: nowrap;
 	font-variant-numeric: tabular-nums;
+}
+.bench-ratio {
+	margin-left: 4px;
+	font-size: 13px;
+	color: var(--muted);
 }
 .bench-xph :is(th, .bench-value) {
 	color: var(--ink);
@@ -1185,6 +1191,13 @@ html .bench.shows-cloudflare [data-bench='cloudflare'] {
 	}
 }
 @media (max-width: 720px) {
+	.bench-bar {
+		width: calc(var(--size) * 0.45);
+	}
+	.bench-ratio {
+		display: block;
+		margin-left: 0;
+	}
 	.step,
 	.integrations {
 		grid-template-columns: minmax(0, 1fr);

@@ -203,7 +203,12 @@ async fn main() {
                         .expect("a valid template");
                 };
                 let html = render();
-                let compile_times = sample(plan, iterations, compile);
+                // Set to measure memory, which compiling would add to.
+                let compile_times = if std::env::var_os("BENCH_RENDER_ONLY").is_some() {
+                    Vec::new()
+                } else {
+                    sample(plan, iterations, compile)
+                };
                 (
                     html,
                     compile_times,

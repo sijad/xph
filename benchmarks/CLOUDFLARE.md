@@ -57,33 +57,33 @@ Median microseconds; lower is better.
 
 | Page             | xph (Rust) | xph (JavaScript) | Astro |
 | ---------------- | ---------: | ---------------: | ----: |
-| static           |       36.0 |             31.1 |  88.3 |
-| dynamic          |       39.4 |             32.3 |  95.6 |
-| list-100         |       47.5 |             84.7 | 203.7 |
-| dashboard-nested |      164.1 |            379.3 | 825.2 |
+| static           |       38.5 |             32.5 |  86.5 |
+| dynamic          |       38.4 |             32.1 |  90.6 |
+| list-100         |       49.1 |             53.9 | 175.4 |
+| dashboard-nested |      152.3 |            235.8 | 771.9 |
 
-A Worker that only returns a constant string takes 27.5 µs, so that much of every number is workerd and HTTP.
+A Worker that only returns a constant string takes 25.8 µs, so that much of every number is workerd and HTTP.
 
 ### Requests per second
 
 | Page             | xph (Rust) | xph (JavaScript) |  Astro |
 | ---------------- | ---------: | ---------------: | -----: |
-| static           |     27,777 |           32,783 | 11,890 |
-| dynamic          |     25,408 |           31,111 | 11,292 |
-| list-100         |     21,046 |           11,802 |  5,499 |
-| dashboard-nested |      6,153 |            2,663 |  1,327 |
+| static           |     25,991 |           30,991 | 12,215 |
+| dynamic          |     26,056 |           31,538 | 11,910 |
+| list-100         |     20,385 |           18,741 |  6,056 |
+| dashboard-nested |      6,594 |            4,326 |  1,425 |
 
 ### The Worker
 
 | Worker                  | xph (Rust) | xph (JavaScript) |   Astro |
 | ----------------------- | ---------: | ---------------: | ------: |
-| Size                    |     304 KB |            24 KB |  510 KB |
-| Size, gzipped           |      97 KB |             7 KB |  144 KB |
-| Start to first response |    18.3 ms |          14.2 ms | 27.1 ms |
+| Size                    |     324 KB |            39 KB |  510 KB |
+| Size, gzipped           |     106 KB |            10 KB |  144 KB |
+| Start to first response |    17.1 ms |          13.7 ms | 25.5 ms |
 
-The Worker that only returns a string starts in 13.3 ms.
+The Worker that only returns a string starts in 12.3 ms.
 
-Apple M4 Pro · workerd 1.20261217.1 · Astro 7.5.3 · @astrojs/cloudflare 15.0.0 · Rust 1.100.1. [Raw results](cloudflare-results.json)
+Apple M4 Pro · workerd 1.20261223.1 · Astro 7.5.3 · @astrojs/cloudflare 15.0.0 · Rust 1.101.0. [Raw results](cloudflare-results.json)
 
 - CPU time is what the workerd process used, divided by the requests it answered: 3 samples of 1 s with 32 connections, one Worker at a time. A Worker's isolate runs on one thread, so requests per second follow from it.
 - The dashboard is about 48 KB of HTML.

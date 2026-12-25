@@ -1,5 +1,6 @@
-// Times the server rendering of one JavaScript engine: the JavaScript target, React, Astro or Kita.
-// Usage: node js.mjs <xph|react|astro|kita> <views directory or bundle> <fixtures.json> <warmup ms> <samples> <renders> <sample ms>
+// Times the server rendering of one JavaScript engine: the JavaScript target, React, Next.js, Astro
+// or Kita.
+// Usage: node js.mjs <xph|react|next|astro|kita> <views directory or bundle> <fixtures.json> <warmup ms> <samples> <renders> <sample ms>
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';

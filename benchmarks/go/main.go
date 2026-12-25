@@ -195,7 +195,10 @@ func main() {
 			parse := func() *template.Template {
 				return template.Must(template.New(f.Name).Parse(f.Template))
 			}
-			compile = func() { parse() }
+			// Set to measure memory, which compiling would add to.
+			if os.Getenv("BENCH_RENDER_ONLY") == "" {
+				compile = func() { parse() }
+			}
 			tmpl := parse()
 			var buffer bytes.Buffer
 			render = func() string {

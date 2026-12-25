@@ -12,8 +12,8 @@ importers:
         specifier: ^3.12.0
         version: 3.12.0(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@kitajs/html':
-        specifier: ^5.0.1
-        version: 5.0.1
+        specifier: ^5.0.3
+        version: 5.0.3
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
@@ -657,8 +657,8 @@ packages:
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
-  '@kitajs/html@5.0.1':
-    resolution: {integrity: sha512-DW/8LCW0CDiJZKXHAOBMyigcn7yWs8R5pCvsy0ZzqYrHCkR8xCBXTrYSjwsrWv6BxDimboi2nwR3C1ROVhvQFA==}
+  '@kitajs/html@5.0.3':
+    resolution: {integrity: sha512-j26TT3SZXL3jKTME5kdeZ27idPCS0GTzJNuDxP5XSjypkTKpXqFyLfnI09slGBs33ASs9XjBIEgA3JuqMaDlWA==}
     engines: {node: '>=20.13'}
 
   '@napi-rs/keyring-darwin-arm64@1.3.0':
@@ -3450,7 +3450,7 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.3
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@kitajs/html@5.0.1':
+  '@kitajs/html@5.0.3':
     dependencies:
       csstype: 3.2.4
 

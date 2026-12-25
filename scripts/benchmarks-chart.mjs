@@ -1,6 +1,6 @@
-// Renders the website's rendering benchmark chart from benchmarks/results.json.
-// The chart is static HTML: one panel per server language for the nested dashboard fixture,
-// the most realistic one, with bars drawn in CSS.
+// Renders the website's rendering benchmark charts from benchmarks/results.json.
+// They are static HTML: one panel per server language, with the times of the nested
+// dashboard fixture, the most realistic one, and bars drawn in CSS.
 
 const fixtureName = 'dashboard-nested';
 
@@ -35,8 +35,9 @@ const stacks = [
 		target: 'js',
 		engines: [
 			['xph', 'xph-js'],
-			['Astro', 'astro'],
 			['React SSR', 'react'],
+			['Next.js', 'next'],
+			['Astro', 'astro'],
 		],
 	},
 ];
@@ -58,6 +59,30 @@ export const formatTime = (us) => {
 };
 
 const formatRatio = (ratio) => `${ratio < 10 ? ratio.toFixed(1) : Math.round(ratio)}×`;
+
+// A bar of the chart, with its time and how it compares to xph's.
+const renderRow = ({ label, time, xph, comparison }, slowest) =>
+	`<tr${xph ? ' class="bench-xph"' : ''}><th scope="row">${escape(label)}</th><td><span class="bench-bar" style="--size:${((time / slowest) * 100).toFixed(2)}%"></span><span class="bench-value">${formatTime(time)}${comparison ? ` <span class="bench-ratio">${comparison}</span>` : ''}</span></td></tr>`;
+
+const compare = (time, xph, more, less) => {
+	const ratio = time >= xph ? time / xph : xph / time;
+	if (ratio < 1.05) return 'about the same';
+	return `${formatRatio(ratio)} ${time >= xph ? more : less}`;
+};
+
+// The rows of a chart, fastest first. The first one given is the xph row that others are compared to.
+const renderRows = (rows, more, less) => {
+	const slowest = Math.max(...rows.map((row) => row.time));
+	return rows
+		.toSorted((a, b) => a.time - b.time)
+		.map((row) =>
+			renderRow(
+				row.xph ? row : { ...row, comparison: compare(row.time, rows[0].time, more, less) },
+				slowest,
+			),
+		)
+		.join('');
+};
 
 // The headline speedups for the top of the page, largest first.
 export function renderSpeedups(results) {
@@ -86,32 +111,32 @@ export function renderBenchmarks(results, cloudflareResults) {
 		php: `PHP ${environment.php} · Blade ${environment.blade} · Twig ${environment.twig} · React ${environment.react}`,
 		rust: `Rust ${environment.rustc} · MiniJinja ${environment.minijinja} · inertia-laravel-rust ${environment.inertiaRust}`,
 		go: `Go ${environment.go} · Laravel Go ${environment.laravelGo}`,
-		js: `Node ${environment.node} · React ${environment.react} · Astro ${environment.astro}`,
+		js: `Node ${environment.node} · Next.js ${environment.next} · React ${environment.react} · Astro ${environment.astro}`,
+	};
+	const notes = {
+		js: ' Next.js’s time is its whole request handler: routing, the document and its hydration data.',
 	};
 	const panels = stacks.map(({ target, engines }) => {
 		const rows = engines
 			.filter(([, key]) => fixture.render[key])
-			.map(([label, key]) => ({ label, time: median(fixture.render[key]) }));
+			.map(([label, key], index) => ({
+				label,
+				time: median(fixture.render[key]),
+				xph: index === 0,
+			}));
 		const [xph, incumbent] = rows;
-		const slowest = Math.max(...rows.map((row) => row.time));
 		const ratio = incumbent.time / xph.time;
 		const headline =
 			ratio >= 1
 				? `<strong>${formatRatio(ratio)}</strong> faster than ${escape(incumbent.label)}`
 				: `<strong>${formatRatio(1 / ratio)}</strong> slower than ${escape(incumbent.label)}`;
-		const body = rows
-			.map(
-				(row, index) =>
-					`<tr${index === 0 ? ' class="bench-xph"' : ''}><th scope="row">${escape(row.label)}</th><td><span class="bench-bar" style="--size:${((row.time / slowest) * 100).toFixed(2)}%"></span><span class="bench-value">${formatTime(row.time)}</span></td></tr>`,
-			)
-			.join('');
 		return (
 			`<div class="bench-panel" data-bench="${target}">` +
 			`<p class="bench-headline">${headline} <span>rendering a nested dashboard</span></p>` +
 			`<table class="bench-chart"><caption class="sr-only">Median time to render a nested dashboard; lower is better.</caption>` +
 			`<thead class="sr-only"><tr><th scope="col">Engine</th><th scope="col">Median time</th></tr></thead>` +
-			`<tbody>${body}</tbody></table>` +
-			`<p class="bench-note">Median time per render, warm caches; lower is better. ${escape(environment.cpu)} · ${escape(versions[target])}. <a href="https://github.com/sijad/xph/tree/main/benchmarks">All templates, methodology and compile times ↗</a></p></div>`
+			`<tbody>${renderRows(rows, 'slower', 'faster')}</tbody></table>` +
+			`<p class="bench-note">Median time per render, warm caches; lower is better.${escape(notes[target] ?? '')} ${escape(environment.cpu)} · ${escape(versions[target])}. <a href="https://github.com/sijad/xph/tree/main/benchmarks">All templates, methodology and compile times ↗</a></p></div>`
 		);
 	});
 	return `<div class="bench">${panels.join('')}${renderCloudflarePanel(cloudflareResults)}</div>`;
@@ -127,24 +152,17 @@ function renderCloudflarePanel(results) {
 		['xph (JS)', 'xph-js'],
 		['Astro', 'astro'],
 	].map(([label, key]) => ({ label, xph: key !== 'astro', time: page[key].cpuP50 }));
-	const slowest = Math.max(...rows.map((row) => row.time));
 	const ratio = rows.at(-1).time / rows[0].time;
 	const headline =
 		ratio >= 1
 			? `<strong>${formatRatio(ratio)}</strong> less CPU than Astro`
 			: `<strong>${formatRatio(1 / ratio)}</strong> more CPU than Astro`;
-	const body = rows
-		.map(
-			(row) =>
-				`<tr${row.xph ? ' class="bench-xph"' : ''}><th scope="row">${escape(row.label)}</th><td><span class="bench-bar" style="--size:${((row.time / slowest) * 100).toFixed(2)}%"></span><span class="bench-value">${formatTime(row.time)}</span></td></tr>`,
-		)
-		.join('');
 	return (
 		`<div class="bench-panel" data-bench="cloudflare">` +
 		`<p class="bench-headline">${headline} <span>on a live Cloudflare Worker, with xph’s Rust target</span></p>` +
 		`<table class="bench-chart"><caption class="sr-only">Median CPU time per request on Cloudflare Workers; lower is better.</caption>` +
 		`<thead class="sr-only"><tr><th scope="col">Framework</th><th scope="col">Median CPU time</th></tr></thead>` +
-		`<tbody>${body}</tbody></table>` +
+		`<tbody>${renderRows(rows, 'more CPU', 'less CPU')}</tbody></table>` +
 		`<p class="bench-note">Median CPU time per request, as measured by Cloudflare on deployed Workers; lower is better. ${escape(environment.date)} · Astro ${escape(environment.astro)}. <a href="https://github.com/sijad/xph/blob/main/benchmarks/CLOUDFLARE.md">All pages, methodology and how to run it ↗</a></p></div>`
 	);
 }
