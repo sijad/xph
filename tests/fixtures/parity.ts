@@ -70,6 +70,24 @@ const names: Record<string, string> = { on: 'is-on', a: 'is-a b', color: 'color'
 <img src="data:image/png;base64,AAAA" alt="" />
 <style>div { color: blue; }</style>
 `,
+	'OptionalSpread.xph': `---
+import Panel from './Panel.xph';
+export interface Props {
+  attrs?: Record<string, string>;
+  extra?: { title?: string; id: string } | null;
+  either?: { id: string } | { title: string };
+  panel?: { kind?: 'info' | 'warn'; class?: string };
+}
+---
+<p {...props.attrs}>alone</p>
+<p {...props.extra}>struct</p>
+<p {...props.either}>union</p>
+<p id="a" {...props.attrs} {...props.extra} title="z">merged</p>
+<b {...props.extra} class:list={['x']}>classes</b>
+<Panel title="T" {...props.panel}>component</Panel>
+<i {...props.extra}>scoped</i>
+<style>i { color: red; }</style>
+`,
 	'Animated.xph': `---
 export interface Props { to: string; tag: string; extra: { values: string } }
 ---
@@ -390,6 +408,17 @@ export const cases: [string, Record<string, unknown>][] = [
 		},
 	],
 	['Slotted', { title: 'S<1>' }],
+	['OptionalSpread', {}],
+	['OptionalSpread', { extra: null }],
+	[
+		'OptionalSpread',
+		{
+			attrs: { 'data-x': '1', id: 'b' },
+			extra: { id: 'c', title: 't' },
+			either: { title: 'e' },
+			panel: { kind: 'info', class: 'k' },
+		},
+	],
 	[
 		'Sugar',
 		{ slug: 'a&b', n: 1.5, id: 1e21, title: 'T', items: ['x', 'y'], user: { name: 'U', age: 3 } },

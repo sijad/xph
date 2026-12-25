@@ -224,12 +224,16 @@ export abstract class Lowering {
 	protected abstract markupValue(
 		node: ts.JsxElement | ts.JsxSelfClosingElement | ts.JsxFragment,
 	): string;
-	/** A spread object's code, ordered like the target serializes declared properties. */
+	/**
+	 * A spread object's code, ordered like the target serializes declared properties. `type` leaves
+	 * out null and undefined; `nullish` says whether the value can be either.
+	 */
 	protected abstract orderedSpread(
 		node: ts.Expression,
 		type: ts.Type,
 		component: boolean,
 		code: string,
+		nullish: boolean,
 	): string;
 	/** A `class:list` value: strings, arrays, conditionals and class → condition objects. */
 	protected abstract classCode(node: ts.Expression): string;
@@ -879,7 +883,12 @@ export abstract class Lowering {
 	protected spread(node: ts.Expression, component: boolean): string {
 		const { expressions } = this;
 		const { checker } = expressions;
-		const type = checker.getTypeAtLocation(node);
+		const whole = checker.getTypeAtLocation(node);
+		// As in JSX, spreading null or undefined adds nothing.
+		const nullish = ts
+			.members(whole)
+			.some((t) => t.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined));
+		const type = nullish ? checker.getNonNullableType(whole) : whole;
 		for (const t of ts.members(type)) {
 			if (
 				!(t.flags & ts.TypeFlags.Object) ||
@@ -917,7 +926,7 @@ export abstract class Lowering {
 					);
 			}
 		}
-		return this.orderedSpread(node, type, component, expressions.emit(node));
+		return this.orderedSpread(node, type, component, expressions.emit(node), nullish);
 	}
 
 	protected scopeAttributes(attributes: Attribute[]) {
