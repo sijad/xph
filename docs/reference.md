@@ -255,8 +255,6 @@ export interface Props {
 </Format>
 ```
 
-To keep everything under one name, write `(format) => …` and call `format.price(1)`.
-
 ## Expressions & control flow
 
 ### Text & expressions
