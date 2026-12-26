@@ -337,8 +337,8 @@ export class RustExpressions extends TypedExpressions<Emitted, RustTypes> {
 				: `::xph::args(&(${args}))?`;
 		return `slots.render_to_string(&${this.string(name.code)}, ${list}).await?`;
 	}
-	protected serverCall(method: string, args: string[]) {
-		return `(server.${method})(${args.join(', ')})`;
+	protected serverCall(server: string, method: string, args: string[]) {
+		return `(${server}.${method})(${args.join(', ')})`;
 	}
 
 	protected staticBase(identifier: string) {

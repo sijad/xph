@@ -176,7 +176,7 @@ export function emitGo(
 		slotIndex = 0;
 
 	/** The struct literal of a child's props, or a merge of its attributes cast to them. */
-	function componentProps(n: Element, target: RT, type: string): string {
+	function componentProps(n: Pick<Element, 'attributes'>, target: RT, type: string): string {
 		const struct = structOf(target)!;
 		const generic = n.attributes.some((a) => a.name === undefined || a.name === 'class:list');
 		if (generic)
@@ -327,6 +327,27 @@ export function emitGo(
 				case 'statement':
 					line(code(n.code));
 					break;
+				case 'shared': {
+					const token = componentToken(n.component);
+					const contract = options.components?.[n.name]?.props;
+					const target = structOf(
+						types.model.contractType(
+							contract ?? { kind: 'object', fields: {} },
+							pascal(n.component),
+						),
+					)!;
+					line('{');
+					indent++;
+					line(
+						`${n.binding} := server${token}(out.Context(), ${componentProps(n, target, `${token}Props`)})`,
+					);
+					line(`_ = ${n.binding}`);
+					emit(n.children);
+					flush();
+					indent--;
+					line('}');
+					break;
+				}
 				case 'element':
 					if (n.fragment) {
 						if (n.html !== undefined) line(`out.HTML(${code(n.html)})`);
@@ -359,6 +380,7 @@ export function emitGo(
 	for (const declaration of expressions.statics.values()) go += declaration + '\n\n';
 	if (hasServer) {
 		go += `func server${self}(ctx xph.Context, props *${self}Props) ${self}Server {\n`;
+		if (ctx.result.shared) go += `\tdefer xph.InComponent(${goString(id)})\n`;
 		go += `\ttype Props = ${self}Props\n\ttype Server = ${self}Server\n`;
 		if (block) {
 			// The markers let xph lsp splice an edited block into the generated file; the line
@@ -370,12 +392,14 @@ export function emitGo(
 			go += `\t{\n\t${SERVER_BLOCK_START}\n//line ${SOURCE_TOKEN}:${sourceLine}:${column}\n${split.code}\n${RESTORE}\n\t${SERVER_BLOCK_END}\n\t}\n}\n\n`;
 		} else go += '\tpanic("unreachable")\n}\n\n';
 	}
-	go += `func render${self}(out *xph.Out, props *${self}Props, slots xph.Slots) {\n`;
-	go += `\tdefer xph.InComponent(${goString(id)})\n`;
-	if (hasServer) go += `\tserver := server${self}(out.Context(), props)\n\t_ = server\n`;
-	go += body;
-	go += '}\n\n';
-	go += `// ${self} is the \`${id}\` component.\nvar ${self} = xph.Component[${self}Props]{ID: ${goString(id)}, RenderInto: render${self}}\n`;
+	if (!ctx.result.shared) {
+		go += `func render${self}(out *xph.Out, props *${self}Props, slots xph.Slots) {\n`;
+		go += `\tdefer xph.InComponent(${goString(id)})\n`;
+		if (hasServer) go += `\tserver := server${self}(out.Context(), props)\n\t_ = server\n`;
+		go += body;
+		go += '}\n\n';
+		go += `// ${self} is the \`${id}\` component.\nvar ${self} = xph.Component[${self}Props]{ID: ${goString(id)}, RenderInto: render${self}}\n`;
+	}
 	go = go.replaceAll(SELF, self);
 	// After the block, positions are the generated file's own again.
 	const at = go.indexOf(RESTORE);

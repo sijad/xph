@@ -311,6 +311,7 @@ async function buildProject(
 		(key, file) => ({
 			file: `components/${key}.php`,
 			...(result.components.get(file)!.renderless ? { renderless: true } : {}),
+			...(result.components.get(file)!.shared ? { shared: true } : {}),
 		}),
 	);
 	// Block pages load assets through WordPress's own block registration.

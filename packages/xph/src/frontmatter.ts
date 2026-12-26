@@ -21,7 +21,8 @@ import {
 import { contractResolver } from './resolved-contracts.js';
 import { literalValue, serializable } from './literal.js';
 import { addInputs, type CompileContext } from './context.js';
-import type { Expressions } from './expressions.js';
+import { isShared } from './components.js';
+import { sharedCallback, type Expressions } from './expressions.js';
 import { isCSSModule, isRemote, isStylesheet } from './bundle.js';
 import { readCSSModule } from './styles.js';
 import { ISLAND_FILE, islandName, islandPath, rendererFor, type Island } from './islands.js';
@@ -61,7 +62,8 @@ export interface Frontmatter {
 // The JSX namespace is module-local, found through the `@jsx` pragma, rather than global:
 // virtual files that share a program (e.g. open files in one tsgo project) would otherwise
 // redeclare each other's JSX types and see each other's element attributes.
-const JSX_PRELUDE = `/** @jsx __xph */\nexport {};\ndeclare namespace __xph { namespace JSX { type Element = string & { readonly __xphMarkup: unique symbol }; type ElementType = string | ((props: any) => Element); interface IntrinsicElements { [name: string]: any } } }\nimport JSX = __xph.JSX;\n`;
+// Children have a name that no prop has: only shared server code types its own.
+const JSX_PRELUDE = `/** @jsx __xph */\nexport {};\ndeclare namespace __xph { namespace JSX { type Element = string & { readonly __xphMarkup: unique symbol }; type ElementType = string | ((props: any) => Element); interface IntrinsicElements { [name: string]: any } interface ElementChildrenAttribute { __xphChildren: {} } } }\nimport JSX = __xph.JSX;\n`;
 
 /** Classify frontmatter statements, resolve Props/Server contracts and declare template globals. */
 export async function analyzeFrontmatter(
@@ -165,7 +167,7 @@ export async function analyzeFrontmatter(
 	}
 	if (isFragment(ctx, fm, 'Fragment'))
 		fm.prefix +=
-			'declare function Fragment(props: { slot?: string; "set:html"?: string; children?: unknown }): JSX.Element;\n';
+			'declare function Fragment(props: { slot?: string; "set:html"?: string; __xphChildren?: unknown }): JSX.Element;\n';
 
 	const aliases = new Map<string, ts.TypeNode | ts.InterfaceDeclaration>();
 	for (const n of sf.statements) {
@@ -201,7 +203,7 @@ export async function analyzeFrontmatter(
 		}
 	}
 	fm.prefix += 'declare const props: Props; declare const server: Server;\n';
-	fm.prefix += `declare const xph: { slots: { render(name: string, args?: unknown[]): string }; self: (props: Props & { slot?: string }) => JSX.Element };\n`;
+	fm.prefix += `declare const xph: { slots: { render(name: string, args?: unknown[]): string }; self: (props: Props & { slot?: string; __xphChildren?: any }) => JSX.Element };\n`;
 	return fm;
 }
 
@@ -252,7 +254,13 @@ async function analyzeImport(
 		const directiveProps = acceptsClass
 			? `(${propsType} | (Omit<${propsType}, 'class'> & { class?: string; 'class:list': unknown })) & { 'class:list'?: unknown }`
 			: propsType;
-		fm.prefix += `declare function ${name}(props: (${directiveProps}) & { slot?: string }): JSX.Element;\n`;
+		// The callback of shared server code gets what its server block returns.
+		const children = isShared(path)
+			? `(server: ${target?.server ? typeScriptType(target.server) : 'any'}) => unknown`
+			: 'any';
+		fm.prefix += `declare function ${name}(props: (${directiveProps}) & { slot?: string; __xphChildren?: ${children} }): JSX.Element;\n`;
+		if (isShared(path))
+			fm.prefix += `declare function ${sharedCallback(name)}(callback: ${children}): unknown;\n`;
 	} else if (path.endsWith('.svg')) {
 		const name = clause?.name?.text;
 		if (!name || clause?.namedBindings || typeOnly)

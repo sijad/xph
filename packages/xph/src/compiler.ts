@@ -1,9 +1,16 @@
 import { resolve } from 'node:path';
-import { parseTemplate, templateChildren, type TemplateNode, type TemplateRoot } from './astro.js';
+import {
+	parseTemplate,
+	tagName,
+	templateChildren,
+	type TemplateNode,
+	type TemplateRoot,
+} from './astro.js';
 import { evaluateBuildTime } from './build-time.js';
 import { explainAll } from './explain.js';
 import { serializable } from './literal.js';
 import { emptyContract } from './contracts.js';
+import { isShared } from './components.js';
 import { addInputs, hash, type CompileContext } from './context.js';
 import { ReportedError, type Expressions } from './expressions.js';
 import { islandScript } from './islands.js';
@@ -67,6 +74,7 @@ export async function prepare(
 	const diagnostics: Diagnostic[] = [...extracted.diagnostics];
 	const result: CompileResult = {
 		hasServerBlock: extracted.blocks.length > 0,
+		...(isShared(filename) ? { shared: true } : {}),
 		diagnostics,
 		mappings: [],
 		virtual: { code: '', mappings: [] },
@@ -121,7 +129,12 @@ export async function prepare(
 	const fm = await analyzeFrontmatter(ctx, ast);
 	if (options.contractsOnly) return { result, done: true };
 
-	const { inputs, refs } = gatherExpressions(tsx, ast, (name) => isDynamicTag(ctx, fm, name));
+	const { inputs, refs } = gatherExpressions(
+		tsx,
+		ast,
+		(name) => isDynamicTag(ctx, fm, name),
+		(name) => isShared(result.imports[name] ?? ''),
+	);
 	const methods = new Set(
 		result.server.kind === 'object'
 			? Object.entries(result.server.fields)
@@ -198,6 +211,7 @@ async function finishPrepared(
 		}
 	}
 
+	if (result.shared) checkShared(ctx, ast);
 	result.renderless = !extracted.blocks.length && isInert(result.ir, options);
 	try {
 		target.emit(ctx, result.ir, lowering, expressions, extracted.blocks[0]);
@@ -213,6 +227,31 @@ async function finishPrepared(
 	}
 	addInputs(ctx, expressions.files());
 	return result;
+}
+
+/** Shared server code is a contract and a server block, and nothing that renders. */
+function checkShared({ result, error }: CompileContext, ast: TemplateRoot) {
+	const style = ast.children.find((n) => ['style', 'script'].includes(tagName(n) ?? ''));
+	const markup = result.ir.find(
+		(n) => n.kind !== 'text' || n.value.replace(/<!--[^]*?-->/g, '').trim(),
+	);
+	const extra = style ?? markup;
+	if (extra || result.assets.length)
+		error(
+			'Shared server code has only a Server contract and a server block: move markup, styles and browser scripts to a component.',
+			extra?.start,
+			extra?.end,
+		);
+	else if (
+		!result.hasServerBlock ||
+		(result.server.kind === 'object' &&
+			!Object.keys(result.server.fields).length &&
+			!result.server.index)
+	)
+		error(
+			'Shared server code needs a Server contract and a <script is:server> block that returns it.',
+		);
+	result.ir = [];
 }
 
 /** Start offsets of inline assets, comments and doctypes: opaque text IR, not HTML text content. */

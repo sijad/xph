@@ -200,7 +200,7 @@ This project writes UI as \`.xph\` components in \`${options.srcDir}/\`, compile
 
 - Frontmatter (between \`---\` fences) runs once at build time, never per request. It holds imports, types, constants, and helpers. It cannot read props or the request.
 - There is no \`Astro\` global. Declare inputs with \`export interface Props { … }\` and read them as \`props.name\` in the template.
-- Request-time work goes in ${server}. Declare its shape with \`export interface Server { … }\` and read it as \`server.name\`.
+- Request-time work goes in ${server}. Declare its shape with \`export interface Server { … }\` and read it as \`server.name\`. Components share server code through \`.server.xph\` files: see \`npx xph docs shared server code\`.
 - Template expressions are a small language: property access, \`?.\`, \`??\`, arithmetic, comparisons, \`!\`/\`&&\`/\`||\`, ternaries, \`+\` and template literals for strings, and \`.map((item, index) => …)\` for lists. Other calls (\`.toUpperCase()\`, \`.filter()\`, \`.join()\`) are unsupported: compute those values in the server block, or declare a \`Server\` method.
 - Attributes use HTML names: \`class\` and \`for\`, not \`className\` and \`htmlFor\`.
 - \`.xph\` components render on the server only. Put browser behavior in a plain \`<script>\` (TypeScript, bundled) and pass it data through \`data-*\` attributes.

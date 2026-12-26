@@ -9,7 +9,7 @@ type AssetURL = { type: string; url: string };
 export function createManifest(
 	{ components, id }: Pick<WriteInput, 'components' | 'id'>,
 	base: string,
-	describe: (id: string, file: string) => Pick<Manifest[string], 'file' | 'renderless'>,
+	describe: (id: string, file: string) => Pick<Manifest[string], 'file' | 'renderless' | 'shared'>,
 ): Manifest {
 	const manifest: Manifest = {};
 	for (const [file, result] of components) {

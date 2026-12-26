@@ -33,6 +33,7 @@ import {
 	extractServerScript,
 	findFrontmatter,
 	componentImports,
+	bindingOf,
 	type ComponentBinding,
 	type CompileResult,
 	type Config,
@@ -342,7 +343,7 @@ export class LanguageServer {
 					renderers,
 					root,
 				});
-				components[name] = { id: id(file), props: result.props };
+				components[name] = bindingOf(file, id(file), result);
 			} catch (e) {
 				importErrors.push({
 					message: (e as Error).message,

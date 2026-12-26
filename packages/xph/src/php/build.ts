@@ -21,6 +21,7 @@ export async function writePHP({
 	const manifest = createManifest({ components, id }, assetBaseOf(config), (key, file) => ({
 		file: `components/${key}.php`,
 		...(components.get(file)!.renderless ? { renderless: true } : {}),
+		...(components.get(file)!.shared ? { shared: true } : {}),
 	}));
 	const stage = outDir + '.xph-' + randomUUID();
 	await mkdir(join(stage, 'components'), { recursive: true });

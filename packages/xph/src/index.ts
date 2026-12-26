@@ -11,7 +11,7 @@ export { createManifest, packManifest, resolveAssets } from './output.js';
 export { configPath, configReloader } from './cli-config.js';
 export { assetBaseOf, idFromPath, importPath, pathFrom, projectPaths } from './paths.js';
 export { clientTypes } from './typescript.js';
-export { componentImports, type ComponentBinding } from './components.js';
+export { bindingOf, componentImports, type ComponentBinding } from './components.js';
 export type { BuildOptions, BuildResult } from './build.js';
 export { check, analyzePHP, type CheckOptions } from './check.js';
 export { configFiles, findConfig, loadConfig } from './config.js';

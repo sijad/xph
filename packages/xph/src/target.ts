@@ -21,6 +21,7 @@ export type Manifest = Record<
 	{
 		file: string;
 		renderless?: true;
+		shared?: true;
 		assets: { type: string; url: string; leading?: true }[];
 		dependencies: string[];
 	}

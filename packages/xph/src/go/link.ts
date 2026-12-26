@@ -154,7 +154,7 @@ export function linkGo(
 	manifest +=
 		'// Manifest lists every component with its assets, for xph.Renderer and framework integrations.\n';
 	manifest += 'var Manifest = &xph.Manifest{\n\tComponents: []xph.Entry{\n';
-	for (const { id, assets = [] } of components)
+	for (const { id, assets = [] } of components.filter(({ result }) => !result.shared))
 		manifest += `\t\t{ID: ${goString(id)}, Assets: ${assets.length ? `[]int{${assets.join(', ')}}` : 'nil'}},\n`;
 	manifest += '\t},\n\tAssets: []xph.Asset{\n';
 	for (const asset of options.assets ?? [])
