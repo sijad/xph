@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { pathFrom } from './paths.js';
 import { fileURLToPath } from 'node:url';
 import type { Target } from './types.js';
 
@@ -128,7 +129,7 @@ async function localTemplate(directory: string): Promise<Template> {
 	for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
 		if (!entry.isFile()) continue;
 		const path = join(entry.parentPath, entry.name);
-		files.set(relative(directory, path).split(sep).join('/'), await readFile(path, 'utf8'));
+		files.set(pathFrom(directory, path), await readFile(path, 'utf8'));
 	}
 	return fromFiles(files, directory);
 }

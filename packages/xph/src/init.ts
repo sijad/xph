@@ -349,7 +349,7 @@ function planSteps(
 }
 
 /** The file with the edit made, or undefined when the edit has nowhere to go. */
-export function applyEdit(content: string | undefined, edit: TemplateEdit): string | undefined {
+function applyEdit(content: string | undefined, edit: TemplateEdit): string | undefined {
 	if (content === undefined) return edit.create;
 	const eol = content.includes('\r\n') ? '\r\n' : '\n';
 	const lines = content.split(/\r?\n/);

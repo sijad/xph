@@ -1,12 +1,7 @@
 import { basename } from 'node:path';
 import { phpDoc, phpLiteral } from '../contracts.js';
-import {
-	AttributeKind,
-	attributeKind,
-	escapeHTML,
-	mergedAttributes,
-	staticAttribute,
-} from '../static-html.js';
+import { AttributeKind, escapeHTML, mergedAttributes, VOID_ELEMENTS } from '../static-html.js';
+import { hasWork, serializeAttributes, slotContents } from '../emit.js';
 import type { MarkupHelper } from '../lower.js';
 import { attributeProps } from './lower.js';
 import { lineAt, position, type ServerBlock } from '../source.js';
@@ -17,9 +12,6 @@ import type { IR } from '../types.js';
 type Range = { start: number; end: number };
 type Location = [start: number, end: number, line: number, column: number];
 
-const voids = new Set(
-	'area base br col embed hr img input link meta param source track wbr'.split(' '),
-);
 const HELPER = /__xph_markup_\d+/g;
 
 /** Markup helper names referenced by the PHP code inside `nodes`, at any depth. */
@@ -225,89 +217,26 @@ export function emitPHP(
 	append('ob_start();\n');
 
 	// Serialize constant attributes at compile time, reporting unsafe values as diagnostics.
-	const staticAttributes = new WeakMap<object, string>();
-	const attributeKinds = new WeakMap<object, number>();
-	function validateStaticAttributes(nodes: IR[]) {
-		for (const n of nodes) {
-			if (n.kind === 'element') {
-				if (
-					!n.component &&
-					!n.tag &&
-					!n.attributes.some((a) => a.name === undefined || a.name === 'class:list')
-				) {
-					for (const a of n.attributes) {
-						const constant = staticValues.get(a.code);
-						try {
-							attributeKinds.set(a, attributeKind(a.name!));
-							if (constant)
-								staticAttributes.set(a, staticAttribute(a.name!, constant.value, n.name));
-						} catch (e) {
-							// Dynamic unsupported names retain the generic runtime rejection.
-							if (constant) error((e as Error).message, a.start ?? n.start, a.end ?? n.end);
-						}
-					}
-				}
-				validateStaticAttributes(n.children);
-			} else if (n.kind === 'branch') {
-				validateStaticAttributes(n.yes);
-				validateStaticAttributes(n.no);
-			} else if (n.kind !== 'text' && n.kind !== 'expression' && n.kind !== 'statement')
-				validateStaticAttributes(n.children);
-		}
-	}
-	validateStaticAttributes(ir);
-	for (const helper of markupHelpers) validateStaticAttributes(helper.nodes);
+	const { html: staticAttributes, kinds: attributeKinds } = serializeAttributes(
+		[ir, ...markupHelpers.map((helper) => helper.nodes)],
+		staticValues,
+		error,
+	);
 
 	const activeMarkupHelpers: string[] = [];
 	let tagIndex = 0;
-	const hasWork = (nodes: IR[]): boolean =>
-		nodes.some((node) => {
-			if (node.kind === 'text') return node.value !== '';
-			if (node.kind === 'expression' && staticValues.has(node.code))
-				return escapeHTML(staticValues.get(node.code)!.value) !== '';
-			if (node.kind === 'element' && node.fragment && node.html === undefined)
-				return hasWork(node.children);
-			return true;
-		});
 
 	function emitComponent(n: Extract<IR, { kind: 'element' }>, activeVars: string[]) {
 		if (!n.attributes.length && !n.children.length && isRenderless(n.component!)) return;
-		// Group children by slot name; an unnamed Fragment contributes its children directly.
-		const groups = new Map<string, IR[]>();
-		for (const child of n.children) {
-			const assignment =
-				child.kind === 'element' ? child.attributes.find((a) => a.name === 'slot') : undefined;
-			const key = assignment?.code ?? "'default'";
-			const children = groups.get(key) ?? [];
-			const content =
-				child.kind === 'element'
-					? { ...child, attributes: child.attributes.filter((a) => a.name !== 'slot') }
-					: child;
-			children.push(
-				...(content.kind === 'element' && content.fragment && content.html === undefined
-					? content.children
-					: [content]),
-			);
-			groups.set(key, children);
-		}
 		append(
-			`echo \\Xph\\render(${phpLiteral(n.component)}, ${attributeProps(n.attributes)}${groups.size ? ', [\n' : ''}`,
+			`echo \\Xph\\render(${phpLiteral(n.component)}, ${attributeProps(n.attributes)}${n.children.length ? ', [\n' : ''}`,
 			n,
 		);
-		for (const [key, children] of groups) {
-			const callbacks = children.filter((c) => c.kind === 'slot-callback');
-			if (
-				callbacks.length &&
-				(callbacks.length !== 1 ||
-					children.some(
-						(c) => c.kind !== 'slot-callback' && !(c.kind === 'text' && !c.value.trim()),
-					))
-			) {
-				error('A slot callback cannot be combined with other content in the same slot.', n.start);
-				continue;
-			}
-			const callback = callbacks[0]?.kind === 'slot-callback' ? callbacks[0] : undefined;
-			const parameters = callback?.parameters ?? [];
+		for (const { key, nodes, children, parameters } of slotContents(
+			n,
+			(code) => code ?? "'default'",
+			error,
+		)) {
 			const references = helperReferences(children);
 			const uses = [
 				'props',
@@ -318,10 +247,10 @@ export function emitPHP(
 				...new Set(activeVars),
 			];
 			append(openBuffered(`${key} => static function (${vars(parameters)}) use (${vars(uses)})`));
-			emit(callback ? callback.children : children, [...activeVars, ...parameters]);
+			emit(nodes, [...activeVars, ...parameters]);
 			append(closeBuffered(',\n'));
 		}
-		append(groups.size ? ']);\n' : ');\n');
+		append(n.children.length ? ']);\n' : ');\n');
 	}
 
 	function emitElement(n: Extract<IR, { kind: 'element' }>, activeVars: string[]) {
@@ -357,9 +286,9 @@ export function emitPHP(
 		else emit(n.children, activeVars);
 		if (tag)
 			append(
-				`if (!in_array(strtolower(${tag}), ${phpLiteral([...voids])}, true)) { echo '</' . ${tag} . '>'; }\n`,
+				`if (!in_array(strtolower(${tag}), ${phpLiteral([...VOID_ELEMENTS])}, true)) { echo '</' . ${tag} . '>'; }\n`,
 			);
-		else if (!voids.has(n.name)) markup('</' + n.name + '>');
+		else if (!VOID_ELEMENTS.has(n.name)) markup('</' + n.name + '>');
 	}
 
 	function emit(nodes: IR[], activeVars: string[] = []) {
@@ -390,7 +319,7 @@ export function emitPHP(
 					}
 					append(`if (${n.test}) {\n`, n);
 					emit(n.yes, activeVars);
-					if (hasWork(n.no)) {
+					if (hasWork(n.no, staticValues)) {
 						append('} else {\n');
 						emit(n.no, activeVars);
 					}
@@ -409,7 +338,7 @@ export function emitPHP(
 						? `(is_array($slot) && !is_callable($slot) ? ($slot[${n.name}] ?? null) : null)`
 						: `(is_array($slot) && !is_callable($slot) ? ($slot['default'] ?? null) : $slot)`;
 					append(`if (${outlet} !== null) { echo (${outlet})(); }`, n);
-					if (hasWork(n.children)) {
+					if (hasWork(n.children, staticValues)) {
 						append(' else {\n');
 						emit(n.children, activeVars);
 						append('}');

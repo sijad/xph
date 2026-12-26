@@ -6,6 +6,7 @@ export { build, createBuilder, stylesOnly, updateOf } from './build.js';
 export { cssClasses, resolveCSS } from './bundle.js';
 export { islandPath } from './islands.js';
 export { withoutAlias } from './aliases.js';
+export { assetBaseOf, idFromPath, importPath, pathFrom, projectPaths } from './paths.js';
 export { clientTypes } from './typescript.js';
 export { componentImports, type ComponentBinding } from './components.js';
 export type { BuildOptions, BuildResult } from './build.js';

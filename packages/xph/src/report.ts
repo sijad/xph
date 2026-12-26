@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { relative, sep } from 'node:path';
+import { pathFrom } from './paths.js';
 import { diagnosticLocation, position } from './source.js';
 import type { Diagnostic } from './types.js';
 
@@ -63,7 +63,7 @@ export function diagnosticRecords(
 		};
 		if (!d.filename) return record;
 		const source = text(d.filename);
-		const file = relative(cwd, d.filename).split(sep).join('/');
+		const file = pathFrom(cwd, d.filename);
 		if (source === undefined) return { file, ...record };
 		const start = position(source, d.start),
 			end = position(source, Math.max(d.start, d.end));

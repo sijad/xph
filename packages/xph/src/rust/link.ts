@@ -2,12 +2,7 @@ import { createHash } from 'node:crypto';
 import type { CompileResult } from '../types.js';
 import { TYPE_TOKEN, typeToken } from '../value-types.js';
 import { enumData, SERDE_DERIVE, serdeFieldAttributes, structData, unionData } from './data.js';
-import {
-	componentStruct,
-	moduleName,
-	rustString,
-	type RustTypeDef,
-} from './types.js';
+import { componentStruct, moduleName, rustString, type RustTypeDef } from './types.js';
 
 export interface RustComponent {
 	id: string;

@@ -212,7 +212,7 @@ export function phpLiteral(value: unknown): string {
 		);
 	throw new Error('Value must be a serializable constant.');
 }
-/** A contract as a TypeScript type, for listings such as `xph components`. */
+/** A contract as a TypeScript type. */
 export function typeScriptType(type: Contract): string {
 	const key = (name: string) => (/^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name));
 	const inner = (t: Contract) =>

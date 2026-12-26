@@ -1,4 +1,5 @@
-import { attributeKind, escapeHTML, mergedAttributes, staticAttribute } from '../static-html.js';
+import { hasWork, serializeAttributes, slotContents } from '../emit.js';
+import { escapeHTML, mergedAttributes, VOID_ELEMENTS } from '../static-html.js';
 import type { CompileContext } from '../context.js';
 import type { MarkupHelper } from '../lower.js';
 import type { ServerBlock } from '../source.js';
@@ -165,47 +166,11 @@ export function emitGo(
 			return `func() string {\nout := out.New()\n${inner}return out.String()\n}()`;
 		});
 
-	const staticAttributes = new WeakMap<object, string>();
-	const attributeKinds = new WeakMap<object, number>();
-	function validateStaticAttributes(nodes: IR[]) {
-		for (const n of nodes) {
-			if (n.kind === 'element') {
-				if (
-					!n.component &&
-					!n.tag &&
-					!n.attributes.some((a) => a.name === undefined || a.name === 'class:list')
-				) {
-					for (const a of n.attributes) {
-						const constant = staticValues.get(a.code);
-						try {
-							attributeKinds.set(a, attributeKind(a.name!));
-							if (constant)
-								staticAttributes.set(a, staticAttribute(a.name!, constant.value, n.name));
-						} catch (e) {
-							if (constant) error((e as Error).message, a.start ?? n.start, a.end ?? n.end);
-						}
-					}
-				}
-				validateStaticAttributes(n.children);
-			} else if (n.kind === 'branch') {
-				validateStaticAttributes(n.yes);
-				validateStaticAttributes(n.no);
-			} else if (n.kind !== 'text' && n.kind !== 'expression' && n.kind !== 'statement')
-				validateStaticAttributes(n.children);
-		}
-	}
-	validateStaticAttributes(ir);
-	for (const helper of markupHelpers) validateStaticAttributes(helper.nodes);
-
-	const hasWork = (nodes: IR[]): boolean =>
-		nodes.some((node) => {
-			if (node.kind === 'text') return node.value !== '';
-			if (node.kind === 'expression' && staticValues.has(node.code))
-				return escapeHTML(staticValues.get(node.code)!.value) !== '';
-			if (node.kind === 'element' && node.fragment && node.html === undefined)
-				return hasWork(node.children);
-			return true;
-		});
+	const { html: staticAttributes, kinds: attributeKinds } = serializeAttributes(
+		[ir, ...markupHelpers.map((helper) => helper.nodes)],
+		staticValues,
+		error,
+	);
 
 	let tagIndex = 0,
 		slotIndex = 0;
@@ -217,26 +182,11 @@ export function emitGo(
 		if (generic)
 			return `xph.Ptr(xph.Cast[${type}](${code(lowering.attributeProps(n.attributes))}))`;
 		const values = new Map(n.attributes.map((a) => [a.name!, a.code]));
-		const fields = types.fields(struct);
-		const valueCode = (value: string, target: RT) => {
+		const entries = expressions.structEntries(struct, values, (value, target) => {
 			const constant = staticValues.get(value);
 			return constant ? expressions.value(constant.value, target, expressions.file) : code(value);
-		};
-		const entries: string[] = [];
-		for (const f of fields) {
-			const value = values.get(f.json);
-			if (value !== undefined)
-				entries.push(`${f.ident}: ${valueCode(value, f.optional ? { k: 'option', of: f.rt } : f.rt)}`);
-		}
-		// Undeclared attributes are index-signature keys, as they are PHP array keys.
-		const extra = types.extra(struct);
-		if (extra) {
-			const pairs = [...values]
-				.filter(([name]) => !fields.some((f) => f.json === name))
-				.map(([name, value]) => `{Key: ${goString(name)}, Value: ${valueCode(value, extra.rt)}}`);
-			if (pairs.length) entries.push(`${extra.ident}: ${extra.type}{${pairs.join(', ')}}`);
-		}
-		return `&${type}{${entries.join(', ')}}`;
+		});
+		return '&' + expressions.structLiteral(type, entries);
 	}
 
 	function emitComponent(n: Element) {
@@ -247,62 +197,39 @@ export function emitGo(
 		const target: RT = isSelf
 			? props
 			: structOf(
-					types.model.contractType(binding?.props ?? { kind: 'object', fields: {} }, pascal(n.component!)),
+					types.model.contractType(
+						binding?.props ?? { kind: 'object', fields: {} },
+						pascal(n.component!),
+					),
 				)!;
-		const groups = new Map<string, IR[]>();
-		for (const child of n.children) {
-			const assignment =
-				child.kind === 'element' ? child.attributes.find((a) => a.name === 'slot') : undefined;
-			const key = assignment
-				? String(staticValues.get(assignment.code)?.value ?? 'default')
-				: 'default';
-			const children = groups.get(key) ?? [];
-			const content =
-				child.kind === 'element'
-					? { ...child, attributes: child.attributes.filter((a) => a.name !== 'slot') }
-					: child;
-			children.push(
-				...(content.kind === 'element' && content.fragment && content.html === undefined
-					? content.children
-					: [content]),
-			);
-			groups.set(key, children);
-		}
+		const slots = slotContents(
+			n,
+			(code) => String((code && staticValues.get(code)?.value) ?? 'default'),
+			error,
+		);
 		const attributes = n.attributes.filter((a) => a.name !== 'slot');
 		line('{');
 		indent++;
-		const slots: string[] = [];
-		for (const [key, children] of groups) {
-			const callbacks = children.filter((c) => c.kind === 'slot-callback');
-			if (
-				callbacks.length &&
-				(callbacks.length !== 1 ||
-					children.some(
-						(c) => c.kind !== 'slot-callback' && !(c.kind === 'text' && !c.value.trim()),
-					))
-			) {
-				error('A slot callback cannot be combined with other content in the same slot.', n.start);
-				continue;
-			}
-			const callback = callbacks[0]?.kind === 'slot-callback' ? callbacks[0] : undefined;
+		const given: string[] = [];
+		for (const { key, nodes, parameters } of slots) {
 			const name = `__xph_slot_${slotIndex++}`;
-			slots.push(`${goString(key)}: ${name}`);
+			given.push(`${goString(key)}: ${name}`);
 			line(`${name} := func(out *xph.Out, __xph_args []xph.Data) {`);
 			indent++;
-			for (const [i, parameter] of (callback?.parameters ?? []).entries()) {
+			for (const [i, parameter] of parameters.entries()) {
 				line(
 					`${parameter} := xph.Arg[${lowering.slotParameters.get(parameter) ?? 'xph.Data'}](__xph_args, ${i})`,
 				);
 				line(`_ = ${parameter}`);
 			}
-			emit(callback ? callback.children : children);
+			emit(nodes);
 			flush();
 			indent--;
 			line('}');
 		}
 		const type = `${token}Props`;
 		line(
-			`render${token}(out, ${componentProps({ ...n, attributes }, target, type)}, ${slots.length ? `xph.Slots{${slots.join(', ')}}` : 'nil'})`,
+			`render${token}(out, ${componentProps({ ...n, attributes }, target, type)}, ${given.length ? `xph.Slots{${given.join(', ')}}` : 'nil'})`,
 		);
 		indent--;
 		line('}');
@@ -341,7 +268,7 @@ export function emitGo(
 			line(`out.Raw(">")`);
 			indent--;
 			line('}');
-		} else if (!VOIDS.has(n.name)) raw('</' + n.name + '>');
+		} else if (!VOID_ELEMENTS.has(n.name)) raw('</' + n.name + '>');
 	}
 
 	function emit(nodes: IR[]) {
@@ -364,7 +291,7 @@ export function emitGo(
 					emit(n.yes);
 					flush();
 					indent--;
-					if (hasWork(n.no)) {
+					if (hasWork(n.no, staticValues)) {
 						line('} else {');
 						indent++;
 						emit(n.no);
@@ -387,7 +314,7 @@ export function emitGo(
 					break;
 				case 'slot': {
 					const name = n.name ? String(staticValues.get(n.name)?.value ?? 'default') : 'default';
-					if (hasWork(n.children)) {
+					if (hasWork(n.children, staticValues)) {
 						line(`if !slots.Render(out, ${goString(name)}, nil) {`);
 						indent++;
 						emit(n.children);
@@ -461,10 +388,6 @@ export function emitGo(
 }
 
 const RESTORE = '//xph:restore-line';
-
-const VOIDS = new Set(
-	'area base br col embed hr img input link meta param source track wbr'.split(' '),
-);
 
 /**
  * A struct declaration. `data` structs (props) convert to and from JSON through the runtime,

@@ -1,6 +1,13 @@
-import { resolve, relative, sep } from 'node:path';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createBuilder, findFrontmatter, ts, type CompileResult, type Config } from 'xph';
+import {
+	createBuilder,
+	findFrontmatter,
+	idFromPath,
+	ts,
+	type CompileResult,
+	type Config,
+} from 'xph';
 
 /** The project's directory: the config's, or the one the editor opened. */
 export const projectRoot = (config: Partial<Config>, rootUri?: string) =>
@@ -12,10 +19,7 @@ export const projectRoot = (config: Partial<Config>, rootUri?: string) =>
 
 /** The id a build gives a component: its path in srcDir without the extension. */
 export const componentId = (config: Partial<Config>, root: string, file: string) =>
-	relative(resolve(root, config.srcDir ?? 'src'), file)
-		.split(sep)
-		.join('/')
-		.replace(/\.xph$/, '');
+	idFromPath(resolve(root, config.srcDir ?? 'src'), file);
 
 /**
  * The generated files of a project as a build would write them now, with the components open in

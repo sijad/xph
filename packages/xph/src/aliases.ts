@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Plugin } from 'rolldown';
+import { importPath } from './paths.js';
 import * as ts from './ts.js';
 
 /*
@@ -119,13 +120,7 @@ export const resolveAlias = (specifier: string, directory: string) =>
 /** A specifier as a path from `directory` if it is an alias of a file, or as it is. */
 export function withoutAlias(specifier: string, directory: string): string {
 	const file = resolveAlias(specifier, directory);
-	return file ? relativePath(directory, file) : specifier;
-}
-
-/** A path from `directory`, as an import has it. */
-export function relativePath(directory: string, file: string): string {
-	const path = relative(directory, file).split(sep).join('/');
-	return path.startsWith('../') ? path : './' + path;
+	return file ? importPath(directory, file) : specifier;
 }
 
 /** What an import may leave out, in the order in which bundlers and TypeScript look. */
@@ -155,7 +150,7 @@ export function moduleAlias(
 			(types && isExistingFile(path + '.d.ts')) ||
 			moduleFile(path),
 	);
-	return target && relativePath(directory, target);
+	return target && importPath(directory, target);
 }
 
 /** Resolves aliases in a bundle, whose virtual modules have an `importer` on disk. */

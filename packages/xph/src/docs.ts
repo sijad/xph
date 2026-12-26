@@ -12,7 +12,6 @@ export const docTopics = {
 	go: 'go.md',
 	js: 'js.md',
 } as const;
-export type DocTopic = keyof typeof docTopics | 'all';
 
 /** The packaged docs (dist/docs), or the repository's when running from source. */
 function docsDirectory(): string {

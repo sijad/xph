@@ -3,7 +3,14 @@ import * as ts from '../ts.js';
 import type { CompileContext } from '../context.js';
 import type { MarkupHelper } from '../lower.js';
 import { position, type ServerBlock } from '../source.js';
-import { attributeKind, escapeHTML, mergedAttributes, staticAttribute } from '../static-html.js';
+import { slotContents } from '../emit.js';
+import {
+	attributeKind,
+	escapeHTML,
+	mergedAttributes,
+	staticAttribute,
+	VOID_ELEMENTS,
+} from '../static-html.js';
 import type { IR } from '../types.js';
 import { jsLiteral, type JsExpressions } from './expressions.js';
 import { attributeProps, type JsLowering } from './lower.js';
@@ -12,10 +19,6 @@ import { moduleAlias } from '../aliases.js';
 
 type Element = Extract<IR, { kind: 'element' }>;
 type Range = { start?: number; end?: number };
-
-const VOID = new Set(
-	'area base br col embed hr img input link meta param source track wbr'.split(' '),
-);
 
 /** A compiled component before linking, which resolves its imports and adds its assets. */
 export interface JsComponent {
@@ -167,33 +170,15 @@ export function emitRender(
 
 		function component(n: Element) {
 			options.uses?.add(n.component!);
-			// Group children by slot name; an unnamed Fragment contributes its children directly.
-			const groups = new Map<string, IR[]>();
-			for (const child of n.children) {
-				let key = '"default"';
-				let content = [child];
-				if (child.kind === 'element') {
-					key = child.attributes.find((a) => a.name === 'slot')?.code ?? key;
-					content =
-						child.fragment && child.html === undefined
-							? child.children
-							: [{ ...child, attributes: child.attributes.filter((a) => a.name !== 'slot') }];
-				}
-				groups.set(key, [...(groups.get(key) ?? []), ...content]);
+			const slots: string[] = [];
+			for (const { key, nodes, parameters } of slotContents(
+				n,
+				(code) => code ?? '"default"',
+				ctx.error,
+			)) {
+				const content = body(nodes);
+				slots.push(`[${key}]: ${asyncOf(content)}(${parameters.join(', ')}) => ${content}`);
 			}
-			const slots = [...groups].map(([key, children]) => {
-				const callback = children.find((c) => c.kind === 'slot-callback');
-				if (
-					callback &&
-					children.some((c) => c !== callback && !(c.kind === 'text' && !c.value.trim()))
-				)
-					ctx.error(
-						'A slot callback cannot be combined with other content in the same slot.',
-						n.start,
-					);
-				const content = body(callback?.children ?? children);
-				return `[${key}]: ${asyncOf(content)}(${callback?.parameters.join(', ') ?? ''}) => ${content}`;
-			});
 			// Without a prototype, a slot named `constructor` is empty unless given.
 			const given = slots.length ? `, {__proto__: null, ${slots.join(', ')}}` : '';
 			addAt(
@@ -243,7 +228,7 @@ export function emitRender(
 			if (n.html) addAt(n, `out += $.raw(${n.html});`);
 			else emit(n.children);
 			if (n.tag) add('out += $.close(tag); }');
-			else if (!VOID.has(n.name.toLowerCase())) markup += `</${n.name}>`;
+			else if (!VOID_ELEMENTS.has(n.name.toLowerCase())) markup += `</${n.name}>`;
 		}
 
 		function emit(nodes: IR[]) {

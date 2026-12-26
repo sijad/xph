@@ -175,7 +175,6 @@ export function isDynamicTag(ctx: CompileContext, fm: Frontmatter, name: string)
 	);
 }
 
-/** Lower the template and its JSX expressions to the IR a target emits. */
 /**
  * Template lowering: walks the template and its JSX expressions into IR, validating what every
  * target supports. Subclasses supply the target code inside the IR.

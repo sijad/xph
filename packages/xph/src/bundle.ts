@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFile, realpath } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { Features, transform } from 'lightningcss';
 import postcss, { type AcceptedPlugin, type AtRule, type ChildNode, type Root } from 'postcss';
 import postcssImport from 'postcss-import';
@@ -9,6 +9,7 @@ import loadPostcssConfig from 'postcss-load-config';
 import type { OutputChunk, Plugin, RolldownOutput } from 'rolldown';
 import { ResolverFactory } from 'rolldown/experimental';
 import { resolveAlias } from './aliases.js';
+import { pathFrom } from './paths.js';
 import { compileSass, SassError, sassLanguage, type SassOptions } from './sass.js';
 
 /** A module id that names no file: Rolldown's virtual `\0` ids and `<xph-...>` placeholders. */
@@ -202,7 +203,7 @@ async function moduleNames(file: string, inputs: Set<string>, sass: SassProject)
 	const base = await realpath(sass.root);
 	const locate = async (path: string) => {
 		const real = await realpath(path).catch(() => path);
-		paths.set(path, relative(base, real).split(sep).join('/'));
+		paths.set(path, pathFrom(base, real));
 		return real;
 	};
 	const read = new Map<string, Composed>();

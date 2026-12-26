@@ -87,10 +87,7 @@ export abstract class TypedExpressions<
 	protected abstract absent(rt: RT): string | undefined;
 	/** An optional that holds a value of type `of`. */
 	protected abstract some(value: string, of: RT): string;
-	protected abstract enumValue(
-		rt: Extract<RT, { k: 'enum' }>,
-		value: string,
-	): string | undefined;
+	protected abstract enumValue(rt: Extract<RT, { k: 'enum' }>, value: string): string | undefined;
 	protected abstract scalarValue(value: unknown): string;
 	/** A build-time value as untyped data. */
 	protected abstract dataValue(value: unknown): string;
@@ -512,10 +509,7 @@ export abstract class TypedExpressions<
 		const args = n.arguments.map((argument, i) =>
 			this.argument(argument, fn.params[i]?.rt ?? { k: 'json' }),
 		);
-		return this.temporary(
-			this.serverCall(this.types.fieldIdents(fields)[index], args),
-			fn.returns,
-		);
+		return this.temporary(this.serverCall(this.types.fieldIdents(fields)[index], args), fn.returns);
 	}
 
 	private call(n: ts.CallExpression): E {
@@ -588,10 +582,7 @@ export abstract class TypedExpressions<
 			if (structOf(rt)?.extra) {
 				// Declared properties and index-signature keys are both found by key.
 				const found = option(this.typeAt(n, false));
-				return this.temporary(
-					this.lookup(code, this.key(argument().code), unwrap(found)),
-					found,
-				);
+				return this.temporary(this.lookup(code, this.key(argument().code), unwrap(found)), found);
 			}
 			return this.fail(n, 'Dynamic property access requires an array or dictionary.');
 		});
@@ -640,9 +631,7 @@ export abstract class TypedExpressions<
 			const name = n.name.text;
 			const isLength = name === 'length' && unwrap(base.rt).k === 'vec';
 			return this.access(base, ts.isOptionalChain(n), (value) =>
-				isLength
-					? this.temporary(this.length(value.code), NUMBER)
-					: this.member(value, name, n),
+				isLength ? this.temporary(this.length(value.code), NUMBER) : this.member(value, name, n),
 			);
 		}
 		if (ts.isElementAccessExpression(n)) return this.element(n);
@@ -722,10 +711,7 @@ export abstract class TypedExpressions<
 				? this.variable(`(*${name})`, left.rt.of)
 				: this.variable(name, left.rt);
 			const kept = this.coerce(held, rt);
-			return this.temporary(
-				this.coalesce(left, name, kept, this.emitAs(n.right, rt), rt),
-				rt,
-			);
+			return this.temporary(this.coalesce(left, name, kept, this.emitAs(n.right, rt), rt), rt);
 		}
 		return this.fail(n, 'Unsupported binary operator.');
 	}

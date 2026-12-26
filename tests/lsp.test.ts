@@ -648,7 +648,7 @@ it('completes imported component props and hovers attributes at their original p
 		textDocument: { uri },
 		position: position(text, text.indexOf('count=') + 2),
 	});
-	expect(hover.contents.value).toContain('"count"?: number');
+	expect(hover.contents.value).toContain('count?: number');
 });
 
 it('offers native attribute values and documentation without intercepting expressions', async () => {

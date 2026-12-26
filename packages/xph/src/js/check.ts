@@ -45,7 +45,7 @@ function importedNames(imports: string[]): Set<string> {
  * TypeScript file, which holds its frontmatter. Constants of the frontmatter stay out of scope:
  * they are build-time values, which the block cannot read.
  */
-export function serverModule(
+function serverModule(
 	filename: string,
 	virtual: string,
 	server: Contract,
