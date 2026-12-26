@@ -3,11 +3,12 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { delimiter, dirname, join, relative, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
 	build,
 	createBuilder,
+	idFromPath,
 	linkGo,
 	linkRust,
 	renderComponent,
@@ -477,7 +478,7 @@ it('leaves the Go names of components alone', async () => {
 	const { components } = await build({ root, target: 'go' }, { write: false, check: false });
 	const linked = linkGo(
 		[...components].map(([file, result]) => ({
-			id: relative(join(root, 'src'), file).replace(/\.xph$/, ''),
+			id: idFromPath(join(root, 'src'), file),
 			result,
 		})),
 	);
@@ -494,7 +495,7 @@ ${block(languages[target].stamp)}`,
 	});
 	const { components } = await build({ root, target }, { write: false, check: false });
 	const list = [...components].map(([file, result]) => ({
-		id: relative(join(root, 'src'), file).replace(/\.xph$/, ''),
+		id: idFromPath(join(root, 'src'), file),
 		result,
 	}));
 	const types = (order: typeof list) =>

@@ -4,7 +4,7 @@ import type { CompileContext } from '../context.js';
 import type { MarkupHelper } from '../lower.js';
 import type { ServerBlock } from '../source.js';
 import type { IR } from '../types.js';
-import { pascal, structOf, type RT } from '../value-types.js';
+import { structOf, type RT } from '../value-types.js';
 import { SELF, type GoExpressions } from './expressions.js';
 import type { GoLowering } from './lower.js';
 import { componentToken, goString, moduleName } from './types.js';
@@ -194,14 +194,7 @@ export function emitGo(
 		const isSelf = n.component === id;
 		const binding = Object.values(options.components ?? {}).find((c) => c.id === n.component);
 		const token = isSelf ? self : componentToken(n.component!);
-		const target: RT = isSelf
-			? props
-			: structOf(
-					types.model.contractType(
-						binding?.props ?? { kind: 'object', fields: {} },
-						pascal(n.component!),
-					),
-				)!;
+		const target: RT = isSelf ? props : expressions.propsOf(n.component!, binding?.props);
 		const slots = slotContents(
 			n,
 			(code) => String((code && staticValues.get(code)?.value) ?? 'default'),
@@ -329,13 +322,7 @@ export function emitGo(
 					break;
 				case 'shared': {
 					const token = componentToken(n.component);
-					const contract = options.components?.[n.name]?.props;
-					const target = structOf(
-						types.model.contractType(
-							contract ?? { kind: 'object', fields: {} },
-							pascal(n.component),
-						),
-					)!;
+					const target = expressions.propsOf(n.component, options.components?.[n.name]?.props);
 					line('{');
 					indent++;
 					line(

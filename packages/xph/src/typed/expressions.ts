@@ -1,6 +1,8 @@
 import { basename } from 'node:path';
+import { emptyContract } from '../contracts.js';
 import * as ts from '../ts.js';
-import { Expressions, type SharedServer } from '../expressions.js';
+import type { Contract } from '../types.js';
+import { Expressions, NOT_A_METHOD, type SharedServer } from '../expressions.js';
 import {
 	UnsupportedType,
 	isOption,
@@ -498,6 +500,11 @@ export abstract class TypedExpressions<
 		return entries;
 	}
 
+	/** The props struct of another file, by its id. */
+	propsOf(id: string, contract: Contract = emptyContract): Struct {
+		return structOf(this.types.model.contractType(contract, pascal(id)))!;
+	}
+
 	/** The type of what shared server code returns, from its contract. */
 	private sharedType({ contract, tag }: SharedServer): RT {
 		const of = this.types.model.contractType(contract, pascal(tag));
@@ -521,7 +528,7 @@ export abstract class TypedExpressions<
 			const { fields } = structOf(shared ? this.sharedType(shared) : this.server)!;
 			const index = fields.findIndex((f) => f.json === name);
 			const fn = fields[index]?.rt;
-			if (fn?.k !== 'fn') return this.fail(n, 'Only declared Server methods can be called.');
+			if (fn?.k !== 'fn') return this.fail(n, NOT_A_METHOD);
 			const args = n.arguments.map((argument, i) =>
 				this.argument(argument, fn.params[i]?.rt ?? { k: 'json' }),
 			);

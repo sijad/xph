@@ -44,7 +44,7 @@ export const unwrapCallback = (n: ts.Expression): ts.Expression =>
 		? (n.arguments[0] ?? n)
 		: n;
 
-const NOT_A_METHOD = 'Only declared Server methods can be called.';
+export const NOT_A_METHOD = 'Only declared Server methods can be called.';
 
 /** Whether a declaration is a callback's: a parameter, or a name taken out of one. */
 export const isLocal = (declaration: ts.Node) =>

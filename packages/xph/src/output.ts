@@ -29,6 +29,17 @@ export function createManifest(
 	return manifest;
 }
 
+/** The manifest of components written as PHP. */
+export const phpManifest = (input: Pick<WriteInput, 'components' | 'id'>, base: string) =>
+	createManifest(input, base, (key, file) => {
+		const { renderless, shared } = input.components.get(file)!;
+		return {
+			file: `components/${key}.php`,
+			...(renderless ? { renderless: true } : {}),
+			...(shared ? { shared: true } : {}),
+		};
+	});
+
 /**
  * Each component's assets in load order. Each root resolves independently: shared dependencies
  * must retain DFS order even when a parent's own assets overlap those of its dependencies.

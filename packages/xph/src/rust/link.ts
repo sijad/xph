@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
-import { sharedFirst } from '../components.js';
 import type { CompileResult } from '../types.js';
-import { linkTypes } from '../typed/link.js';
+import { linkTypes, sharedFirst } from '../typed/link.js';
 import { TYPE_TOKEN } from '../value-types.js';
 import { enumData, SERDE_DERIVE, serdeFieldAttributes, structData, unionData } from './data.js';
 import { componentStruct, moduleName, rustString, type RustTypeDef } from './types.js';

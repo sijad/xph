@@ -4,7 +4,7 @@ import type { CompileContext } from '../context.js';
 import type { MarkupHelper } from '../lower.js';
 import type { ServerBlock } from '../source.js';
 import type { IR } from '../types.js';
-import { pascal, structOf, type RT } from '../value-types.js';
+import { structOf, type RT } from '../value-types.js';
 import type { RustExpressions } from './expressions.js';
 import type { RustLowering } from './lower.js';
 import { SERDE_DERIVE, serdeFieldAttributes, structData, structToData } from './data.js';
@@ -109,14 +109,7 @@ export function emitRust(
 		const self = n.component === id;
 		const binding = Object.values(options.components ?? {}).find((c) => c.id === n.component);
 		const module = self ? 'self' : `super::${moduleName(n.component!)}`;
-		const target: RT = self
-			? props
-			: structOf(
-					types.model.contractType(
-						binding?.props ?? { kind: 'object', fields: {} },
-						pascal(n.component!),
-					),
-				)!;
+		const target: RT = self ? props : expressions.propsOf(n.component!, binding?.props);
 		const slots = slotContents(
 			n,
 			(code) => String((code && staticValues.get(code)?.value) ?? 'default'),
@@ -272,13 +265,7 @@ export function emitRust(
 				}
 				case 'shared': {
 					const module = `super::${moduleName(n.component)}`;
-					const contract = options.components?.[n.name]?.props;
-					const target = structOf(
-						types.model.contractType(
-							contract ?? { kind: 'object', fields: {} },
-							pascal(n.component),
-						),
-					)!;
+					const target = expressions.propsOf(n.component, options.components?.[n.name]?.props);
 					line('{');
 					indent++;
 					line(`let ${n.binding}_props = ${componentProps(n, target, `${module}::Props`)};`);

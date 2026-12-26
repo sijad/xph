@@ -1,6 +1,5 @@
-import { sharedFirst } from '../components.js';
 import type { CompileResult } from '../types.js';
-import { linkTypes } from '../typed/link.js';
+import { linkTypes, sharedFirst } from '../typed/link.js';
 import type { TypeDef } from '../typed/types.js';
 import { TYPE_TOKEN } from '../value-types.js';
 import { PACKAGE_TOKEN, RUNTIME, SOURCE_TOKEN, goStruct, jsonMethods } from './emit.js';

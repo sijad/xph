@@ -12,7 +12,7 @@ import {
 	type Manifest,
 	analyzePHP,
 	componentImports,
-	createManifest,
+	phpManifest,
 	hash,
 	idFromPath,
 	packManifest,
@@ -305,15 +305,7 @@ async function buildProject(
 	const id = (file: string) => idFromPath(src, file);
 	const namespace = 'XphWP_' + hash(result.outDir);
 	const files = new Map<string, string | Uint8Array>();
-	const manifest = createManifest(
-		{ components: result.components, id },
-		'assets/',
-		(key, file) => ({
-			file: `components/${key}.php`,
-			...(result.components.get(file)!.renderless ? { renderless: true } : {}),
-			...(result.components.get(file)!.shared ? { shared: true } : {}),
-		}),
-	);
+	const manifest = phpManifest({ components: result.components, id }, 'assets/');
 	// Block pages load assets through WordPress's own block registration.
 	if (!theme) for (const entry of Object.values(manifest)) entry.assets = [];
 	const error = (message: string, filename?: string) =>
