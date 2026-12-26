@@ -1,7 +1,7 @@
 import type { JsComponent } from './js/emit.js';
 import type { Island } from './islands.js';
-import type { GoTypeDef } from './go/types.js';
-import type { TypeDef } from './rust/types.js';
+import type { RustTypeDef } from './rust/types.js';
+import type { TypeDef } from './typed/types.js';
 import type { TargetBackend } from './target.js';
 import type { Plugin } from 'rolldown';
 export interface Diagnostic {
@@ -189,9 +189,9 @@ export interface CompileResult {
 	/** The PHP component. */
 	php?: string;
 	/** The Rust component module and the shared types it uses, before linking. */
-	rust?: { code: string; types: TypeDef[] };
+	rust?: { code: string; types: RustTypeDef[] };
 	/** The Go component file and the shared types it uses, before linking. */
-	go?: { code: string; types: GoTypeDef[] };
+	go?: { code: string; types: TypeDef[] };
 	/** The component as JavaScript, before linking. */
 	js?: JsComponent;
 	/** The component as JavaScript; only for `xph render`. */

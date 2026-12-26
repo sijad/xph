@@ -3,20 +3,17 @@ import type { CompileContext } from '../context.js';
 import type { MarkupHelper } from '../lower.js';
 import type { ServerBlock } from '../source.js';
 import type { IR } from '../types.js';
+import { pascal, structOf, type RT } from '../value-types.js';
 import type { RustExpressions } from './expressions.js';
 import type { RustLowering } from './lower.js';
 import { SERDE_DERIVE, serdeFieldAttributes, structData, structToData } from './data.js';
 import {
 	componentStruct,
-	contractType,
 	hasDefault,
 	moduleName,
-	pascal,
 	rustString,
 	generics,
 	serverMethods,
-	structOf,
-	type RT,
 } from './types.js';
 
 type Element = Extract<IR, { kind: 'element' }>;
@@ -144,14 +141,14 @@ export function emitRust(
 			const target = f.optional ? { k: 'option' as const, of: f.rt } : f.rt;
 			const value = values.get(f.json);
 			if (value === undefined)
-				return `${f.rust}: ${target.k === 'option' ? 'None' : 'Default::default()'}`;
-			return `${f.rust}: ${valueCode(value, target)}`;
+				return `${f.ident}: ${target.k === 'option' ? 'None' : 'Default::default()'}`;
+			return `${f.ident}: ${valueCode(value, target)}`;
 		});
 		// Undeclared attributes are index-signature keys, as they are PHP array keys.
 		const extra = types.extra(struct);
 		if (extra)
 			entries.push(
-				`${extra.rust}: ::xph::IndexMap::from([${[...values]
+				`${extra.ident}: ::xph::IndexMap::from([${[...values]
 					.filter(([name]) => !fields.some((f) => f.json === name))
 					.map(
 						([name, value]) => `(String::from(${rustString(name)}), ${valueCode(value, extra.rt)})`,
@@ -169,7 +166,7 @@ export function emitRust(
 		const target: RT = self
 			? props
 			: structOf(
-					contractType(binding?.props ?? { kind: 'object', fields: {} }, pascal(n.component!)),
+					types.model.contractType(binding?.props ?? { kind: 'object', fields: {} }, pascal(n.component!)),
 				)!;
 		const groups = new Map<string, IR[]>();
 		for (const child of n.children) {
@@ -465,11 +462,11 @@ export function structDecl(
 	code += `pub struct ${name}${generics(params)}${bounds.length ? `\nwhere\n${bounds.map((b) => `\t${b},\n`).join('')}` : ' '}{\n`;
 	for (const f of fields) {
 		if (withSerde) code += serdeFieldAttributes(f);
-		code += `\tpub ${f.rust}: ${f.type},\n`;
+		code += `\tpub ${f.ident}: ${f.type},\n`;
 	}
 	const extra = types.extra(struct);
 	if (extra)
-		code += `\t/// Keys of the index signature.\n${withSerde ? '\t#[serde(flatten)]\n' : ''}\tpub ${extra.rust}: ${extra.type},\n`;
+		code += `\t/// Keys of the index signature.\n${withSerde ? '\t#[serde(flatten)]\n' : ''}\tpub ${extra.ident}: ${extra.type},\n`;
 	code += '}\n\n';
 	if (data) code += `impl ::xph::Value for ${name} {}\n\n` + structData(name, fields, extra);
 	// A Server converts to data too, as PHP and Go convert it, for `{...server}` and the like;

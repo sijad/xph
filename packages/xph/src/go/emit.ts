@@ -6,7 +6,7 @@ import type { IR } from '../types.js';
 import { pascal, structOf, type RT } from '../value-types.js';
 import { SELF, type GoExpressions } from './expressions.js';
 import type { GoLowering } from './lower.js';
-import { componentToken, contractType, goString, moduleName } from './types.js';
+import { componentToken, goString, moduleName } from './types.js';
 
 type Element = Extract<IR, { kind: 'element' }>;
 
@@ -226,7 +226,7 @@ export function emitGo(
 		for (const f of fields) {
 			const value = values.get(f.json);
 			if (value !== undefined)
-				entries.push(`${f.go}: ${valueCode(value, f.optional ? { k: 'option', of: f.rt } : f.rt)}`);
+				entries.push(`${f.ident}: ${valueCode(value, f.optional ? { k: 'option', of: f.rt } : f.rt)}`);
 		}
 		// Undeclared attributes are index-signature keys, as they are PHP array keys.
 		const extra = types.extra(struct);
@@ -234,7 +234,7 @@ export function emitGo(
 			const pairs = [...values]
 				.filter(([name]) => !fields.some((f) => f.json === name))
 				.map(([name, value]) => `{Key: ${goString(name)}, Value: ${valueCode(value, extra.rt)}}`);
-			if (pairs.length) entries.push(`${extra.go}: ${extra.type}{${pairs.join(', ')}}`);
+			if (pairs.length) entries.push(`${extra.ident}: ${extra.type}{${pairs.join(', ')}}`);
 		}
 		return `&${type}{${entries.join(', ')}}`;
 	}
@@ -247,7 +247,7 @@ export function emitGo(
 		const target: RT = isSelf
 			? props
 			: structOf(
-					contractType(binding?.props ?? { kind: 'object', fields: {} }, pascal(n.component!)),
+					types.model.contractType(binding?.props ?? { kind: 'object', fields: {} }, pascal(n.component!)),
 				)!;
 		const groups = new Map<string, IR[]>();
 		for (const child of n.children) {
@@ -481,8 +481,8 @@ export function structDecl(
 	const extra = types.extra(struct);
 	return goStruct(
 		name,
-		fields.map((f) => ({ go: f.go, json: f.json, type: f.type, optional: f.optional })),
-		extra && { go: extra.go, type: extra.type },
+		fields.map((f) => ({ ident: f.ident, json: f.json, type: f.type, optional: f.optional })),
+		extra && { ident: extra.ident, type: extra.type },
 		data,
 	);
 }
@@ -490,8 +490,8 @@ export function structDecl(
 /** A struct type, with JSON methods for data structs. */
 export function goStruct(
 	name: string,
-	fields: { go: string; json: string; type: string; optional: boolean }[],
-	extra: { go: string; type: string } | undefined,
+	fields: { ident: string; json: string; type: string; optional: boolean }[],
+	extra: { ident: string; type: string } | undefined,
 	data: boolean,
 ): string {
 	let code = `type ${name} struct {\n`;
@@ -499,10 +499,10 @@ export function goStruct(
 	// declared keys; only data structs get JSON methods. Server methods are no data.
 	for (const f of fields)
 		code += f.type.startsWith('func(')
-			? `\t${f.go} ${f.type}\n`
-			: `\t${f.go} ${f.type} \`json:${goString(f.json + (f.optional ? ',omitempty' : ''))}\`\n`;
+			? `\t${f.ident} ${f.type}\n`
+			: `\t${f.ident} ${f.type} \`json:${goString(f.json + (f.optional ? ',omitempty' : ''))}\`\n`;
 	if (extra)
-		code += `\t// ${extra.go} holds the keys of the index signature.\n\t${extra.go} ${extra.type} \`json:"-" xph:"extra"\`\n`;
+		code += `\t// ${extra.ident} holds the keys of the index signature.\n\t${extra.ident} ${extra.type} \`json:"-" xph:"extra"\`\n`;
 	code += '}\n\n';
 	if (data) code += jsonMethods(name);
 	return code;

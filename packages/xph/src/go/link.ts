@@ -1,15 +1,14 @@
 import type { CompileResult } from '../types.js';
-import { typeToken } from '../value-types.js';
+import type { TypeDef } from '../typed/types.js';
+import { TYPE_TOKEN, typeToken } from '../value-types.js';
 import { PACKAGE_TOKEN, RUNTIME, SOURCE_TOKEN, goStruct, jsonMethods } from './emit.js';
 import {
 	COMPONENT_TOKEN,
-	TYPE_TOKEN,
 	componentName,
 	componentToken,
 	exported,
 	goString,
 	moduleName,
-	type GoTypeDef,
 } from './types.js';
 
 export interface GoComponent {
@@ -61,8 +60,8 @@ function nameComponents(ids: string[]): Map<string, string> {
 }
 
 /** Final names of shared types: declared names when unique, numbered otherwise. */
-function nameTypes(defs: Map<string, GoTypeDef>, taken: Set<string>): Map<string, string> {
-	const byName = new Map<string, GoTypeDef[]>();
+function nameTypes(defs: Map<string, TypeDef>, taken: Set<string>): Map<string, string> {
+	const byName = new Map<string, TypeDef[]>();
 	for (const def of defs.values()) {
 		let name = def.suggested;
 		if (RESERVED.has(name)) name += 'Type';
@@ -97,7 +96,7 @@ function enumConstants(name: string, values: string[]) {
 	});
 }
 
-function typeDecl(def: GoTypeDef, name: string): string {
+function typeDecl(def: TypeDef, name: string): string {
 	if (def.kind === 'enum') {
 		const values = def.variants!.map((v) => v.json!);
 		let code = `// ${name} is one of ${values.map((v) => JSON.stringify(v)).join(', ')}.\ntype ${name} string\n\n`;
@@ -109,7 +108,7 @@ function typeDecl(def: GoTypeDef, name: string): string {
 	if (def.kind === 'union') {
 		let code = `// ${name} holds exactly one of its variants.\ntype ${name} struct {\n`;
 		for (const v of def.variants!)
-			code += `\t${v.go} *${v.type}${v.json === undefined ? '' : ` \`xph:${goString(v.json)}\``}\n`;
+			code += `\t${v.ident} *${v.type}${v.json === undefined ? '' : ` \`xph:${goString(v.json)}\``}\n`;
 		code += `}\n\n// XphUnion returns the tag property of the union, or "" when it is untagged.\nfunc (${name}) XphUnion() string { return ${goString(def.tag ?? '')} }\n\n`;
 		return code + jsonMethods(name);
 	}
@@ -129,7 +128,7 @@ export function linkGo(
 ): Map<string, string> {
 	const packageName = options.package ?? 'views';
 	const files = new Map<string, string>();
-	const defs = new Map<string, GoTypeDef>();
+	const defs = new Map<string, TypeDef>();
 	for (const { result } of components)
 		for (const def of result.go?.types ?? []) {
 			const existing = defs.get(def.key);
