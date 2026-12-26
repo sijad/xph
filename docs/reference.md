@@ -255,8 +255,7 @@ export interface Props {
 </Format>
 ```
 
-The callback can also take one name, as in `(format) => format.price(1)`. The block
-runs each time the tag renders, so put the tag around a loop, not inside it.
+To keep everything under one name, write `(format) => …` and call `format.price(1)`.
 
 ## Expressions & control flow
 
