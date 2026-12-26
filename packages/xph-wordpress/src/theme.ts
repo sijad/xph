@@ -1,6 +1,6 @@
 import { readFile, readdir } from 'node:fs/promises';
-import { join, relative, sep } from 'node:path';
-import type { BuildResult } from 'xph';
+import { join, sep } from 'node:path';
+import { idFromPath, pathFrom, type BuildResult } from 'xph';
 import { templateDefinition } from './metadata.js';
 import { phpValue } from './php.js';
 
@@ -32,7 +32,7 @@ export async function themeFiles(
 			const file = join(directory, child.name);
 			if (child.isDirectory()) await discover(file);
 			else if (child.isFile()) {
-				const name = relative(theme, file).split(sep).join('/');
+				const name = pathFrom(theme, file);
 				const output = name.replace(/\.xph$/, '.php');
 				if (
 					entries.has(output) ||
@@ -83,10 +83,7 @@ export async function themeFiles(
 			files.set(output, await readFile(file));
 			continue;
 		}
-		const key = relative(src, file)
-			.split(sep)
-			.join('/')
-			.replace(/\.xph$/, '');
+		const key = idFromPath(src, file);
 		let metadata;
 		try {
 			metadata = await templateDefinition(file);

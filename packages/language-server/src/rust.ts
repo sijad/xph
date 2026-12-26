@@ -12,15 +12,11 @@ import {
 	SERVER_BLOCK_START,
 	targetOf,
 	type CompileResult,
-	type Config,
 	offsetAt as offset,
-	type LanguageServerOptions,
-	type Mapping,
 } from 'xph';
 import { applyEdits, indentationUnit, insertImports, type Range, type TextEdit } from './edits.js';
-import { GeneratedProject, projectRoot } from './project.js';
-import type { CheckedComponent } from './server-language.js';
-import { ProxyClient, type Virtual, type VirtualDocument } from './proxy.js';
+import { GeneratedClient } from './generated.js';
+import type { ProxyClient, Virtual, VirtualDocument } from './proxy.js';
 
 /** How long to wait for rust-analyzer to load the crate before the first request. */
 const LOAD_TIMEOUT = 120_000;
@@ -36,38 +32,22 @@ const LOAD_TIMEOUT = 120_000;
  * candidate is asked for its parent module, which only a file in the crate has. That takes one
  * build of the crate; `types.rs`, which every build writes, shows where it went.
  */
-export class RustClient extends ProxyClient {
+export class RustClient extends GeneratedClient {
 	protected readonly label = 'Rust';
 	protected readonly languageId = 'rust';
-	// rust-analyzer speaks LSP over stdio without flags.
-	protected override readonly defaultArgs: string[] = [];
 	private loaded?: () => void;
 	private readonly loading = new Promise<void>((resolve) => (this.loaded = resolve));
 	/** The directory of the generated modules rust-analyzer loaded. */
 	private directory?: string;
-	private readonly root: string;
-	private readonly generated: GeneratedProject;
-	/** Virtual documents that equal the file on disk up to the block. */
-	private unchanged = new Map<string, string>();
 	private crateLoaded = false;
 	/** One level of rustfmt's indentation, as last seen. */
 	private indentation = '    ';
 
-	constructor(
-		private project: Config,
-		options: LanguageServerOptions,
-		rootUri: string | undefined,
-		diagnostics: (uri: string, version: number, items: any[]) => void,
-		log: (message: string) => void,
-	) {
-		super(options, rootUri, diagnostics, log);
-		this.root = projectRoot(project, rootUri);
-		this.generated = new GeneratedProject(
-			project,
-			this.root,
-			(result) => result.rust?.code,
-			(components) => linkRust(components, { serde: project.rust?.serde }),
-		);
+	protected codeOf(result: CompileResult) {
+		return result.rust?.code;
+	}
+	protected linkFiles(components: { id: string; result: CompileResult }[]) {
+		return linkRust(components, { serde: this.project.rust?.serde });
 	}
 
 	protected override capabilities() {
@@ -90,18 +70,6 @@ export class RustClient extends ProxyClient {
 	}
 	protected watches(uri: string) {
 		return uri.endsWith('.rs') || uri.endsWith('/Cargo.toml') || uri.endsWith('/Cargo.lock');
-	}
-	override filesChanged(changes: { uri: string; type: number }[]) {
-		this.generated.filesChanged(changes);
-		super.filesChanged(changes);
-	}
-	override async diagnose(components: Map<string, CheckedComponent>) {
-		this.generated.use(new Map([...components].map(([file, { result }]) => [file, result])));
-		return super.diagnose(components);
-	}
-	override close(uri: string) {
-		this.generated.close(uri);
-		super.close(uri);
 	}
 
 	protected async virtualDocument(
@@ -136,8 +104,7 @@ export class RustClient extends ProxyClient {
 			to = generated.lastIndexOf('\n', end);
 		const code = generated.slice(0, from) + block.code + generated.slice(to);
 		this.warned.delete(module);
-		if (saved?.slice(0, from) === code.slice(0, from)) this.unchanged.set(file, code);
-		else this.unchanged.delete(file);
+		this.compareSaved(file, code, saved, from);
 		const companions = new Map<string, string>();
 		const types = join(directory, 'types.rs');
 		const currentTypes = files?.get('types.rs');
@@ -201,16 +168,6 @@ export class RustClient extends ProxyClient {
 		if (/\bstruct $/.test(before) && /^(?:Props|Server)$/.test(name)) return { type: name };
 		const type = /\bstruct (Props|Server)\b[^{;]*\{\n(?:(?!\}).*\n)*\s*pub $/.exec(before)?.[1];
 		return type ? { type, matches: (member: string) => rustFieldName(member) === name } : undefined;
-	}
-
-	/** Before the block, an unchanged overlay matches the module on disk. */
-	protected override generatedLocation(doc: { code: string; mappings: Mapping[] }, range: Range) {
-		const block = doc.mappings[0];
-		return (
-			!!block &&
-			[...this.unchanged.values()].includes(doc.code) &&
-			offset(doc.code, range.end) <= block.generatedStart
-		);
 	}
 
 	/**

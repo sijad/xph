@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
-import { relative, resolve, sep } from 'node:path';
 import { build } from './build.js';
 import { componentImports } from './components.js';
 import { typeScriptType } from './contracts.js';
+import { idFromPath, pathFrom, projectPaths } from './paths.js';
 import type { CompileResult, Config, Diagnostic, IR } from './types.js';
 
 /** What a caller needs to render a component, as `xph components` lists it. */
@@ -27,17 +27,12 @@ export async function inspectComponents(
 ): Promise<{ components: ComponentInfo[]; diagnostics: Diagnostic[] }> {
 	// A listing needs the contracts, not the language's own tools.
 	const result = await build(config, { write: false, check: false });
-	const root = resolve(config.root ?? '.');
-	const srcDir = resolve(root, config.srcDir ?? 'src');
-	const name = (file: string) =>
-		relative(srcDir, file)
-			.split(sep)
-			.join('/')
-			.replace(/\.xph$/, '');
+	const { root, srcDir } = projectPaths(config);
+	const name = (file: string) => idFromPath(srcDir, file);
 	const components = [...result.components].map(([file, component]) => {
 		const info: ComponentInfo = {
 			name: name(file),
-			file: relative(root, file).split(sep).join('/'),
+			file: pathFrom(root, file),
 			props: typeScriptType(component.props),
 			slots: slotNames(component, readFileSync(file, 'utf8')),
 			imports: componentImports(file, component).map((child) => name(child.file)),

@@ -1,8 +1,11 @@
 import { cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import {
+	assetBaseOf,
 	build as buildXph,
 	outDirOf,
+	pathFrom,
+	projectPaths,
 	type BuildResult,
 	type Config,
 	type Contract,
@@ -10,7 +13,7 @@ import {
 } from 'xph';
 import { RouteError, scanRoutes, type Route } from './routes.js';
 import { js } from './js.js';
-import { error, pathIn, type Backend, type Project } from './project.js';
+import { error, type Backend, type Project } from './project.js';
 import { rust } from './rust.js';
 
 export type { Config };
@@ -123,11 +126,10 @@ async function writeHeaders(client: string, assetBase: string) {
  */
 export async function build(config: Config, options: Options = {}): Promise<Result> {
 	const backend = backendOf(config);
-	const root = resolve(config.root ?? '.');
-	const srcDir = resolve(root, config.srcDir ?? 'src');
+	const { root, srcDir } = projectPaths(config);
 	const outDir = resolve(root, outDirOf(config));
 	const pagesDir = join(srcDir, 'pages');
-	const assetBase = (config.assetBase ?? '/assets/').replace(/\/?$/, '/');
+	const assetBase = assetBaseOf(config);
 	if (!assetBase.startsWith('/') || assetBase.startsWith('//'))
 		throw new Error(
 			`assetBase must be a path, such as '/assets/': the Worker serves the assets itself.`,
@@ -153,7 +155,7 @@ export async function build(config: Config, options: Options = {}): Promise<Resu
 	for (const route of routes) {
 		const component = result.components.get(route.file);
 		if (component)
-			result.diagnostics.push(...propErrors(route, component.props, pathIn(srcDir, route.file)));
+			result.diagnostics.push(...propErrors(route, component.props, pathFrom(srcDir, route.file)));
 	}
 	const find = async (paths: readonly string[]) => {
 		for (const path of paths) if (await exists(join(srcDir, path))) return join(srcDir, path);

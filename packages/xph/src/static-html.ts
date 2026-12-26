@@ -38,6 +38,11 @@ export function escapeHTML(value: unknown): string {
 	return html + text.slice(start);
 }
 
+/** Elements that have no closing tag. */
+export const VOID_ELEMENTS: ReadonlySet<string> = new Set(
+	'area base br col embed hr img input link meta param source track wbr'.split(' '),
+);
+
 const booleanAttributes = new Set(
 	'allowfullscreen async autofocus autoplay checked controls default defer disabled formnovalidate hidden inert ismap itemscope loop multiple muted nomodule novalidate open playsinline readonly required reversed selected'.split(
 		' ',

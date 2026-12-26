@@ -330,7 +330,7 @@ describe('Rust target compilation', () => {
 		expect(tagged.diagnostics).toEqual([]);
 		const union = tagged.rust!.types.find((def) => def.kind === 'union')!;
 		expect(union.tag).toBe('type');
-		expect(union.variants!.map((v) => [v.rust, v.json])).toEqual([
+		expect(union.variants!.map((v) => [v.ident, v.json])).toEqual([
 			['A', 'a'],
 			['B', 'b'],
 		]);
@@ -341,7 +341,7 @@ describe('Rust target compilation', () => {
 		expect(untagged.rust!.code).toContain('pub v: Option<__xph_type_');
 		const def = untagged.rust!.types.find((d) => d.kind === 'union')!;
 		expect(def.tag).toBeUndefined();
-		expect(def.variants!.map((v) => v.rust)).toEqual(['Object', 'List']);
+		expect(def.variants!.map((v) => v.ident)).toEqual(['Object', 'List']);
 	});
 
 	it('requires a server block for a Server contract', async () => {

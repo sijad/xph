@@ -1,6 +1,14 @@
 #!/usr/bin/env node
-import { relative, resolve, sep } from 'node:path';
-import { diagnosticLocation, findConfig, jsonReport, loadConfig, type Diagnostic } from 'xph';
+import { relative } from 'node:path';
+import {
+	configPath,
+	formatInProject,
+	jsonReport,
+	loadConfig,
+	pathFrom,
+	projectPaths,
+	type Diagnostic,
+} from 'xph';
 import { build } from './build.js';
 
 const USAGE = 'Usage: xph-cloudflare <build|check> [config.ts] [--format=json]';
@@ -15,11 +23,8 @@ async function main() {
 		args.some((arg) => arg.startsWith('--') && arg !== '--format=json')
 	)
 		throw new Error(USAGE);
-	const path = paths[0]
-		? resolve(paths[0])
-		: (findConfig(process.cwd()) ?? resolve('xph.config.ts'));
-	const config = await loadConfig(path);
-	const root = resolve(config.root ?? '.');
+	const config = await loadConfig(configPath(paths[0]));
+	const { root } = projectPaths(config);
 	const started = performance.now();
 	const result = await build(config, { write: command === 'build' });
 	if (json) {
@@ -28,11 +33,7 @@ async function main() {
 		return;
 	}
 	const sources = new Map<string, string | undefined>();
-	const format = (d: Diagnostic) => {
-		const location = diagnosticLocation(d, sources);
-		const shown = location.startsWith(root + sep) ? location.slice(root.length + 1) : location;
-		return `${shown} ${d.message}${d.hint ? `\n  hint: ${d.hint}` : ''}`;
-	};
+	const format = (d: Diagnostic) => formatInProject(d, root, sources);
 	for (const d of result.diagnostics.filter((d) => d.severity === 'warning'))
 		console.warn('warning: ' + format(d));
 	const errors = result.diagnostics.filter((d) => d.severity === 'error');
@@ -48,8 +49,7 @@ async function main() {
 		console.log(
 			`xph-cloudflare: ${result.routes.length} routes, ${result.components.size} components built in ${ms}ms → ${relative(process.cwd(), result.outDir) || '.'}`,
 		);
-	for (const route of result.routes)
-		console.log(`  ${route.route}  ${relative(root, route.file).split(sep).join('/')}`);
+	for (const route of result.routes) console.log(`  ${route.route}  ${pathFrom(root, route.file)}`);
 }
 
 main().catch((error) => {

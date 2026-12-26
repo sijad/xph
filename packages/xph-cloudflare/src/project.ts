@@ -1,4 +1,3 @@
-import { relative, sep } from 'node:path';
 import type { Diagnostic } from 'xph';
 import type { Route } from './routes.js';
 
@@ -31,6 +30,3 @@ export function error(
 ): Diagnostic {
 	return { message, filename, severity: 'error', source: 'xph', start, end, hint };
 }
-
-/** A file's path in srcDir, with `/` separators. */
-export const pathIn = (srcDir: string, file: string) => relative(srcDir, file).split(sep).join('/');

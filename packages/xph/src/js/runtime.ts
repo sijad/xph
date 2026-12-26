@@ -5,14 +5,11 @@
  */
 import type { Asset, Component, RenderError as Failure, Slots } from '../../runtime/xph.js';
 import type { Shape } from '../public-data.js';
-import { ATTRIBUTE_NAME, escapeHTML, staticAttribute } from '../static-html.js';
+import { ATTRIBUTE_NAME, escapeHTML, staticAttribute, VOID_ELEMENTS } from '../static-html.js';
 
 type Data = Record<string, unknown>;
 export type SlotFunctions = Record<string, (...args: any[]) => string | Promise<string>>;
 
-const VOID = new Set(
-	'area base br col embed hr img input link meta param source track wbr'.split(' '),
-);
 const UNSAFE = new Set(
 	'script style base meta object embed iframe xmp plaintext noscript noembed noframes'.split(' '),
 );
@@ -228,7 +225,7 @@ export const helpers = {
 		if (UNSAFE.has(value.toLowerCase())) throw new Error('Unsafe dynamic element name.');
 		return value;
 	},
-	close: (tag: string) => (VOID.has(tag.toLowerCase()) ? '' : `</${tag}>`),
+	close: (tag: string) => (VOID_ELEMENTS.has(tag.toLowerCase()) ? '' : `</${tag}>`),
 	/** The failure with its place in a template; the innermost place wins as it passes outward. */
 	located(error: unknown, component: string, at: [start: any, end: any] | undefined): RenderError {
 		const failure = asFailure(error);

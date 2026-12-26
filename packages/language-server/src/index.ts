@@ -37,6 +37,7 @@ import {
 	type CompileResult,
 	type Config,
 	type IR,
+	type Target,
 	explain,
 } from 'xph';
 import {
@@ -112,6 +113,24 @@ function typeProgram(uri: string, result: CompileResult, unsaved: Map<string, st
 		},
 	);
 	return { program, file: program.sourceFile(filename)! };
+}
+
+/** A position in a component, and what the component compiled to. */
+interface TemplateQuery {
+	uri: string;
+	/** The virtual TypeScript file. */
+	filename: string;
+	doc: Document;
+	offset: number;
+	result: CompileResult;
+}
+/** The same position in the virtual TypeScript file. */
+interface VirtualPosition {
+	file: ts.SourceFile;
+	checker: ReturnType<typeof typeProgram>['program']['checker'];
+	pos: number;
+	/** What TypeScript's language server says to the query. */
+	ask(): Promise<any>;
 }
 
 /** TypeScript for the templates of every component. Auto-imports would have no place in them. */
@@ -709,98 +728,115 @@ export class LanguageServer {
 		const uri = params.textDocument.uri,
 			doc = this.documents.get(uri);
 		if (!doc || !this.config.target) return null;
-		const target = this.config.target;
-		if (method === 'textDocument/formatting') {
-			this.formatting++;
-			try {
-				const version = doc.version,
-					source = doc.text;
-				const blocks = extractServerScript(source, this.serverBlock).blocks;
-				const client = blocks.length ? this.languageClient() : undefined;
-				const unavailable = serverLanguage({ ...this.config, target }).unavailable;
-				if (blocks.length && !client && unavailable)
-					this.send({
-						jsonrpc: '2.0',
-						method: 'window/logMessage',
-						params: { type: 3, message: unavailable },
-					});
-				const edits = client
-					? await client.format(
-							uri,
-							source,
-							blocks,
-							await projectFormatOptions(fileURLToPath(uri), params.options),
-						)
-					: [];
-				let text = source;
-				for (const edit of [...edits].reverse()) {
-					text =
-						text.slice(0, sourceOffset(source, edit.range.start)) +
-						edit.newText +
-						text.slice(sourceOffset(source, edit.range.end));
-				}
-				text = await formatComponent(
-					text,
-					fileURLToPath(uri),
-					params.options,
-					(message) =>
-						this.send({
-							jsonrpc: '2.0',
-							method: 'window/logMessage',
-							params: { type: 3, message },
-						}),
-					target,
-				);
-				if (doc.version !== version || this.documents.get(uri) !== doc || text === source)
-					return [];
-				return [
-					{
-						range: { start: { line: 0, character: 0 }, end: position(source, source.length) },
-						newText: text,
-					},
-				];
-			} catch (error) {
-				// Incomplete markup is normal while editing. Leave the entire buffer
-				// untouched, including any server-block edits computed before Astro parsing.
-				if (error instanceof FormattingSyntaxError) return [];
-				throw error;
-			} finally {
-				this.formatting--;
-			}
-		}
-		const filename = fileURLToPath(uri) + '.tsx';
+		if (method === 'textDocument/formatting')
+			return this.formatDocument(uri, doc, params.options, this.config.target);
 		const queryPosition = params.position ?? params.range?.start;
 		const offset = sourceOffset(doc.text, queryPosition);
 		const block = extractServerScript(doc.text, this.serverBlock).blocks.find(
 			(block) => offset >= block.contentStart && offset <= block.contentStart + block.code.length,
 		);
-		const wholeBlock = method === 'textDocument/codeAction' && wantsWholeBlock(params.context);
-		if (block || wholeBlock) {
-			const client = this.languageClient();
-			if (!client) return null;
-			const version = doc.version,
-				text = doc.text;
-			const result = await this.analyzeDocument(uri, doc);
-			if (doc.version !== version || this.documents.get(uri) !== doc) return null;
-			await client.sync(uri, text, version, result);
-			const response =
-				method === 'textDocument/codeAction'
-					? await client.codeActions(uri, params.range, params.context, version)
-					: await client.query(method, uri, params.position, version);
-			return doc.version === version && this.documents.get(uri) === doc ? response : null;
-		}
+		if (block || (method === 'textDocument/codeAction' && wantsWholeBlock(params.context)))
+			return this.queryServerBlock(method, uri, doc, params);
 		if (method === 'textDocument/codeAction') return [];
 		const html = htmlContext(uri, doc.text, offset, this.serverBlock);
-		if (html?.embedded === 'style')
-			return this.stylesheets.query(
-				method,
-				uri,
-				doc.text,
-				doc.version,
-				queryPosition,
-				html.html,
-				html.node,
+		const embedded = await this.queryEmbedded(method, uri, doc, queryPosition, offset, html);
+		if (embedded) return embedded.answer;
+		return this.queryTemplate(method, uri, doc, offset, html);
+	}
+	/** The edit that formats a component: its server blocks first, then the rest. */
+	private async formatDocument(uri: string, doc: Document, options: any, target: Target) {
+		this.formatting++;
+		try {
+			const version = doc.version,
+				source = doc.text;
+			const blocks = extractServerScript(source, this.serverBlock).blocks;
+			const client = blocks.length ? this.languageClient() : undefined;
+			const unavailable = serverLanguage({ ...this.config, target }).unavailable;
+			if (blocks.length && !client && unavailable)
+				this.send({
+					jsonrpc: '2.0',
+					method: 'window/logMessage',
+					params: { type: 3, message: unavailable },
+				});
+			const edits = client
+				? await client.format(
+						uri,
+						source,
+						blocks,
+						await projectFormatOptions(fileURLToPath(uri), options),
+					)
+				: [];
+			let text = source;
+			for (const edit of [...edits].reverse()) {
+				text =
+					text.slice(0, sourceOffset(source, edit.range.start)) +
+					edit.newText +
+					text.slice(sourceOffset(source, edit.range.end));
+			}
+			text = await formatComponent(
+				text,
+				fileURLToPath(uri),
+				options,
+				(message) =>
+					this.send({
+						jsonrpc: '2.0',
+						method: 'window/logMessage',
+						params: { type: 3, message },
+					}),
+				target,
 			);
+			if (doc.version !== version || this.documents.get(uri) !== doc || text === source) return [];
+			return [
+				{
+					range: { start: { line: 0, character: 0 }, end: position(source, source.length) },
+					newText: text,
+				},
+			];
+		} catch (error) {
+			// Incomplete markup is normal while editing. Leave the entire buffer
+			// untouched, including any server-block edits computed before Astro parsing.
+			if (error instanceof FormattingSyntaxError) return [];
+			throw error;
+		} finally {
+			this.formatting--;
+		}
+	}
+	/** Ask the target's language server about a server block. */
+	private async queryServerBlock(method: string, uri: string, doc: Document, params: any) {
+		const client = this.languageClient();
+		if (!client) return null;
+		const { version, text } = doc;
+		const current = () => doc.version === version && this.documents.get(uri) === doc;
+		const result = await this.analyzeDocument(uri, doc);
+		if (!current()) return null;
+		await client.sync(uri, text, version, result);
+		const response =
+			method === 'textDocument/codeAction'
+				? await client.codeActions(uri, params.range, params.context, version)
+				: await client.query(method, uri, params.position, version);
+		return current() ? response : null;
+	}
+	/** Answer in a style, a script, the frontmatter's CSS modules or plain HTML; undefined elsewhere. */
+	private async queryEmbedded(
+		method: string,
+		uri: string,
+		doc: Document,
+		queryPosition: { line: number; character: number },
+		offset: number,
+		html: ReturnType<typeof htmlContext>,
+	): Promise<{ answer: unknown } | undefined> {
+		if (html?.embedded === 'style')
+			return {
+				answer: await this.stylesheets.query(
+					method,
+					uri,
+					doc.text,
+					doc.version,
+					queryPosition,
+					html.html,
+					html.node,
+				),
+			};
 		const front = findFrontmatter(doc.text);
 		const frontmatter = front && { start: front.start, end: front.codeEnd };
 		let script: ScriptRegion | false | undefined;
@@ -818,12 +854,13 @@ export class LanguageServer {
 				projectRoot(this.config, this.rootUri),
 				this.unsaved(),
 			);
-			if (answer) return doc.text === text ? answer : null;
+			if (answer) return { answer: doc.text === text ? answer : null };
 		}
 		if (method === 'textDocument/definition') {
 			const file = scriptFile(fileURLToPath(uri), doc.text, offset);
 			const start = { line: 0, character: 0 };
-			if (file) return [{ uri: pathToFileURL(file).href, range: { start, end: start } }];
+			if (file)
+				return { answer: [{ uri: pathToFileURL(file).href, range: { start, end: start } }] };
 		}
 		if (html?.embedded === 'script') {
 			const { text } = doc;
@@ -835,7 +872,7 @@ export class LanguageServer {
 				html.node,
 				this.unsaved(),
 			);
-			return doc.text === text ? response : null;
+			return { answer: doc.text === text ? response : null };
 		}
 		if (
 			html &&
@@ -846,11 +883,20 @@ export class LanguageServer {
 			if (method === 'textDocument/completion') {
 				const completions = htmlService.doComplete(html.document, queryPosition, html.html);
 				completions.items = completions.items.filter((item) => !/^on/i.test(item.label));
-				return completions;
+				return { answer: completions };
 			}
 			if (method === 'textDocument/hover')
-				return htmlService.doHover(html.document, queryPosition, html.html);
+				return { answer: htmlService.doHover(html.document, queryPosition, html.html) };
 		}
+	}
+	/** Answer from TypeScript, and what the compiler knows of tags, in the template and frontmatter. */
+	private async queryTemplate(
+		method: string,
+		uri: string,
+		doc: Document,
+		offset: number,
+		html: ReturnType<typeof htmlContext>,
+	) {
 		// Complete a trailing dot before handing the template to the strict Astro parser.
 		let completionSource =
 			method === 'textDocument/completion' &&
@@ -869,110 +915,11 @@ export class LanguageServer {
 		const result = await (method === 'textDocument/completion'
 			? this.component(uri, completionSource, true)
 			: this.analyzeDocument(uri, doc));
-		const componentLocation = (name: string) => {
-			const path = name === 'xph.self' ? fileURLToPath(uri) : result.imports[name];
-			return path
-				? {
-						uri: pathToFileURL(resolve(dirname(fileURLToPath(uri)), path)).href,
-						range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
-					}
-				: null;
-		};
-		/** Where an island is defined: its export if TypeScript reads the file, else the file. */
-		const islandLocations = async ({ path, exported }: IslandImport) => {
-			const { code } = result.virtual;
-			const component = `typeof import(${JSON.stringify(path)}).`;
-			const at = exported ? code.indexOf(`<${component}${exported}>`) : -1;
-			if (at >= 0) {
-				const { program } = typeProgram(uri, result, this.unsaved());
-				await typescript.use(new Map([[filename, code]]), optionsOf(filename));
-				typescript.edit(this.unsaved());
-				typescript.refresh(program.imported);
-				const found = await typescript.request(method, filename, {
-					position: position(code, at + 1 + component.length + exported!.lastIndexOf('.') + 1),
-				});
-				const locations = [found ?? []].flat().map(({ uri, range }: any) => ({ uri, range }));
-				if (locations.length) return locations;
-			}
-			const file = islandFile(fileURLToPath(uri), path);
-			const start = { line: 0, character: 0 };
-			return file ? [{ uri: pathToFileURL(file).href, range: { start, end: start } }] : null;
-		};
+		const filename = fileURLToPath(uri) + '.tsx';
+		const query: TemplateQuery = { uri, filename, doc, offset, result };
 		if (method === 'textDocument/definition') {
-			const islands = islandImports(fileURLToPath(uri), doc.text, this.config);
-			const contains = (start: number, end: number) => offset >= start && offset <= end;
-			let namespace = 'html';
-			let island: IslandImport | undefined;
-			const findTag = (
-				nodes: IR[],
-				parentNamespace = 'html',
-			): Extract<IR, { kind: 'element' }> | undefined => {
-				for (const node of nodes) {
-					const currentNamespace =
-						node.kind === 'element' && (node.name === 'svg' || node.name === 'math')
-							? node.name
-							: parentNamespace;
-					if (node.kind === 'element') {
-						const opening = node.start + 1;
-						// An island is an `<xph-island>`, which the source calls by the component's name.
-						const name =
-							(node.name === 'xph-island' && /^[\w$.]+/.exec(doc.text.slice(opening))?.[0]) ||
-							node.name;
-						const closing = doc.text.lastIndexOf('</' + name, node.end);
-						if (
-							contains(opening, opening + name.length) ||
-							(closing >= node.start && contains(closing + 2, closing + 2 + name.length))
-						) {
-							namespace = currentNamespace;
-							island = islandOf(name, islands);
-							return node;
-						}
-					}
-					if ('children' in node) {
-						const name = findTag(
-							node.children,
-							node.kind === 'element' && node.name === 'foreignObject' ? 'html' : currentNamespace,
-						);
-						if (name) return name;
-					}
-					if (node.kind === 'branch') {
-						const name = findTag([...node.yes, ...node.no], currentNamespace);
-						if (name) return name;
-					}
-				}
-			};
-			const tag = findTag(result.ir);
-			if (island) return islandLocations(island);
-			if (tag?.component) return componentLocation(tag.name);
-			if (tag && !tag.tag && !tag.fragment) return nativeTagDefinition(tag.name, namespace);
-			const front = findFrontmatter(doc.text);
-			if (front) {
-				const { start } = front;
-				const file = ts.parse('/frontmatter.ts', front.code);
-				for (const statement of file.statements) {
-					if (!ts.isImportDeclaration(statement)) continue;
-					const name = statement.importClause?.name;
-					if (
-						name &&
-						result.imports[name.text] &&
-						(contains(start + name.getStart(file), start + name.end) ||
-							contains(
-								start + statement.moduleSpecifier.getStart(file),
-								start + statement.moduleSpecifier.end,
-							))
-					)
-						return componentLocation(name.text);
-				}
-			}
-			// Imports that the virtual file has, such as those of helpers and types, are TypeScript's.
-			if (!result.virtual.mappings.some((m) => contains(m.sourceStart, m.sourceEnd))) {
-				const imported = islands.find(({ spans }) =>
-					spans.some(([start, end]) => contains(start, end)),
-				);
-				if (imported) return islandLocations(imported);
-				const path = islands.find(({ specifier: [start, end] }) => contains(start, end));
-				if (path) return islandLocations({ ...path, exported: undefined });
-			}
+			const definition = await this.tagDefinition(query);
+			if (definition !== undefined) return definition;
 		}
 		const mapping = result.virtual.mappings.find(
 			(m) => offset >= m.sourceStart && offset <= m.sourceEnd,
@@ -981,167 +928,284 @@ export class LanguageServer {
 		const pos = mapping.generatedStart + offset - mapping.sourceStart;
 		const { code } = result.virtual;
 		const { program, file } = typeProgram(uri, result, this.unsaved());
-		const { checker } = program;
 		const ask = async () => {
 			await typescript.use(new Map([[filename, code]]), optionsOf(filename));
 			typescript.edit(this.unsaved());
 			typescript.refresh(program.imported);
 			return typescript.request(method, filename, { position: position(code, pos) });
 		};
-		{
-			if (method === 'textDocument/completion') {
-				const completions = await ask();
-				let entries: any[] = (completions?.items ?? completions ?? []).map((item: any) => ({
-					...item,
-					// Optional properties end with a question mark.
-					label: item.label.replace(/\?$/, ''),
-				}));
-				let receiver: ts.Expression | undefined;
-				const findReceiver = (node: ts.Node) => {
-					if (
-						ts.isPropertyAccessExpression(node) &&
-						pos >= node.name.getFullStart() &&
-						pos <= node.name.end
-					)
-						receiver = node.expression;
-					ts.forEachChild(node, findReceiver);
-				};
-				findReceiver(file);
-				const frontEnd = findFrontmatter(doc.text)?.end ?? 0;
-				if (receiver && offset > frontEnd) {
-					const type = checker.getNonNullableType(checker.getTypeAtLocation(receiver));
-					const types = ts.members(type);
-					entries = entries.filter((entry) =>
-						types.every((part) => {
-							if (checker.isArrayType(part))
-								return entry.label === 'length' || entry.label === 'map';
-							if (
-								part.flags &
-								(ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)
-							)
-								return false;
-							const property = checker.getPropertyOfType(part, entry.label);
-							return (
-								!!property &&
-								(!property.declarations.length ||
-									property.declarations.some(({ path }) => !ts.isLibrary(path)))
-							);
-						}),
-					);
+		const at: VirtualPosition = { file, checker: program.checker, pos, ask };
+		if (method === 'textDocument/completion') return this.templateCompletion(query, at);
+		if (method === 'textDocument/definition') return this.templateDefinition(query, at);
+		const info = await ask();
+		return info ? { contents: info.contents } : null;
+	}
+	/** The file of a component by the name that the template calls it. */
+	private componentLocation({ uri, result }: TemplateQuery, name: string) {
+		const path = name === 'xph.self' ? fileURLToPath(uri) : result.imports[name];
+		return path
+			? {
+					uri: pathToFileURL(resolve(dirname(fileURLToPath(uri)), path)).href,
+					range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
 				}
-				return {
-					isIncomplete: false,
-					items: entries.map((e) => ({
-						label: e.label,
-						// Properties are fields to TypeScript.
-						kind: e.kind === 5 ? 10 : 6,
-						sortText: e.sortText,
-					})),
-				};
-			}
-			if (method === 'textDocument/definition') {
-				let cssProperty: ts.PropertyAssignment | undefined;
-				const findCSSProperty = (node: ts.Node) => {
-					if (
-						ts.isPropertyAssignment(node) &&
-						pos >= node.name.getStart(file) &&
-						pos <= node.name.end &&
-						ts.isObjectLiteralExpression(node.parent)
-					) {
-						const type = checker.getContextualType(node.parent);
-						const types = type ? ts.members(type) : [];
-						if (types.some((part) => part.getSymbol()?.name === 'CSSProperties'))
-							cssProperty = node;
-					}
-					ts.forEachChild(node, findCSSProperty);
-				};
-				findCSSProperty(file);
-				if (cssProperty) {
-					const name = cssProperty.name;
-					const key = ts.isIdentifier(name) || ts.isStringLiteral(name) ? name.text : undefined;
-					const declarations = key ? cssPropertyDeclarations(key) : [];
-					if (declarations?.length)
-						return declarations.map((declaration) => {
-							const source = declaration.getSourceFile();
-							const target = ts.isPropertySignatureDeclaration(declaration)
-								? declaration.name
-								: declaration;
-							return {
-								uri: pathToFileURL(source.fileName).href,
-								range: {
-									start: position(source.text, target.getStart(source)),
-									end: position(source.text, target.end),
-								},
-							};
-						});
-				}
-				// The file has the data twice: by itself, and in the element, which knows its type.
-				const data = result.virtual.mappings
-					.filter((m) => offset >= m.sourceStart && offset <= m.sourceEnd)
-					.map((m) => m.generatedStart + offset - m.sourceStart)
-					.map((at) => islandDataProperty(file, checker, at))
-					.find((nodes) => nodes.length);
-				if (data)
-					return data.map((node) => {
-						const source = node.getSourceFile();
-						return {
-							uri: pathToFileURL(source.fileName).href,
-							range: {
-								start: position(source.text, node.getStart(source)),
-								end: position(source.text, node.end),
-							},
-						};
-					});
-				let attribute: ts.JsxAttribute | undefined;
-				const findAttribute = (node: ts.Node) => {
-					if (ts.isJsxAttribute(node) && pos >= node.name.getStart(file) && pos <= node.name.end)
-						attribute = node;
-					ts.forEachChild(node, findAttribute);
-				};
-				findAttribute(file);
-				if (attribute) {
-					const tag = (attribute.parent.parent as ts.JsxOpeningElement).tagName.getText(file);
-					if (result.imports[tag]) {
-						const locations = await this.propDefinitions(
-							uri,
-							result.imports[tag],
-							attribute.name.getText(file),
-						);
-						if (locations.length) return locations;
-					} else {
-						const location = nativeAttributeDefinition(tag, attribute.name.getText(file));
-						if (location) return [location];
-					}
-				}
-				const locations = [];
-				for (const definition of (await ask()) ?? []) {
-					if (definition.uri !== pathToFileURL(filename).href) {
-						locations.push({ uri: definition.uri, range: definition.range });
-						continue;
-					}
-					const { start: at, length } = spanOf(code, definition.range);
-					const target = result.virtual.mappings.find(
-						(m) => at >= m.generatedStart && at < m.generatedEnd,
-					);
-					if (!target) {
-						const location = componentLocation(code.slice(at, at + length));
-						if (location) locations.push(location);
-						continue;
-					}
-					const start = target.sourceStart + at - target.generatedStart;
-					locations.push({
-						uri,
-						range: {
-							start: position(doc.text, start),
-							end: position(doc.text, Math.min(target.sourceEnd, start + length)),
-						},
-					});
-				}
-				return locations.length ? locations : null;
-			}
-			const info = await ask();
-			return info ? { contents: info.contents } : null;
+			: null;
+	}
+	/** Where an island is defined: its export if TypeScript reads the file, else the file. */
+	private async islandLocations(
+		{ uri, filename, result }: TemplateQuery,
+		{ path, exported }: IslandImport,
+	) {
+		const { code } = result.virtual;
+		const component = `typeof import(${JSON.stringify(path)}).`;
+		const at = exported ? code.indexOf(`<${component}${exported}>`) : -1;
+		if (at >= 0) {
+			const { program } = typeProgram(uri, result, this.unsaved());
+			await typescript.use(new Map([[filename, code]]), optionsOf(filename));
+			typescript.edit(this.unsaved());
+			typescript.refresh(program.imported);
+			const found = await typescript.request('textDocument/definition', filename, {
+				position: position(code, at + 1 + component.length + exported!.lastIndexOf('.') + 1),
+			});
+			const locations = [found ?? []].flat().map(({ uri, range }: any) => ({ uri, range }));
+			if (locations.length) return locations;
 		}
+		const file = islandFile(fileURLToPath(uri), path);
+		const start = { line: 0, character: 0 };
+		return file ? [{ uri: pathToFileURL(file).href, range: { start, end: start } }] : null;
+	}
+	/** Where a tag or an import of a component or island is defined; undefined for anything else. */
+	private async tagDefinition(query: TemplateQuery) {
+		const { uri, doc, offset, result } = query;
+		const islands = islandImports(fileURLToPath(uri), doc.text, this.config);
+		const contains = (start: number, end: number) => offset >= start && offset <= end;
+		let namespace = 'html';
+		let island: IslandImport | undefined;
+		const findTag = (
+			nodes: IR[],
+			parentNamespace = 'html',
+		): Extract<IR, { kind: 'element' }> | undefined => {
+			for (const node of nodes) {
+				const currentNamespace =
+					node.kind === 'element' && (node.name === 'svg' || node.name === 'math')
+						? node.name
+						: parentNamespace;
+				if (node.kind === 'element') {
+					const opening = node.start + 1;
+					// An island is an `<xph-island>`, which the source calls by the component's name.
+					const name =
+						(node.name === 'xph-island' && /^[\w$.]+/.exec(doc.text.slice(opening))?.[0]) ||
+						node.name;
+					const closing = doc.text.lastIndexOf('</' + name, node.end);
+					if (
+						contains(opening, opening + name.length) ||
+						(closing >= node.start && contains(closing + 2, closing + 2 + name.length))
+					) {
+						namespace = currentNamespace;
+						island = islandOf(name, islands);
+						return node;
+					}
+				}
+				if ('children' in node) {
+					const name = findTag(
+						node.children,
+						node.kind === 'element' && node.name === 'foreignObject' ? 'html' : currentNamespace,
+					);
+					if (name) return name;
+				}
+				if (node.kind === 'branch') {
+					const name = findTag([...node.yes, ...node.no], currentNamespace);
+					if (name) return name;
+				}
+			}
+		};
+		const tag = findTag(result.ir);
+		if (island) return this.islandLocations(query, island);
+		if (tag?.component) return this.componentLocation(query, tag.name);
+		if (tag && !tag.tag && !tag.fragment) return nativeTagDefinition(tag.name, namespace);
+		const front = findFrontmatter(doc.text);
+		if (front) {
+			const { start } = front;
+			const file = ts.parse('/frontmatter.ts', front.code);
+			for (const statement of file.statements) {
+				if (!ts.isImportDeclaration(statement)) continue;
+				const name = statement.importClause?.name;
+				if (
+					name &&
+					result.imports[name.text] &&
+					(contains(start + name.getStart(file), start + name.end) ||
+						contains(
+							start + statement.moduleSpecifier.getStart(file),
+							start + statement.moduleSpecifier.end,
+						))
+				)
+					return this.componentLocation(query, name.text);
+			}
+		}
+		// Imports that the virtual file has, such as those of helpers and types, are TypeScript's.
+		if (!result.virtual.mappings.some((m) => contains(m.sourceStart, m.sourceEnd))) {
+			const imported = islands.find(({ spans }) =>
+				spans.some(([start, end]) => contains(start, end)),
+			);
+			if (imported) return this.islandLocations(query, imported);
+			const path = islands.find(({ specifier: [start, end] }) => contains(start, end));
+			if (path) return this.islandLocations(query, { ...path, exported: undefined });
+		}
+	}
+	private async templateCompletion(
+		{ doc, offset }: TemplateQuery,
+		{ file, checker, pos, ask }: VirtualPosition,
+	) {
+		const completions = await ask();
+		let entries: any[] = (completions?.items ?? completions ?? []).map((item: any) => ({
+			...item,
+			// Optional properties end with a question mark.
+			label: item.label.replace(/\?$/, ''),
+		}));
+		let receiver: ts.Expression | undefined;
+		const findReceiver = (node: ts.Node) => {
+			if (
+				ts.isPropertyAccessExpression(node) &&
+				pos >= node.name.getFullStart() &&
+				pos <= node.name.end
+			)
+				receiver = node.expression;
+			ts.forEachChild(node, findReceiver);
+		};
+		findReceiver(file);
+		const frontEnd = findFrontmatter(doc.text)?.end ?? 0;
+		if (receiver && offset > frontEnd) {
+			const type = checker.getNonNullableType(checker.getTypeAtLocation(receiver));
+			const types = ts.members(type);
+			entries = entries.filter((entry) =>
+				types.every((part) => {
+					if (checker.isArrayType(part)) return entry.label === 'length' || entry.label === 'map';
+					if (
+						part.flags &
+						(ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)
+					)
+						return false;
+					const property = checker.getPropertyOfType(part, entry.label);
+					return (
+						!!property &&
+						(!property.declarations.length ||
+							property.declarations.some(({ path }) => !ts.isLibrary(path)))
+					);
+				}),
+			);
+		}
+		return {
+			isIncomplete: false,
+			items: entries.map((e) => ({
+				label: e.label,
+				// Properties are fields to TypeScript.
+				kind: e.kind === 5 ? 10 : 6,
+				sortText: e.sortText,
+			})),
+		};
+	}
+	private async templateDefinition(
+		query: TemplateQuery,
+		{ file, checker, pos, ask }: VirtualPosition,
+	) {
+		const { uri, filename, doc, offset, result } = query;
+		const { code } = result.virtual;
+		let cssProperty: ts.PropertyAssignment | undefined;
+		const findCSSProperty = (node: ts.Node) => {
+			if (
+				ts.isPropertyAssignment(node) &&
+				pos >= node.name.getStart(file) &&
+				pos <= node.name.end &&
+				ts.isObjectLiteralExpression(node.parent)
+			) {
+				const type = checker.getContextualType(node.parent);
+				const types = type ? ts.members(type) : [];
+				if (types.some((part) => part.getSymbol()?.name === 'CSSProperties')) cssProperty = node;
+			}
+			ts.forEachChild(node, findCSSProperty);
+		};
+		findCSSProperty(file);
+		if (cssProperty) {
+			const name = cssProperty.name;
+			const key = ts.isIdentifier(name) || ts.isStringLiteral(name) ? name.text : undefined;
+			const declarations = key ? cssPropertyDeclarations(key) : [];
+			if (declarations?.length)
+				return declarations.map((declaration) => {
+					const source = declaration.getSourceFile();
+					const target = ts.isPropertySignatureDeclaration(declaration)
+						? declaration.name
+						: declaration;
+					return {
+						uri: pathToFileURL(source.fileName).href,
+						range: {
+							start: position(source.text, target.getStart(source)),
+							end: position(source.text, target.end),
+						},
+					};
+				});
+		}
+		// The file has the data twice: by itself, and in the element, which knows its type.
+		const data = result.virtual.mappings
+			.filter((m) => offset >= m.sourceStart && offset <= m.sourceEnd)
+			.map((m) => m.generatedStart + offset - m.sourceStart)
+			.map((at) => islandDataProperty(file, checker, at))
+			.find((nodes) => nodes.length);
+		if (data)
+			return data.map((node) => {
+				const source = node.getSourceFile();
+				return {
+					uri: pathToFileURL(source.fileName).href,
+					range: {
+						start: position(source.text, node.getStart(source)),
+						end: position(source.text, node.end),
+					},
+				};
+			});
+		let attribute: ts.JsxAttribute | undefined;
+		const findAttribute = (node: ts.Node) => {
+			if (ts.isJsxAttribute(node) && pos >= node.name.getStart(file) && pos <= node.name.end)
+				attribute = node;
+			ts.forEachChild(node, findAttribute);
+		};
+		findAttribute(file);
+		if (attribute) {
+			const tag = (attribute.parent.parent as ts.JsxOpeningElement).tagName.getText(file);
+			if (result.imports[tag]) {
+				const locations = await this.propDefinitions(
+					uri,
+					result.imports[tag],
+					attribute.name.getText(file),
+				);
+				if (locations.length) return locations;
+			} else {
+				const location = nativeAttributeDefinition(tag, attribute.name.getText(file));
+				if (location) return [location];
+			}
+		}
+		const locations = [];
+		for (const definition of (await ask()) ?? []) {
+			if (definition.uri !== pathToFileURL(filename).href) {
+				locations.push({ uri: definition.uri, range: definition.range });
+				continue;
+			}
+			const { start: at, length } = spanOf(code, definition.range);
+			const target = result.virtual.mappings.find(
+				(m) => at >= m.generatedStart && at < m.generatedEnd,
+			);
+			if (!target) {
+				const location = this.componentLocation(query, code.slice(at, at + length));
+				if (location) locations.push(location);
+				continue;
+			}
+			const start = target.sourceStart + at - target.generatedStart;
+			locations.push({
+				uri,
+				range: {
+					start: position(doc.text, start),
+					end: position(doc.text, Math.min(target.sourceEnd, start + length)),
+				},
+			});
+		}
+		return locations.length ? locations : null;
 	}
 }
 export { checkServerBlocks } from './check.js';

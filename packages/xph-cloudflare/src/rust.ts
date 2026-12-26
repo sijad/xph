@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
-import { basename, dirname, join, relative, sep } from 'node:path';
-import { rustModuleName, type Diagnostic } from 'xph';
-import { error, pathIn, type Backend, type Project } from './project.js';
+import { basename, dirname, join } from 'node:path';
+import { pathFrom, rustModuleName, type Diagnostic } from 'xph';
+import { error, type Backend, type Project } from './project.js';
 import { literalOf, type Route } from './routes.js';
 
 /** The steps of a route's pattern, as the Rust matcher walks them. See `patternOf`. */
@@ -158,7 +158,7 @@ export interface RustRouterOptions {
  * `Err(redirect(…))` are `context()`, `throw notFound()` and `throw redirect(…)`, and `env()` is
  * `env` from "cloudflare:workers".
  */
-export function rustRouter(routes: Route[], options: RustRouterOptions): string {
+function rustRouter(routes: Route[], options: RustRouterOptions): string {
 	const { views, path, endpoints, middleware } = options;
 	const module = (name: string, file: string) =>
 		`#[path = ${JSON.stringify(path(file))}]\npub mod ${name};\n`;
@@ -632,7 +632,7 @@ async function checkRust({ srcDir, routes, middleware }: Project): Promise<Diagn
 				if (isHandler(name) && !names.has(name))
 					diagnostics.push({
 						...error(
-							`${pathIn(srcDir, file)}: \`${name}\` is not async, so it gets no route.`,
+							`${pathFrom(srcDir, file)}: \`${name}\` is not async, so it gets no route.`,
 							file,
 							`Declare it as \`pub async fn ${name}\`, or with a return type that names a \`Future\`. If it is not a handler, rename it or make it private.`,
 						),
@@ -641,7 +641,7 @@ async function checkRust({ srcDir, routes, middleware }: Project): Promise<Diagn
 		if (!handlers.size)
 			diagnostics.push(
 				error(
-					`${pathIn(srcDir, file)} has no handler.`,
+					`${pathFrom(srcDir, file)} has no handler.`,
 					file,
 					glob
 						? globHint
@@ -651,7 +651,7 @@ async function checkRust({ srcDir, routes, middleware }: Project): Promise<Diagn
 		else if (glob)
 			diagnostics.push({
 				...error(
-					`${pathIn(srcDir, file)} re-exports \`*\`, whose handlers get no route.`,
+					`${pathFrom(srcDir, file)} re-exports \`*\`, whose handlers get no route.`,
 					file,
 					globHint,
 				),
@@ -661,7 +661,7 @@ async function checkRust({ srcDir, routes, middleware }: Project): Promise<Diagn
 	if (middleware && !functionsIn(await readFile(middleware, 'utf8')).names.has('on_request'))
 		diagnostics.push(
 			error(
-				`${pathIn(srcDir, middleware)} has no on_request function.`,
+				`${pathFrom(srcDir, middleware)} has no on_request function.`,
 				middleware,
 				'Declare it as `pub async fn on_request(context: Context, next: Next) -> Result`.',
 			),
@@ -677,7 +677,7 @@ async function writeRouter({ outDir, routes, middleware }: Project) {
 		if (type === 'endpoint') endpoints.set(file, await readFile(file, 'utf8'));
 	const code = rustRouter(routes, {
 		views: basename(outDir),
-		path: (file) => relative(directory, file).split(sep).join('/'),
+		path: (file) => pathFrom(directory, file),
 		endpoints,
 		middleware,
 	});

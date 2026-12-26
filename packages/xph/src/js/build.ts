@@ -1,9 +1,10 @@
-import { mkdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { readFile, rm, rmdir } from 'node:fs/promises';
+import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build as bundle } from 'rolldown';
-import { componentImports } from '../components.js';
 import { typeScriptType } from '../contracts.js';
+import { createManifest, writeChanged } from '../output.js';
+import { assetBaseOf, importPath, pathFrom } from '../paths.js';
 import type { Manifest, WriteInput } from '../target.js';
 import type { CompileResult } from '../types.js';
 import { RELATIVE, SERVER_FUNCTION } from './emit.js';
@@ -11,10 +12,7 @@ import { RELATIVE, SERVER_FUNCTION } from './emit.js';
 const RELATIVE_SPECIFIER = new RegExp(`(["'])${RELATIVE}([^"']*)\\1`, 'g');
 
 /** The specifier that imports `to` from the module `from`. */
-function specifier(from: string, to: string): string {
-	const path = relative(dirname(from), to).split(sep).join('/');
-	return path.startsWith('../') ? path : './' + path;
-}
+const specifier = (from: string, to: string) => importPath(dirname(from), to);
 
 let runtime: Promise<string> | undefined;
 /** The runtime as one module without dependencies. */
@@ -102,15 +100,9 @@ async function publish(outDir: string, files: Map<string, string>) {
 				break;
 			}
 	}
-	for (const [path, content] of files) await write(path, content);
-	const names = [...files.keys()].map((path) => relative(outDir, path).split(sep).join('/'));
-	await write(join(outDir, FILE_LIST), JSON.stringify(names.sort(), null, '\t') + '\n');
-}
-
-async function write(path: string, content: string) {
-	if ((await readFile(path, 'utf8').catch(() => undefined)) === content) return;
-	await mkdir(dirname(path), { recursive: true });
-	await writeFile(path, content);
+	for (const [path, content] of files) await writeChanged(path, content);
+	const names = [...files.keys()].map((path) => pathFrom(outDir, path));
+	await writeChanged(join(outDir, FILE_LIST), JSON.stringify(names.sort(), null, '\t') + '\n');
 }
 
 /**
@@ -125,25 +117,14 @@ export async function writeJS({
 	outDir,
 	resolveAssets,
 }: WriteInput): Promise<Manifest> {
-	const base = (config.assetBase ?? '/assets/').replace(/\/?$/, '/');
-	const manifest: Manifest = {};
-	const assetFiles = new Map<string, string>();
-	for (const [file, result] of components) {
-		const key = id(file);
-		manifest[key] = {
-			file: `components/${key}.js`,
-			assets: result.assets
-				.filter((a) => !a.imported)
-				.map((a) => ({
-					type: a.type,
-					url: base + a.filename,
-					...(a.leading ? { leading: true as const } : {}),
-				})),
-			dependencies: componentImports(file, result).map((target) => id(target.file)),
-		};
-		for (const asset of result.assets)
-			assetFiles.set(join(outDir, 'assets', asset.filename), asset.content);
-	}
+	const manifest = createManifest({ components, id }, assetBaseOf(config), (key) => ({
+		file: `components/${key}.js`,
+	}));
+	const assetFiles = new Map(
+		[...components.values()].flatMap(({ assets }) =>
+			assets.map((asset) => [join(outDir, 'assets', asset.filename), asset.content]),
+		),
+	);
 	const assets = resolveAssets(manifest);
 	const modulePath = (key: string) => join(outDir, ...`components/${key}.js`.split('/'));
 	const modules = new Map<string, string>();
@@ -161,8 +142,8 @@ export async function writeJS({
 				'declare const component: Component<Props>;\nexport default component;\n',
 		);
 	}
-	await write(join(outDir, 'xph.js'), await runtimeModule());
-	await write(
+	await writeChanged(join(outDir, 'xph.js'), await runtimeModule());
+	await writeChanged(
 		join(outDir, 'xph.d.ts'),
 		await readFile(new URL('../../runtime/xph.d.ts', import.meta.url), 'utf8'),
 	);

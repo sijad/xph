@@ -472,7 +472,7 @@ export class JsClient implements ServerLanguageClient {
 }
 
 /** Lines that start inside a template literal, or a string continued with a backslash. */
-export function scriptLiteralLines(code: string) {
+function scriptLiteralLines(code: string) {
 	const literal = new Set<number>();
 	const file = ts.parse('/server.ts', code);
 	const visit = (node: ts.Node) => {

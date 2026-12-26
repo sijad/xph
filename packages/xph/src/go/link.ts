@@ -1,15 +1,15 @@
 import type { CompileResult } from '../types.js';
-import { typeToken } from '../value-types.js';
+import { linkTypes } from '../typed/link.js';
+import type { TypeDef } from '../typed/types.js';
+import { TYPE_TOKEN } from '../value-types.js';
 import { PACKAGE_TOKEN, RUNTIME, SOURCE_TOKEN, goStruct, jsonMethods } from './emit.js';
 import {
 	COMPONENT_TOKEN,
-	TYPE_TOKEN,
 	componentName,
 	componentToken,
 	exported,
 	goString,
 	moduleName,
-	type GoTypeDef,
 } from './types.js';
 
 export interface GoComponent {
@@ -60,31 +60,6 @@ function nameComponents(ids: string[]): Map<string, string> {
 	return names;
 }
 
-/** Final names of shared types: declared names when unique, numbered otherwise. */
-function nameTypes(defs: Map<string, GoTypeDef>, taken: Set<string>): Map<string, string> {
-	const byName = new Map<string, GoTypeDef[]>();
-	for (const def of defs.values()) {
-		let name = def.suggested;
-		if (RESERVED.has(name)) name += 'Type';
-		byName.set(name, [...(byName.get(name) ?? []), def]);
-	}
-	const names = new Map<string, string>();
-	const used = new Set(taken);
-	for (const [name, group] of [...byName].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-		// Declared names win over path-derived ones; ties keep a stable order.
-		group.sort((a, b) =>
-			a.named !== b.named ? (a.named ? -1 : 1) : a.key < b.key ? -1 : a.key > b.key ? 1 : 0,
-		);
-		for (const def of group) {
-			let final = name;
-			for (let n = 2; used.has(final); n++) final = name + n;
-			used.add(final);
-			names.set(typeToken(def.key), final);
-		}
-	}
-	return names;
-}
-
 /** Unique constant names of an enum's values: `ExprsVariantPrimary`. */
 function enumConstants(name: string, values: string[]) {
 	const used = new Set<string>();
@@ -97,7 +72,7 @@ function enumConstants(name: string, values: string[]) {
 	});
 }
 
-function typeDecl(def: GoTypeDef, name: string): string {
+function typeDecl(def: TypeDef, name: string): string {
 	if (def.kind === 'enum') {
 		const values = def.variants!.map((v) => v.json!);
 		let code = `// ${name} is one of ${values.map((v) => JSON.stringify(v)).join(', ')}.\ntype ${name} string\n\n`;
@@ -109,7 +84,7 @@ function typeDecl(def: GoTypeDef, name: string): string {
 	if (def.kind === 'union') {
 		let code = `// ${name} holds exactly one of its variants.\ntype ${name} struct {\n`;
 		for (const v of def.variants!)
-			code += `\t${v.go} *${v.type}${v.json === undefined ? '' : ` \`xph:${goString(v.json)}\``}\n`;
+			code += `\t${v.ident} *${v.type}${v.json === undefined ? '' : ` \`xph:${goString(v.json)}\``}\n`;
 		code += `}\n\n// XphUnion returns the tag property of the union, or "" when it is untagged.\nfunc (${name}) XphUnion() string { return ${goString(def.tag ?? '')} }\n\n`;
 		return code + jsonMethods(name);
 	}
@@ -129,12 +104,6 @@ export function linkGo(
 ): Map<string, string> {
 	const packageName = options.package ?? 'views';
 	const files = new Map<string, string>();
-	const defs = new Map<string, GoTypeDef>();
-	for (const { result } of components)
-		for (const def of result.go?.types ?? []) {
-			const existing = defs.get(def.key);
-			if (!existing || (!existing.named && def.named)) defs.set(def.key, def);
-		}
 
 	const modules = new Map<string, string>();
 	for (const { id } of components) {
@@ -155,21 +124,21 @@ export function linkGo(
 			.add(name + 'Props')
 			.add(name + 'Server');
 	}
-	const typeNames = nameTypes(defs, taken);
+	const shared = linkTypes(
+		components.map((c) => c.result.go?.types),
+		RESERVED,
+		taken,
+	);
 	const resolve = (code: string) =>
-		replaceTokens(replaceTokens(code, typeNames, TYPE_TOKEN), tokens, COMPONENT_TOKEN).replaceAll(
-			PACKAGE_TOKEN,
-			packageName,
-		);
+		replaceTokens(
+			replaceTokens(code, shared.names, TYPE_TOKEN),
+			tokens,
+			COMPONENT_TOKEN,
+		).replaceAll(PACKAGE_TOKEN, packageName);
 
-	const ordered = [...defs.values()].sort((a, b) => {
-		const x = typeNames.get(typeToken(a.key))!,
-			y = typeNames.get(typeToken(b.key))!;
-		return x < y ? -1 : x > y ? 1 : 0;
-	});
 	let types = HEADER + `package ${packageName}\n`;
-	if (ordered.length) types += `\nimport xph ${goString(RUNTIME)}\n\n`;
-	for (const def of ordered) types += typeDecl(def, typeNames.get(typeToken(def.key))!);
+	if (shared.types.length) types += `\nimport xph ${goString(RUNTIME)}\n\n`;
+	for (const { name, def } of shared.types) types += typeDecl(def, name);
 	files.set('types.xph.go', resolve(types).trimEnd() + '\n');
 
 	for (const { id, result } of components)

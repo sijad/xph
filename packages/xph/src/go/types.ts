@@ -1,39 +1,6 @@
 import { createHash } from 'node:crypto';
-import {
-	TYPE_TOKEN,
-	option,
-	pascal,
-	typeKey,
-	typeModel,
-	typeToken,
-	type Field,
-	type RT,
-	type TypeModel,
-} from '../value-types.js';
-
-export { TYPE_TOKEN };
-
-const model: TypeModel = typeModel('Go');
-export const unionType: TypeModel['unionType'] = model.unionType;
-export const contractType: TypeModel['contractType'] = model.contractType;
-export const typeOf: TypeModel['typeOf'] = model.typeOf;
-
-/** A shared type, written to the generated `types.xph.go`. */
-export interface GoTypeDef {
-	key: string;
-	kind: 'struct' | 'enum' | 'union';
-	/** The preferred name: a TypeScript interface or alias name, else a path such as `PageItems`. */
-	suggested: string;
-	/** Whether `suggested` comes from a declared TypeScript name. */
-	named: boolean;
-	fields?: { go: string; json: string; type: string; optional: boolean }[];
-	/** Index-signature keys of a struct, next to its fields. */
-	extra?: { go: string; type: string };
-	/** Enum values, or union variants with their payload types and tags. */
-	variants?: { go: string; json?: string; type?: string }[];
-	/** The tag property of a tagged union. */
-	tag?: string;
-}
+import { TypedTypes, uniqueNames, type TypeDef } from '../typed/types.js';
+import { typeModel, type Field, type RT } from '../value-types.js';
 
 /** Words Go spells in capitals, as `golint` expects. */
 const INITIALISMS = new Set(
@@ -54,18 +21,6 @@ export function exported(name: string): string {
 		.join('');
 	if (!text) text = 'Field';
 	return /^[0-9]/.test(text) ? 'V' + text : text;
-}
-
-/** Unique exported field names of a struct. */
-export function fieldIdents(fields: Field[]): string[] {
-	const used = new Set<string>();
-	return fields.map((field) => {
-		const base = exported(field.json);
-		let ident = base;
-		for (let i = 2; used.has(ident); i++) ident = base + i;
-		used.add(ident);
-		return ident;
-	});
 }
 
 /** A file name for a component id: `ui/PageHeader` → `ui_page_header`. */
@@ -105,11 +60,14 @@ export const componentToken = (id: string) =>
 export const COMPONENT_TOKEN = /__xph_comp_[0-9a-f]{12}/g;
 
 /** Go types used by one component, and the shared types they need. */
-export class GoTypes {
-	readonly defs = new Map<string, GoTypeDef>();
+export class GoTypes extends TypedTypes {
+	readonly model = typeModel('Go');
+	protected readonly extraName = 'Extra';
 
 	/** `component` is the token of the component whose Props and Server are local. */
-	constructor(readonly component: string) {}
+	constructor(readonly component: string) {
+		super();
+	}
 
 	/** Go type code; shared types are written as placeholders. */
 	code(rt: RT): string {
@@ -147,89 +105,18 @@ export class GoTypes {
 		}
 	}
 
-	/** The field holding a struct's index-signature keys, named apart from its fields. */
-	extra(rt: Extract<RT, { k: 'struct' }>) {
-		if (!rt.extra) return;
-		const idents = new Set(fieldIdents(rt.fields));
-		let go = 'Extra';
-		while (idents.has(go)) go += '_';
-		return { go, rt: rt.extra, type: `xph.Map[${this.code(rt.extra)}]` };
+	fieldIdents(fields: Field[]) {
+		return uniqueNames(fields.map((field) => exported(field.json)));
 	}
-
-	/** Fields of a struct with their Go names and types. */
-	fields(rt: Extract<RT, { k: 'struct' }>) {
-		const idents = fieldIdents(rt.fields);
-		return rt.fields.map((f, i) => ({
-			...f,
-			go: idents[i],
-			type: this.code(f.optional ? option(f.rt) : f.rt),
-		}));
+	protected variantName(tag: string) {
+		return exported(tag);
 	}
-
-	/** Variants of a union with their field names: tag values, else the payload's kind. */
-	unionVariants(rt: Extract<RT, { k: 'union' }>) {
-		const used = new Set<string>();
-		const kinds: Partial<Record<RT['k'], string>> = {
-			struct: 'Object',
-			vec: 'List',
-			map: 'Map',
-			string: 'String',
-			enum: 'String',
-			number: 'Number',
-			bool: 'Bool',
-			scalar: 'Scalar',
-			json: 'Json',
-			date: 'Date',
-		};
-		return rt.variants.map((variant) => {
-			const base =
-				variant.tag !== undefined
-					? exported(variant.tag) || 'Empty'
-					: (kinds[variant.rt.k] ?? 'Value');
-			let go = base;
-			for (let i = 2; used.has(go); i++) go = base + i;
-			used.add(go);
-			return { ...variant, go };
-		});
+	/** Enums are string types, whose values need no names. */
+	protected enumVariants(rt: Extract<RT, { k: 'enum' }>) {
+		return rt.values.map((json) => ({ ident: '', json }));
 	}
-
-	private register(rt: Extract<RT, { k: 'enum' | 'struct' | 'union' }>): string {
-		const key = typeKey(rt);
-		const token = typeToken(key);
-		const existing = this.defs.get(key);
-		if (existing) {
-			if (!existing.named && rt.name) {
-				existing.suggested = pascal(rt.name);
-				existing.named = true;
-			}
-			return token;
-		}
-		const def: GoTypeDef = {
-			key,
-			kind: rt.k,
-			suggested: pascal(rt.name ?? rt.hint) || 'Anonymous',
-			named: !!rt.name,
-		};
-		this.defs.set(key, def);
-		if (rt.k === 'enum') def.variants = rt.values.map((json) => ({ go: '', json }));
-		else if (rt.k === 'union') {
-			def.tag = rt.tag;
-			def.variants = this.unionVariants(rt).map((v) => ({
-				go: v.go,
-				type: this.code(v.rt),
-				...(v.tag === undefined ? {} : { json: v.tag }),
-			}));
-		} else {
-			def.fields = this.fields(rt).map(({ go, json, type, optional }) => ({
-				go,
-				json,
-				type,
-				optional,
-			}));
-			const extra = this.extra(rt);
-			if (extra) def.extra = { go: extra.go, type: extra.type };
-		}
-		return token;
+	protected define(def: TypeDef) {
+		return def;
 	}
 }
 

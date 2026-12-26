@@ -2,19 +2,21 @@
 // Must stay the first import: it enables the compile cache before TypeScript loads.
 import './compile-cache.js';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { dirname, relative, resolve, sep } from 'node:path';
+import { dirname, relative, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build, createBuilder, outDirOf, updateOf, type BuildResult } from './build.js';
 import { check } from './check.js';
-import { findConfig, loadConfig } from './config.js';
+import { configPath, configReloader } from './cli-config.js';
+import { loadConfig } from './config.js';
 import { readDocs } from './docs.js';
 import { init, updateAgents } from './init.js';
 import { formatNext, formatPlan, formatResult } from './init-output.js';
 import { templateNames } from './templates.js';
 import { formatComponents, inspectComponents } from './inspect.js';
 import { renderComponent } from './render.js';
-import { formatDiagnostics, jsonReport } from './report.js';
+import { projectPaths } from './paths.js';
+import { formatDiagnostics, jsonReport, reportInProject } from './report.js';
 import {
 	devFile,
 	liveDev,
@@ -25,7 +27,6 @@ import {
 	writeDevSync,
 	writeRevisions,
 } from './rust/cargo.js';
-import { diagnosticLocation } from './source.js';
 import type { Config, Diagnostic } from './types.js';
 const USAGE = `Usage:
   xph build [config.ts] [--format=json] [--out-dir=<dir>] [--cargo]
@@ -72,7 +73,7 @@ async function main() {
 		return;
 	}
 	if (!commands.includes(command)) usage();
-	const flags = new Map<string, string | true>();
+	const flags: Flags = new Map();
 	for (const arg of args.filter((arg) => arg.startsWith('--'))) {
 		const [name, ...value] = arg.slice(2).split('=');
 		flags.set(name, value.length ? value.join('=') : true);
@@ -98,61 +99,8 @@ async function main() {
 		process.stdout.write(readDocs(paths.length ? paths.join(' ') : undefined));
 		return;
 	}
-	if (command === 'init') {
-		const template = flags.get('template');
-		if (paths.length > 1 || template === true) usage();
-		if (!template)
-			throw new Error(
-				`Choose a template: xph init ${paths[0] ?? '[directory]'} --template=<name>\nTemplates: ${templateNames.join(', ')}`,
-			);
-		const directory = resolve(paths[0] ?? '.');
-		const fromHere = relative(process.cwd(), directory);
-		const where = fromHere.startsWith('..') ? directory : fromHere || '.';
-		const interactive = process.stdin.isTTY && process.stdout.isTTY;
-		let answer: boolean | undefined;
-		const result = await init(directory, {
-			template,
-			confirm: flags.has('yes')
-				? () => true
-				: interactive
-					? async (edits, kept) => {
-							console.log(formatPlan(where === '.' ? 'this directory' : where, edits, kept) + '\n');
-							return (answer = await askToContinue());
-						}
-					: undefined,
-		});
-		if (answer === false) {
-			console.log('Cancelled. Nothing was changed.');
-			return;
-		}
-		console.log(
-			`${answer ? '\n' : ''}${formatResult(result, answer === true)}\n\n` +
-				formatNext([...(where === '.' ? [] : [`cd ${where}`]), ...result.next]),
-		);
-		if (result.pending.length)
-			console.log(
-				`\nRun again with --yes to have xph make the changes to ${result.pending.join(', ')} itself.`,
-			);
-		return;
-	}
-	if (command === 'lsp') {
-		if (paths.length > 1) usage();
-		const { start } = await import('./lsp.js');
-		const path = configPath(paths[0]);
-		let config: Partial<Config> = { srcDir: 'src' };
-		let problem: string | undefined;
-		try {
-			config = await loadConfig(path);
-		} catch (e) {
-			problem = (e as Error).message;
-			if ((e as NodeJS.ErrnoException).code !== 'ENOENT') console.error(problem);
-		}
-		start(process.stdin, process.stdout, config, problem, {
-			path,
-			load: () => loadConfig(path),
-		});
-		return;
-	}
+	if (command === 'init') return initProject(paths, flags);
+	if (command === 'lsp') return serveLanguage(paths);
 
 	// check takes component files to report on; other commands take only a config.
 	const files = command === 'check' ? paths.filter((path) => path.endsWith('.xph')) : [];
@@ -172,98 +120,11 @@ async function main() {
 		});
 		const config = await load();
 		if (command === 'dev') return await develop(config, path, load, cargo);
-		if (command === 'agents') {
-			const directory = dirname(path);
-			const result = await updateAgents(directory, config);
-			for (const file of result.created) console.log(`created  ${file}`);
-			for (const file of result.updated) console.log(`updated  ${file}`);
-			for (const file of result.skipped) console.log(`current  ${file}`);
-			return;
-		}
-		if (command === 'render') {
-			// Stop through the render, so that it removes its temporary files.
-			const interrupt = new AbortController();
-			process.once('SIGINT', () => {
-				process.exitCode = 130;
-				interrupt.abort();
-			});
-			const slots = jsonFlag('slots', flags.get('slots'));
-			for (const [name, html] of Object.entries(slots))
-				if (typeof html !== 'string') throw new Error(`--slots: ${name} must be an HTML string.`);
-			const rendered = await renderComponent(config, component, {
-				props: jsonFlag('props', flags.get('props')),
-				server: flags.has('server') ? jsonFlag('server', flags.get('server')) : undefined,
-				slots: slots as Record<string, string>,
-				signal: interrupt.signal,
-			}).catch((error: unknown) => {
-				if (interrupt.signal.aborted) return undefined;
-				throw error;
-			});
-			if (!rendered) return;
-			const { html, diagnostics } = rendered;
-			if (json) process.stdout.write(jsonReport(diagnostics, html === undefined ? {} : { html }));
-			else {
-				report(diagnostics);
-				if (html !== undefined) process.stdout.write(html.endsWith('\n') ? html : html + '\n');
-			}
-			if (html === undefined) process.exitCode = 1;
-			return;
-		}
-		if (command === 'components') {
-			const { components, diagnostics } = await inspectComponents(config);
-			if (json) process.stdout.write(jsonReport(diagnostics, { components }));
-			else {
-				if (components.length) console.log(formatComponents(components));
-				else
-					console.log(
-						'No components found in ' + resolve(config.root ?? '.', config.srcDir ?? 'src'),
-					);
-				report(diagnostics);
-			}
-			if (diagnostics.some((d) => d.severity === 'error')) process.exitCode = 1;
-			return;
-		}
-		if (command === 'check') {
-			const [lsp, noLsp] = [flags.get('lsp'), flags.get('no-lsp')];
-			if ([lsp, noLsp].some((flag) => typeof flag === 'string') || (lsp && noLsp)) usage();
-			const diagnostics = await check(config, {
-				files: files.length ? files.map((file) => resolve(file)) : undefined,
-				lsp: lsp ? 'required' : noLsp ? undefined : 'auto',
-			});
-			const failed = diagnostics.some((d) => d.severity === 'error');
-			if (json) process.stdout.write(jsonReport(diagnostics));
-			else {
-				report(diagnostics);
-				if (!diagnostics.length) console.error('No problems found.');
-			}
-			if (failed) process.exitCode = 1;
-			return;
-		}
-		// Debug builds load the live reload script of a running `xph dev --cargo`.
-		const dev = cargo ? await liveDev(path) : undefined;
-		const client = process.env.PROFILE === 'release' ? undefined : dev?.client;
-		const revisions = client ? await readRevisions(path) : undefined;
-		const result = await build(config, { client, revisions });
-		if (revisions) await writeRevisions(path, revisions);
-		if (cargo) return reportCargo(config, path, result, xphFiles(), devFile(path));
-		const failed = result.diagnostics.some((d) => d.severity === 'error');
-		if (json)
-			process.stdout.write(
-				jsonReport(result.diagnostics, {
-					compiled: result.compiled,
-					components: result.components.size,
-					outDir: result.outDir,
-				}),
-			);
-		else {
-			report(result.diagnostics);
-			console.error(
-				failed
-					? 'Build failed.'
-					: `Compiled ${result.compiled} of ${result.components.size} components in ${result.outDir}`,
-			);
-		}
-		if (failed) process.exitCode = 1;
+		if (command === 'agents') return await writeAgents(config, path);
+		if (command === 'render') return await render(config, component, flags, json);
+		if (command === 'components') return await listComponents(config, json);
+		if (command === 'check') return await checkProject(config, files, flags, json);
+		await buildProject(config, path, cargo, json);
 	} catch (e) {
 		if (!json) throw e;
 		// Configuration and project errors, such as a missing config, in the same shape.
@@ -280,6 +141,155 @@ async function main() {
 		);
 		process.exitCode = 1;
 	}
+}
+
+type Flags = Map<string, string | true>;
+
+async function initProject(paths: string[], flags: Flags) {
+	const template = flags.get('template');
+	if (paths.length > 1 || template === true) usage();
+	if (!template)
+		throw new Error(
+			`Choose a template: xph init ${paths[0] ?? '[directory]'} --template=<name>\nTemplates: ${templateNames.join(', ')}`,
+		);
+	const directory = resolve(paths[0] ?? '.');
+	const fromHere = relative(process.cwd(), directory);
+	const where = fromHere.startsWith('..') ? directory : fromHere || '.';
+	const interactive = process.stdin.isTTY && process.stdout.isTTY;
+	let answer: boolean | undefined;
+	const result = await init(directory, {
+		template,
+		confirm: flags.has('yes')
+			? () => true
+			: interactive
+				? async (edits, kept) => {
+						console.log(formatPlan(where === '.' ? 'this directory' : where, edits, kept) + '\n');
+						return (answer = await askToContinue());
+					}
+				: undefined,
+	});
+	if (answer === false) {
+		console.log('Cancelled. Nothing was changed.');
+		return;
+	}
+	console.log(
+		`${answer ? '\n' : ''}${formatResult(result, answer === true)}\n\n` +
+			formatNext([...(where === '.' ? [] : [`cd ${where}`]), ...result.next]),
+	);
+	if (result.pending.length)
+		console.log(
+			`\nRun again with --yes to have xph make the changes to ${result.pending.join(', ')} itself.`,
+		);
+}
+
+async function serveLanguage(paths: string[]) {
+	if (paths.length > 1) usage();
+	const { start } = await import('./lsp.js');
+	const path = configPath(paths[0]);
+	let config: Partial<Config> = { srcDir: 'src' };
+	let problem: string | undefined;
+	try {
+		config = await loadConfig(path);
+	} catch (e) {
+		problem = (e as Error).message;
+		if ((e as NodeJS.ErrnoException).code !== 'ENOENT') console.error(problem);
+	}
+	start(process.stdin, process.stdout, config, problem, {
+		path,
+		load: () => loadConfig(path),
+	});
+}
+
+async function writeAgents(config: Config, path: string) {
+	const directory = dirname(path);
+	const result = await updateAgents(directory, config);
+	for (const file of result.created) console.log(`created  ${file}`);
+	for (const file of result.updated) console.log(`updated  ${file}`);
+	for (const file of result.skipped) console.log(`current  ${file}`);
+}
+
+async function render(config: Config, component: string, flags: Flags, json: boolean) {
+	// Stop through the render, so that it removes its temporary files.
+	const interrupt = new AbortController();
+	process.once('SIGINT', () => {
+		process.exitCode = 130;
+		interrupt.abort();
+	});
+	const slots = jsonFlag('slots', flags.get('slots'));
+	for (const [name, html] of Object.entries(slots))
+		if (typeof html !== 'string') throw new Error(`--slots: ${name} must be an HTML string.`);
+	const rendered = await renderComponent(config, component, {
+		props: jsonFlag('props', flags.get('props')),
+		server: flags.has('server') ? jsonFlag('server', flags.get('server')) : undefined,
+		slots: slots as Record<string, string>,
+		signal: interrupt.signal,
+	}).catch((error: unknown) => {
+		if (interrupt.signal.aborted) return undefined;
+		throw error;
+	});
+	if (!rendered) return;
+	const { html, diagnostics } = rendered;
+	if (json) process.stdout.write(jsonReport(diagnostics, html === undefined ? {} : { html }));
+	else {
+		report(diagnostics);
+		if (html !== undefined) process.stdout.write(html.endsWith('\n') ? html : html + '\n');
+	}
+	if (html === undefined) process.exitCode = 1;
+}
+
+async function listComponents(config: Config, json: boolean) {
+	const { components, diagnostics } = await inspectComponents(config);
+	if (json) process.stdout.write(jsonReport(diagnostics, { components }));
+	else {
+		if (components.length) console.log(formatComponents(components));
+		else console.log('No components found in ' + projectPaths(config).srcDir);
+		report(diagnostics);
+	}
+	if (diagnostics.some((d) => d.severity === 'error')) process.exitCode = 1;
+}
+
+async function checkProject(config: Config, files: string[], flags: Flags, json: boolean) {
+	const [lsp, noLsp] = [flags.get('lsp'), flags.get('no-lsp')];
+	if ([lsp, noLsp].some((flag) => typeof flag === 'string') || (lsp && noLsp)) usage();
+	const diagnostics = await check(config, {
+		files: files.length ? files.map((file) => resolve(file)) : undefined,
+		lsp: lsp ? 'required' : noLsp ? undefined : 'auto',
+	});
+	const failed = diagnostics.some((d) => d.severity === 'error');
+	if (json) process.stdout.write(jsonReport(diagnostics));
+	else {
+		report(diagnostics);
+		if (!diagnostics.length) console.error('No problems found.');
+	}
+	if (failed) process.exitCode = 1;
+}
+
+async function buildProject(config: Config, path: string, cargo: boolean, json: boolean) {
+	// Debug builds load the live reload script of a running `xph dev --cargo`.
+	const dev = cargo ? await liveDev(path) : undefined;
+	const client = process.env.PROFILE === 'release' ? undefined : dev?.client;
+	const revisions = client ? await readRevisions(path) : undefined;
+	const result = await build(config, { client, revisions });
+	if (revisions) await writeRevisions(path, revisions);
+	if (cargo) return reportCargo(config, path, result, xphFiles(), devFile(path));
+	const failed = result.diagnostics.some((d) => d.severity === 'error');
+	if (json)
+		process.stdout.write(
+			jsonReport(result.diagnostics, {
+				compiled: result.compiled,
+				components: result.components.size,
+				outDir: result.outDir,
+			}),
+		);
+	else {
+		report(result.diagnostics);
+		console.error(
+			failed
+				? 'Build failed.'
+				: `Compiled ${result.compiled} of ${result.components.size} components in ${result.outDir}`,
+		);
+	}
+	if (failed) process.exitCode = 1;
 }
 
 async function askToContinue(): Promise<boolean> {
@@ -321,9 +331,9 @@ function xphFiles(): string[] {
 async function develop(config: Config, path: string, load: () => Promise<Config>, cargo: boolean) {
 	const { createLogger, dev, inside } = await import('./dev.js');
 	const logger = createLogger('xph');
-	const root = resolve(config.root ?? '.');
-	const srcDir = resolve(root, config.srcDir ?? 'src');
+	const { root, srcDir } = projectPaths(config);
 	const outDir = resolve(root, outDirOf(config));
+	const reloadConfig = configReloader(path, config, load, 'xph dev');
 	let rebuild = createBuilder(config);
 	let previous: BuildResult | undefined;
 	const port = cargo ? await freePort((await readDev(path))?.port) : undefined;
@@ -335,14 +345,8 @@ async function develop(config: Config, path: string, load: () => Promise<Config>
 		// outDir, or the directory it is staged in, may be inside srcDir.
 		ignore: (file) => inside(outDir, file) || file.startsWith(outDir + '.xph-'),
 		async build({ sourceOnly, changed, client, watch }) {
-			if (changed.includes(path)) {
-				const next = await load();
-				const nextRoot = resolve(next.root ?? '.');
-				if (
-					resolve(nextRoot, outDirOf(next)) !== outDir ||
-					resolve(nextRoot, next.srcDir ?? 'src') !== srcDir
-				)
-					throw new Error('Source or output directory changed. Restart xph dev.');
+			const next = await reloadConfig(changed);
+			if (next) {
 				rebuild = createBuilder(next);
 				logger.info('config changed, rebuilding');
 			}
@@ -353,15 +357,8 @@ async function develop(config: Config, path: string, load: () => Promise<Config>
 				...(cargo ? { write: false, dev: true } : { client }),
 			});
 			watch(result.inputs);
-			const sources = new Map<string, string | undefined>();
-			const errors: string[] = [];
-			for (const d of result.diagnostics) {
-				const location = diagnosticLocation(d, sources);
-				const message = `${location.startsWith(root + sep) ? location.slice(root.length + 1) : location} ${d.message}${d.hint ? `\n  hint: ${d.hint}` : ''}`;
-				if (d.severity === 'error') errors.push(message);
-				else logger.warn(message);
-			}
-			if (errors.length) throw new Error(errors.join('\n'));
+			const errors = reportInProject(result.diagnostics, root, (message) => logger.warn(message));
+			if (errors) throw new Error(errors);
 			if (!changed.length)
 				logger.info(
 					`${cargo ? 'checked' : 'compiled'} ${result.compiled} of ${result.components.size} components ${logger.dim(`in ${Math.round(performance.now() - started)}ms`)}${cargo ? ' — cargo builds them' : ` → ${logger.dim(outDir)}`}`,
@@ -389,8 +386,3 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
 		console.error(e.message);
 		process.exitCode = 1;
 	});
-
-/** An explicit config, or xph.config.ts in the working directory. */
-function configPath(path?: string): string {
-	return path ? resolve(path) : (findConfig(process.cwd()) ?? resolve('xph.config.ts'));
-}

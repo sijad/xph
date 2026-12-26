@@ -12,6 +12,8 @@ import { componentImports, type ComponentBinding } from './components.js';
 import { devOutput, islandPlugins, type Revisions } from './islands.js';
 import { explainAll } from './explain.js';
 import { importedElsewhere } from './importers.js';
+import { resolveAssets } from './output.js';
+import { idFromPath, isInside, projectPaths } from './paths.js';
 import type { Manifest, TargetBackend } from './target.js';
 import { targetOf } from './targets.js';
 import type { Asset, CompileResult, Config, Diagnostic, Target } from './types.js';
@@ -130,21 +132,14 @@ export function createBuilder(config: Config) {
 	return (options: BuildOptions = {}) => buildProject(project, { revisions, ...options }, cache);
 }
 
-async function buildProject(
-	config: Config,
-	options: BuildOptions,
-	cache?: Map<string, CachedComponent>,
-): Promise<BuildResult> {
-	const target = options.backend ?? targetOf(config.target);
-	const root = resolve(config.root ?? '.'),
-		outDir = resolve(root, outDirOf(config));
-	if (outDir === root || root.startsWith(outDir + sep))
-		throw new Error('outDir must not contain the project root.');
-	const srcDir = resolve(root, config.srcDir ?? 'src');
-	const inside = (parent: string, file: string) => file === parent || file.startsWith(parent + sep);
-	if (!inside(root, srcDir)) throw new Error('srcDir must be inside the project root.');
+/** The project's directories, checked so that building can neither read nor overwrite others. */
+async function checkedPaths(config: Config) {
+	const { root, srcDir } = projectPaths(config);
+	const outDir = resolve(root, outDirOf(config));
+	if (isInside(outDir, root)) throw new Error('outDir must not contain the project root.');
+	if (!isInside(root, srcDir)) throw new Error('srcDir must be inside the project root.');
 	// Sources there would be skipped as output, and could be overwritten.
-	if (inside(outDir, srcDir)) throw new Error('srcDir must not be inside outDir.');
+	if (isInside(outDir, srcDir)) throw new Error('srcDir must not be inside outDir.');
 	const realRoot = await realpath(root);
 	let realSource: string;
 	try {
@@ -152,18 +147,22 @@ async function buildProject(
 	} catch {
 		throw new Error('Unable to read source directory: ' + srcDir);
 	}
-	if (!inside(realRoot, realSource) || realSource !== resolve(realRoot, relative(root, srcDir)))
+	if (!isInside(realRoot, realSource) || realSource !== resolve(realRoot, relative(root, srcDir)))
 		throw new Error('srcDir must be inside the project root.');
+	return { root, srcDir, outDir, realRoot, realSource };
+}
+type Paths = Awaited<ReturnType<typeof checkedPaths>>;
+
+/** The component files in srcDir, sorted. */
+async function findSources({ root, srcDir, outDir }: Paths): Promise<string[]> {
 	const excluded = (file: string) =>
-		inside(outDir, file) ||
+		isInside(outDir, file) ||
 		relative(root, file)
 			.split(sep)
 			.some((part) => part === 'node_modules' || part === '.git');
 	const sources: string[] = [];
 	async function discover(directory: string): Promise<void> {
-		for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a, b) =>
-			a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
-		)) {
+		for (const entry of await readdir(directory, { withFileTypes: true })) {
 			const file = join(directory, entry.name);
 			if (excluded(file) || entry.isSymbolicLink()) continue;
 			if (entry.isDirectory()) await discover(file);
@@ -171,19 +170,28 @@ async function buildProject(
 		}
 	}
 	if (!excluded(srcDir)) await discover(srcDir);
-	sources.sort();
-	let compiled = 0;
+	return sources.sort();
+}
+
+/** The components of a build, before their browser scripts are bundled. */
+interface Compiled {
+	compiled: number;
+	/** What each component was compiled from and to, dependencies first. */
+	entries: Map<string, CachedComponent>;
+}
+
+/** Compile every component after those it renders, reusing unchanged results of `cache`. */
+async function compileComponents(
+	config: Config,
+	options: BuildOptions,
+	target: TargetBackend,
+	{ root, srcDir, realSource }: Paths,
+	sources: string[],
+	cache?: Map<string, CachedComponent>,
+): Promise<Compiled> {
+	const id = (file: string) => idFromPath(srcDir, file);
 	const changed = new Set(options.changed);
 	const discovered = new Set(sources);
-	const nextCache = new Map<string, CachedComponent>();
-	const components = new Map<string, CompileResult>(),
-		diagnostics: Diagnostic[] = [],
-		active = new Set<string>();
-	const id = (file: string) =>
-		relative(srcDir, file)
-			.split(sep)
-			.join('/')
-			.replace(/\.xph$/, '');
 	const sourceText = new Map<string, string>();
 	const unchangedOf = (file: string) => {
 		const previous = cache?.get(file);
@@ -194,11 +202,12 @@ async function buildProject(
 	};
 	// 1. Discover components in dependency order from their imports and contracts.
 	const firsts = new Map<string, CompileResult>(),
-		order: string[] = [];
+		order: string[] = [],
+		active = new Set<string>();
 	async function visit(file: string): Promise<void> {
 		if (active.has(file)) throw new Error('Circular component dependency: ' + file);
 		if (firsts.has(file)) return;
-		if (!discovered.has(file) || !inside(realSource, await realpath(file)))
+		if (!discovered.has(file) || !isInside(realSource, await realpath(file)))
 			throw new Error(
 				'Components must be .xph files inside srcDir and outside excluded directories: ' + file,
 			);
@@ -272,17 +281,15 @@ async function buildProject(
 	}
 
 	// 3. Finish each component after its dependencies.
+	let compiled = 0;
+	const entries = new Map<string, CachedComponent>();
 	for (const file of order) {
 		const source = sourceText.get(file)!;
 		const previous = cache?.get(file);
 		const bindings: Record<string, ComponentBinding> = {};
 		for (const { name, file: child } of componentImports(file, firsts.get(file)!)) {
-			const result = components.get(child)!;
-			bindings[name] = {
-				id: id(child),
-				props: result.props,
-				renderless: result.renderless,
-			};
+			const { props, renderless } = entries.get(child)!.result;
+			bindings[name] = { id: id(child), props, renderless };
 		}
 		const signature = signatureOf(bindings);
 		const ready = prepared.get(file);
@@ -294,7 +301,7 @@ async function buildProject(
 		} else if (reusable(file) && previous!.bindings === signature) result = previous!.result;
 		else result = await compile(source, compileOptions(file, bindings));
 		if (result !== previous?.result) compiled++;
-		nextCache.set(file, {
+		entries.set(file, {
 			source,
 			bindings: signature,
 			typeBindings: signatureOf(
@@ -312,16 +319,26 @@ async function buildProject(
 					? previous.checked
 					: undefined,
 		});
-		components.set(file, result);
-		diagnostics.push(...result.diagnostics.map((d) => ({ ...d, filename: file })));
 	}
 	shared.dispose();
-	if (cache) {
-		cache.clear();
-		for (const [file, entry] of nextCache) cache.set(file, entry);
-	}
-	const inputs = [...components.values()].flatMap((result) => result.inputs ?? []);
-	// Bundle all browser entry points together so shared modules have one identity.
+	return { compiled, entries };
+}
+
+/**
+ * Bundle the components' browser scripts, replacing them in `components`. All entry points go
+ * together, so shared modules have one identity.
+ */
+async function bundleScripts(
+	config: Config,
+	options: BuildOptions,
+	realRoot: string,
+	components: Map<string, CompileResult>,
+	diagnostics: Diagnostic[],
+	inputs: string[],
+	browserInputs: Set<string>,
+	/** Filled with the code in development scripts. */
+	digest: Map<string, string>,
+) {
 	const entries = new Map<string, { file: string; content: string; islands?: boolean }>();
 	for (const [file, result] of components)
 		for (const asset of result.assets)
@@ -331,173 +348,209 @@ async function buildProject(
 					content: asset.content,
 					islands: asset.islands,
 				});
-	const browserInputs = new Set<string>();
+	if (!entries.size) return;
 	const dev = !!config.renderers?.length && (options.dev ?? !!options.client);
-	const digest = new Map<string, string>();
-	if (
-		options.bundle !== false &&
-		entries.size &&
-		!diagnostics.some((d) => d.severity === 'error')
-	) {
-		try {
-			const stylesheets = new Map<string, string[]>();
-			const warn = (message: string) =>
-				void diagnostics.push({ source: 'xph', severity: 'warning', start: 0, end: 0, message });
-			const development = dev && devOutput(realRoot, options.revisions ?? {}, digest);
-			const output = await bundle({
-				input: Object.fromEntries([...entries.keys()].map((key) => [key, '\0' + key])),
-				platform: 'browser',
-				logLevel: 'silent',
-				plugins: [
-					aliasPlugin(browserInputs, (importer) =>
-						importer.startsWith('\0') ? entries.get(importer.slice(1))?.file : undefined,
-					),
-					{
-						name: 'xph-browser',
-						resolveId(source, importer) {
-							if (/^\0entry-\d+$/.test(source)) return source;
-							// Entries resolve their imports from their component's directory.
-							const entry = importer?.startsWith('\0') && entries.get(importer.slice(1));
-							if (entry) return this.resolve(source, entry.file, { skipSelf: true });
-						},
-						load(id) {
-							const entry = id.startsWith('\0') && entries.get(id.slice(1));
-							if (entry) return { code: entry.content, moduleType: 'ts' };
-						},
-						buildEnd() {
-							// The output does not name files of which it only holds inlined constants.
-							for (const id of this.getModuleIds()) if (isFile(id)) browserInputs.add(id);
-						},
+	try {
+		const stylesheets = new Map<string, string[]>();
+		const warn = (message: string) =>
+			void diagnostics.push({ source: 'xph', severity: 'warning', start: 0, end: 0, message });
+		const development = dev && devOutput(realRoot, options.revisions ?? {}, digest);
+		const output = await bundle({
+			input: Object.fromEntries([...entries.keys()].map((key) => [key, '\0' + key])),
+			platform: 'browser',
+			logLevel: 'silent',
+			plugins: [
+				aliasPlugin(browserInputs, (importer) =>
+					importer.startsWith('\0') ? entries.get(importer.slice(1))?.file : undefined,
+				),
+				{
+					name: 'xph-browser',
+					resolveId(source, importer) {
+						if (/^\0entry-\d+$/.test(source)) return source;
+						// Entries resolve their imports from their component's directory.
+						const entry = importer?.startsWith('\0') && entries.get(importer.slice(1));
+						if (entry) return this.resolve(source, entry.file, { skipSelf: true });
 					},
-					...(await islandPlugins(config, realRoot, browserInputs, warn, dev)),
-					svgPlugin(),
-					cssPlugin(browserInputs, realRoot, {
-						plugins: async () => ({
-							config: await loadPostCSS(realRoot),
-							// Not `browserInputs`: Tailwind also reads files of the server, for their classes.
-							read: (file) => void (isDependency(file) || inputs.push(file)),
-							warn,
-						}),
-						known: new Set(
-							[...components.values()].flatMap(({ assets }) =>
-								assets.filter((asset) => asset.leading).map((asset) => asset.content),
-							),
-						),
-						emit: (entry, sheets) => stylesheets.set(entry, sheets),
-					}),
-					...(development ? [development.plugin] : []),
-				],
-				write: false,
-				...(development
-					? {
-							preserveEntrySignatures: 'allow-extension' as const,
-							// A module with an edited constant must run again, not those that use it.
-							optimization: { inlineConst: false },
-						}
-					: {}),
-				output: {
-					format: 'esm',
-					minify: true,
-					entryFileNames: '[name]-[hash].js',
-					chunkFileNames: 'shared-[hash].js',
-					assetFileNames: '[name]-[hash][extname]',
-					...(development ? development.output : {}),
+					load(id) {
+						const entry = id.startsWith('\0') && entries.get(id.slice(1));
+						if (entry) return { code: entry.content, moduleType: 'ts' };
+					},
+					buildEnd() {
+						// The output does not name files of which it only holds inlined constants.
+						for (const id of this.getModuleIds()) if (isFile(id)) browserInputs.add(id);
+					},
 				},
+				...(await islandPlugins(config, realRoot, browserInputs, warn, dev)),
+				svgPlugin(),
+				cssPlugin(browserInputs, realRoot, {
+					plugins: async () => ({
+						config: await loadPostCSS(realRoot),
+						// Not `browserInputs`: Tailwind also reads files of the server, for their classes.
+						read: (file) => void (isDependency(file) || inputs.push(file)),
+						warn,
+					}),
+					known: new Set(
+						[...components.values()].flatMap(({ assets }) =>
+							assets.filter((asset) => asset.leading).map((asset) => asset.content),
+						),
+					),
+					emit: (entry, sheets) => stylesheets.set(entry, sheets),
+				}),
+				...(development ? [development.plugin] : []),
+			],
+			write: false,
+			...(development
+				? {
+						preserveEntrySignatures: 'allow-extension' as const,
+						// A module with an edited constant must run again, not those that use it.
+						optimization: { inlineConst: false },
+					}
+				: {}),
+			output: {
+				format: 'esm',
+				minify: true,
+				entryFileNames: '[name]-[hash].js',
+				chunkFileNames: 'shared-[hash].js',
+				assetFileNames: '[name]-[hash][extname]',
+				...(development ? development.output : {}),
+			},
+		});
+		for (const [file, result] of components)
+			components.set(file, {
+				...result,
+				assets: result.assets.filter((a) => a.type !== 'js'),
 			});
-			for (const [file, result] of components)
-				components.set(file, {
-					...result,
-					assets: result.assets.filter((a) => a.type !== 'js'),
-				});
-			for (const asset of output.output) {
-				const filename = asset.fileName;
-				const key = filename.match(/^(entry-\d+)-/)?.[1];
-				const file = key ? entries.get(key)!.file : entries.values().next().value!.file;
-				components.get(file)!.assets.push({
-					type: 'js',
-					filename,
-					content: asset.type === 'chunk' ? asset.code : String(asset.source),
-					...(key ? {} : { imported: true }),
-					...(key && entries.get(key)!.islands ? { islands: true } : {}),
-				});
+		for (const asset of output.output) {
+			const filename = asset.fileName;
+			const key = filename.match(/^(entry-\d+)-/)?.[1];
+			const file = key ? entries.get(key)!.file : entries.values().next().value!.file;
+			components.get(file)!.assets.push({
+				type: 'js',
+				filename,
+				content: asset.type === 'chunk' ? asset.code : String(asset.source),
+				...(key ? {} : { imported: true }),
+				...(key && entries.get(key)!.islands ? { islands: true } : {}),
+			});
+		}
+		for (const [entry, sheets] of stylesheets)
+			for (const content of sheets) {
+				const { assets } = components.get(entries.get(entry)!.file)!;
+				const filename = `${contentHash(content)}.css`;
+				if (!assets.some((asset) => asset.filename === filename))
+					assets.push({ type: 'css', filename, content });
 			}
-			for (const [entry, sheets] of stylesheets)
-				for (const content of sheets) {
-					const { assets } = components.get(entries.get(entry)!.file)!;
-					const filename = `${contentHash(content)}.css`;
-					if (!assets.some((asset) => asset.filename === filename))
-						assets.push({ type: 'css', filename, content });
-				}
-		} catch (error) {
-			inputs.push(...errorInputs(error));
-			diagnostics.push({
-				source: 'xph',
-				severity: 'error',
-				start: 0,
-				end: 0,
-				message: `Asset: ${(error as Error).message}`,
-			});
-		}
-		inputs.push(...browserInputs);
+	} catch (error) {
+		inputs.push(...errorInputs(error));
+		diagnostics.push({
+			source: 'xph',
+			severity: 'error',
+			start: 0,
+			end: 0,
+			message: `Asset: ${(error as Error).message}`,
+		});
 	}
-	const targetCheck = options.check === false ? undefined : target.check;
-	const unavailable = await targetCheck?.unavailable?.(config, [...components.values()]);
-	if (unavailable) diagnostics.push(unavailable);
-	else if (targetCheck) {
-		const entries = [...components];
-		const unchecked = entries.filter(([file]) => !nextCache.get(file)!.checked);
-		const run = new Set<string>();
-		const checks = await targetCheck.all(
-			unchecked.map(([, component]) => component),
+	inputs.push(...browserInputs);
+}
+
+/** Run the target's own check of the generated code, except where an earlier one still holds. */
+async function checkComponents(
+	config: Config,
+	target: TargetBackend,
+	components: Map<string, CompileResult>,
+	cached: Map<string, CachedComponent>,
+	inputs: string[],
+	browserInputs: Set<string>,
+): Promise<Diagnostic[]> {
+	const { check } = target;
+	if (!check) return [];
+	const unavailable = await check.unavailable?.(config, [...components.values()]);
+	if (unavailable) return [unavailable];
+	const unchecked = [...components].filter(([file]) => !cached.get(file)!.checked);
+	const run = new Set<string>();
+	const checks = await check.all(
+		unchecked.map(([, component]) => component),
+		config,
+		inputs,
+		run,
+	);
+	for (const file of run) browserInputs.delete(file);
+	const checkedFiles = new Map(unchecked.map(([file], index) => [file, checks[index]]));
+	return [...components.keys()].flatMap((file) => {
+		const entry = cached.get(file)!;
+		const checked = entry.checked ?? checkedFiles.get(file)!;
+		// Retry failed checks: an executable or other external condition may recover.
+		if (!checked.length) entry.checked = checked;
+		return checked.map((d) => ({ ...d, filename: file }));
+	});
+}
+
+async function buildProject(
+	config: Config,
+	options: BuildOptions,
+	cache?: Map<string, CachedComponent>,
+): Promise<BuildResult> {
+	const target = options.backend ?? targetOf(config.target);
+	const paths = await checkedPaths(config);
+	const { root, srcDir, outDir, realRoot } = paths;
+	const sources = await findSources(paths);
+	const { compiled, entries } = await compileComponents(
+		config,
+		options,
+		target,
+		paths,
+		sources,
+		cache,
+	);
+	if (cache) {
+		cache.clear();
+		for (const [file, entry] of entries) cache.set(file, entry);
+	}
+	const components = new Map([...entries].map(([file, { result }]) => [file, result]));
+	const found: Diagnostic[] = [...components].flatMap(([file, result]) =>
+		result.diagnostics.map((d) => ({ ...d, filename: file })),
+	);
+	const inputs = [...components.values()].flatMap((result) => result.inputs ?? []);
+	const browserInputs = new Set<string>();
+	const digest = new Map<string, string>();
+	if (options.bundle !== false && !hasErrors(found))
+		await bundleScripts(
 			config,
+			options,
+			realRoot,
+			components,
+			found,
 			inputs,
-			run,
+			browserInputs,
+			digest,
 		);
-		for (const file of run) browserInputs.delete(file);
-		const checkedFiles = new Map(unchecked.map(([file], index) => [file, checks[index]]));
-		for (const [file] of entries) {
-			const entry = nextCache.get(file)!;
-			const checked = entry.checked ?? checkedFiles.get(file)!;
-			// Retry failed checks: an executable or other external condition may recover.
-			if (!checked.length) entry.checked = checked;
-			diagnostics.push(...checked.map((d) => ({ ...d, filename: file })));
-		}
-	}
+	if (options.check !== false)
+		found.push(
+			...(await checkComponents(config, target, components, entries, inputs, browserInputs)),
+		);
 	if (target.sharesScripts)
 		for (const file of await importedElsewhere(
 			options.changed?.filter((file) => browserInputs.has(file)) ?? [],
 			browserInputs,
 			realRoot,
-			(path) => inside(resolve(realRoot, relative(root, outDir)), path),
+			(path) => isInside(resolve(realRoot, relative(root, outDir)), path),
 		))
 			browserInputs.delete(file);
-	diagnostics.splice(
-		0,
-		diagnostics.length,
-		...explainAll(diagnostics, (d) => (d.filename ? sourceText.get(d.filename) : undefined)),
+	const diagnostics = explainAll(found, (d) =>
+		d.filename ? entries.get(d.filename)?.source : undefined,
 	);
-	const failed = diagnostics.some((d) => d.severity === 'error');
+	const failed = hasErrors(diagnostics);
 	const fingerprint = failed ? undefined : outputFingerprint(root, config, components, digest);
-	if (options.write === false || failed)
-		return {
-			compiled,
-			components,
-			diagnostics,
-			outDir,
-			inputs: [...new Set(inputs)],
-			browserInputs: [...browserInputs],
-			manifest: {},
-			target: target.name,
-			build: fingerprint,
-		};
 	const client = options.client && `${options.client}?build=${fingerprint}`;
-	const manifest = await target.write({
-		config,
-		components,
-		id,
-		outDir,
-		resolveAssets: (entries) => resolveAssets(entries, client),
-	});
+	const manifest =
+		options.write === false || failed
+			? {}
+			: await target.write({
+					config,
+					components,
+					id: (file) => idFromPath(srcDir, file),
+					outDir,
+					resolveAssets: (manifest) => resolveAssets(manifest, client),
+				});
 	return {
 		compiled,
 		components,
@@ -510,6 +563,8 @@ async function buildProject(
 		build: fingerprint,
 	};
 }
+
+const hasErrors = (diagnostics: Diagnostic[]) => diagnostics.some((d) => d.severity === 'error');
 
 /**
  * What the build writes, but for the outDir and the live reload script: `xph dev` and a Cargo build
@@ -534,38 +589,4 @@ function outputFingerprint(
 				hash.update(`\0${asset.type}\0${asset.filename}\0`).update(asset.content);
 	}
 	return hash.digest('hex').slice(0, 12);
-}
-
-/**
- * Each component's assets in load order. Each root resolves independently: shared dependencies
- * must retain DFS order even when a parent's own assets overlap those of its dependencies.
- * Frontmatter CSS imports load before dependencies, so a layout's global stylesheet keeps its
- * import position, and `@layer` order statements in it apply first.
- */
-function resolveAssets(manifest: Manifest, client?: string) {
-	const assets: Record<string, { type: string; url: string }[]> = {};
-	for (const component of Object.keys(manifest)) {
-		const seen = new Set<string>();
-		const urls = new Set<string>();
-		const records: { type: string; url: string }[] = [];
-		const visit = (id: string): void => {
-			if (seen.has(id)) return;
-			seen.add(id);
-			const entry = manifest[id];
-			const add = (leading: boolean) => {
-				for (const asset of entry.assets) {
-					if (!asset.leading !== !leading || urls.has(asset.url)) continue;
-					urls.add(asset.url);
-					records.push({ type: asset.type, url: asset.url });
-				}
-			};
-			add(true);
-			for (const dependency of entry.dependencies) visit(dependency);
-			add(false);
-		};
-		visit(component);
-		if (client) records.push({ type: 'js', url: client });
-		assets[component] = records;
-	}
-	return assets;
 }

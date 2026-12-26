@@ -11,7 +11,13 @@ import {
 	type TemplateNode,
 	type TemplateRoot,
 } from './astro.js';
-import { contract, hasFunction, interfaceContract, SyntaxOnlyContractError } from './contracts.js';
+import {
+	contract,
+	hasFunction,
+	interfaceContract,
+	SyntaxOnlyContractError,
+	typeScriptType,
+} from './contracts.js';
 import { contractResolver } from './resolved-contracts.js';
 import { literalValue, serializable } from './literal.js';
 import { addInputs, type CompileContext } from './context.js';
@@ -109,7 +115,7 @@ export async function analyzeFrontmatter(
 	for (const n of sf.statements) {
 		try {
 			if (ts.isImportDeclaration(n))
-				await analyzeImport(ctx, fm, n, sf, uses, declare, execute, needsRuntime);
+				await analyzeImport(ctx, fm, n, sf, uses, execute, needsRuntime);
 			else if (ts.isInterfaceDeclaration(n) || ts.isTypeAliasDeclaration(n))
 				declare(unexported(n), n);
 			else if (ts.isVariableStatement(n) && n.declarationList.flags & ts.NodeFlags.Const) {
@@ -222,7 +228,6 @@ async function analyzeImport(
 	n: ts.ImportDeclaration,
 	sf: ts.SourceFile,
 	uses: BindingUses,
-	declare: (text: string, node: ts.Node) => void,
 	execute: (text: string, node: ts.Node) => void,
 	needsRuntime: (reason: string) => void,
 ) {
@@ -242,7 +247,7 @@ async function analyzeImport(
 			end: fm.start + n.end,
 		};
 		const target = ctx.options.components?.[name];
-		const propsType = target ? contractTS(target.props) : '{}';
+		const propsType = target ? typeScriptType(target.props) : '{}';
 		const acceptsClass = target?.props.kind === 'object' && target.props.fields.class;
 		const directiveProps = acceptsClass
 			? `(${propsType} | (Omit<${propsType}, 'class'> & { class?: string; 'class:list': unknown })) & { 'class:list'?: unknown }`
@@ -620,36 +625,4 @@ async function readSvg(file: string): Promise<SvgImport> {
 	});
 	const content = svgSource.slice(root.openingEnd, root.end).replace(/<\/svg\s*>\s*$/, '');
 	return { attributes, content };
-}
-
-function contractTS(c: Contract): string {
-	switch (c.kind) {
-		case 'function':
-			return `(${c.parameters.map((parameter) => `${parameter.name}: ${contractTS(parameter.type)}`).join(', ')}) => ${contractTS(c.returns)}`;
-		case 'string':
-			return c.pattern ?? 'string';
-		case 'number':
-		case 'boolean':
-		case 'null':
-			return c.kind;
-		case 'literal':
-			return JSON.stringify(c.value);
-		case 'array':
-			return `(${contractTS(c.element)})[]`;
-		case 'date':
-			return 'Date';
-		case 'map':
-			return `ReadonlyMap<${c.key}, ${contractTS(c.value)}>`;
-		case 'union':
-			return c.types.map(contractTS).join(' | ');
-		case 'object':
-			return (
-				'{' +
-				(c.index ? `[key: ${c.index.key}]: ${contractTS(c.index.value)}; ` : '') +
-				Object.entries(c.fields)
-					.map(([k, v]) => `${JSON.stringify(k)}${v.optional ? '?' : ''}: ${contractTS(v.type)}`)
-					.join('; ') +
-				'}'
-			);
-	}
 }

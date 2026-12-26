@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
-import { basename, join, relative, resolve, sep } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { build, outDirOf } from './build.js';
+import { idFromPath, projectPaths } from './paths.js';
 import { contractErrors, restorations, typeScriptType } from './contracts.js';
 import { RenderError } from './js/runtime.js';
 import { MissingServerData, run } from './preview/runtime.js';
@@ -91,12 +92,8 @@ export async function renderComponent(
 	{ props = {}, slots = {}, server: given, signal }: RenderOptions = {},
 ): Promise<RenderResult> {
 	const server = given ?? {};
-	const srcDir = resolve(config.root ?? '.', config.srcDir ?? 'src');
-	const idOf = (file: string) =>
-		relative(srcDir, file)
-			.split(sep)
-			.join('/')
-			.replace(/\.xph$/, '');
+	const { srcDir } = projectPaths(config);
+	const idOf = (file: string) => idFromPath(srcDir, file);
 	const { components: results, diagnostics } = await build(config, {
 		write: false,
 		backend: previewBackend(targetOf(config.target)),

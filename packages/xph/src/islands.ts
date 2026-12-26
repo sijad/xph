@@ -3,14 +3,8 @@ import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:p
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { OutputOptions, Plugin } from 'rolldown';
 import { ResolverFactory } from 'rolldown/experimental';
-import {
-	aliasTargets,
-	isExistingFile,
-	moduleAlias,
-	moduleFile,
-	relativePath,
-	withoutAlias,
-} from './aliases.js';
+import { aliasTargets, isExistingFile, moduleAlias, moduleFile, withoutAlias } from './aliases.js';
+import { importPath, pathFrom } from './paths.js';
 import { isCSSModule, isStylesheet } from './bundle.js';
 import { compileSass } from './sass.js';
 import type { Config, IslandCompiler, Renderer } from './types.js';
@@ -73,7 +67,7 @@ function globPattern(glob: string): RegExp {
 /** Whether a renderer's `include` matches a file. */
 function includes(renderer: Renderer, file: string, root: string): boolean {
 	if (renderer.include === undefined) return true;
-	const path = relative(root, file).split(sep).join('/');
+	const path = pathFrom(root, file);
 	return [renderer.include]
 		.flat()
 		.some((include) =>
@@ -89,7 +83,7 @@ function includes(renderer: Renderer, file: string, root: string): boolean {
  * The renderers that handle a file. `include` is about the project's own files, so a dependency's
  * file that none includes is handled by its extension.
  */
-export function renderersOf(file: string, renderers: Renderer[], root: string): Renderer[] {
+function renderersOf(file: string, renderers: Renderer[], root: string): Renderer[] {
 	const able = renderers.filter((renderer) =>
 		renderer.extensions.some((extension) => file.endsWith(extension)),
 	);
@@ -114,7 +108,7 @@ export function islandPath(specifier: string, directory: string, extensions: str
 	for (const target of local ? [resolve(directory, path)] : aliasTargets(path, directory)) {
 		if (isExistingFile(target)) return path;
 		const file = moduleFile(target);
-		if (file) return isIsland(file) ? relativePath(directory, file) : path;
+		if (file) return isIsland(file) ? importPath(directory, file) : path;
 	}
 	return path;
 }
@@ -299,7 +293,7 @@ export type Revisions = Record<string, { code: string; revision: number }>;
  */
 export function devOutput(root: string, revisions: Revisions, digest: Map<string, string>) {
 	const short = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 8);
-	const name = (id: string) => relative(root, id).split(sep).join('/');
+	const name = (id: string) => pathFrom(root, id);
 	const plugin: Plugin = {
 		name: 'xph-dev',
 		renderChunk(code, chunk) {

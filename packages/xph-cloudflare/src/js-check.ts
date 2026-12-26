@@ -2,8 +2,8 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { serverOptions, ts, type Diagnostic } from 'xph';
-import { error, pathIn, type Project } from './project.js';
+import { pathFrom, serverOptions, ts, type Diagnostic } from 'xph';
+import { error, type Project } from './project.js';
 
 const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'ALL'];
 
@@ -110,12 +110,12 @@ export async function checkModules(project: Project): Promise<Diagnostic[]> {
 	for (const { type, file } of routes)
 		if (type === 'endpoint')
 			await check(file, endpointTypes, [
-				`${pathIn(srcDir, file)} exports no handler.`,
+				`${pathFrom(srcDir, file)} exports no handler.`,
 				'Export a function named after each method it handles, such as GET or POST, or ALL. If it is not an endpoint, start its name with _ or move it out of pages.',
 			]);
 	if (middleware)
 		await check(middleware, { onRequest: 'MiddlewareHandler' }, [
-			`${pathIn(srcDir, middleware)} does not export onRequest.`,
+			`${pathFrom(srcDir, middleware)} does not export onRequest.`,
 			'Export it as `export const onRequest: MiddlewareHandler = (context, next) => next();`.',
 		]);
 	if (!checks.length) return diagnostics;

@@ -1,5 +1,5 @@
 import { readdir, readFile } from 'node:fs/promises';
-import { join, relative, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
 	extractServerScript,
@@ -11,12 +11,10 @@ import {
 	isGoRuntimeImport,
 	linkGo,
 	outDirOf,
+	pathFrom,
 	splitGoImports,
 	targetOf,
 	type CompileResult,
-	type Config,
-	type LanguageServerOptions,
-	type Mapping,
 	offsetAt as offset,
 } from 'xph';
 import {
@@ -28,9 +26,8 @@ import {
 	type Range,
 	type TextEdit,
 } from './edits.js';
-import { GeneratedProject, projectRoot } from './project.js';
-import type { CheckedComponent } from './server-language.js';
-import { ProxyClient, type Virtual, type VirtualDocument } from './proxy.js';
+import { GeneratedClient } from './generated.js';
+import type { Virtual, VirtualDocument } from './proxy.js';
 
 /**
  * gopls for Go server blocks. A component's server block runs inside its generated file in the
@@ -43,57 +40,24 @@ import { ProxyClient, type Virtual, type VirtualDocument } from './proxy.js';
  * component. gopls reports positions in the file itself, not those of its `//line`
  * directives.
  */
-export class GoClient extends ProxyClient {
+export class GoClient extends GeneratedClient {
 	protected readonly label = 'Go';
 	protected readonly languageId = 'go';
-	// gopls speaks LSP over stdio without flags.
-	protected override readonly defaultArgs: string[] = [];
-	private readonly root: string;
-	private readonly outDir: string;
-	private readonly generated: GeneratedProject;
-	/** Virtual documents that equal the file on disk up to the block's code. */
-	private unchanged = new Map<string, string>();
+	private readonly outDir = resolve(this.root, outDirOf(this.project));
 
-	constructor(
-		project: Config,
-		options: LanguageServerOptions,
-		rootUri: string | undefined,
-		diagnostics: (uri: string, version: number, items: any[]) => void,
-		log: (message: string) => void,
-	) {
-		super(options, rootUri, diagnostics, log);
-		this.root = projectRoot(project, rootUri);
-		this.outDir = resolve(this.root, outDirOf(project));
-		const srcDir = resolve(this.root, project.srcDir ?? 'src');
-		this.generated = new GeneratedProject(
-			project,
-			this.root,
-			(result) => result.go?.code,
-			(components) =>
-				linkGo(components, {
-					package: goPackageName(this.outDir),
-					source: (id) =>
-						relative(this.outDir, join(srcDir, id + '.xph'))
-							.split(sep)
-							.join('/'),
-				}),
-		);
+	protected codeOf(result: CompileResult) {
+		return result.go?.code;
+	}
+	protected linkFiles(components: { id: string; result: CompileResult }[]) {
+		const srcDir = resolve(this.root, this.project.srcDir ?? 'src');
+		return linkGo(components, {
+			package: goPackageName(this.outDir),
+			source: (id) => pathFrom(this.outDir, join(srcDir, id + '.xph')),
+		});
 	}
 
 	protected watches(uri: string) {
 		return uri.endsWith('.go') || uri.endsWith('/go.mod') || uri.endsWith('/go.sum');
-	}
-	override filesChanged(changes: { uri: string; type: number }[]) {
-		this.generated.filesChanged(changes);
-		super.filesChanged(changes);
-	}
-	override async diagnose(components: Map<string, CheckedComponent>) {
-		this.generated.use(new Map([...components].map(([file, { result }]) => [file, result])));
-		return super.diagnose(components);
-	}
-	override close(uri: string) {
-		this.generated.close(uri);
-		super.close(uri);
 	}
 
 	protected async virtualDocument(
@@ -115,9 +79,7 @@ export class GoClient extends ProxyClient {
 			return this.warn(name, `${file} has no server block markers; rebuild it with this xph.`);
 		this.warned.delete(name);
 		const before = overlay.start + overlay.offset;
-		if (overlay.code.slice(0, before) === editable(saved ?? '').slice(0, before))
-			this.unchanged.set(file, overlay.code);
-		else this.unchanged.delete(file);
+		this.compareSaved(file, overlay.code, saved && editable(saved), before);
 		return {
 			uri: pathToFileURL(file).href,
 			code: overlay.code,
@@ -204,16 +166,6 @@ export class GoClient extends ProxyClient {
 		if (alias) return { type: name };
 		const type = /\ntype \w*?(Props|Server) struct \{\n(?:(?!\}).*\n)*\t$/.exec(before)?.[1];
 		return type ? { type, matches: (member: string) => goFieldName(member) === name } : undefined;
-	}
-
-	/** The generated file is a real file; before the block, an unchanged overlay matches it. */
-	protected override generatedLocation(doc: { code: string; mappings: Mapping[] }, range: Range) {
-		const block = doc.mappings[0];
-		return (
-			!!block &&
-			[...this.unchanged.values()].includes(doc.code) &&
-			offset(doc.code, range.end) <= block.generatedStart
-		);
 	}
 
 	/** The block's imports go at the top of the file and the rest in a function. */

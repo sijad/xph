@@ -1,9 +1,18 @@
 #!/usr/bin/env node
 import { writeFile } from 'node:fs/promises';
-import { resolve, sep } from 'node:path';
+import { resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { createLogger, dev, inside } from './dev.js';
-import { diagnosticLocation, findConfig, jsonReport, loadConfig, type Diagnostic } from 'xph';
+import {
+	configPath,
+	configReloader,
+	jsonReport,
+	loadConfig,
+	outDirOf,
+	projectPaths,
+	reportInProject,
+	type Diagnostic,
+} from 'xph';
 import { build, createBuilder, updateOf, type Result } from './build.js';
 
 const logger = createLogger('xph-wordpress');
@@ -28,26 +37,13 @@ async function main() {
 		throw new Error(
 			'Usage: xph-wordpress <build|dev> [config.ts] | xph-wordpress check [config.ts] [file.xph…] [--format=json]',
 		);
-	const path = configs[0]
-		? resolve(configs[0])
-		: (findConfig(process.cwd()) ?? resolve('xph.config.ts'));
-	let config = await loadConfig(path);
-	const root = resolve(config.root ?? '.');
-	const outDir = resolve(root, config.outDir ?? 'dist');
-	const srcDir = resolve(root, config.srcDir ?? 'src');
+	const path = configPath(configs[0]);
+	const config = await loadConfig(path);
+	const { root, srcDir } = projectPaths(config);
+	const outDir = resolve(root, outDirOf(config));
 
-	/** Log warnings, and return the errors as one message. */
-	function report(diagnostics: Diagnostic[]): string | undefined {
-		const sources = new Map<string, string | undefined>();
-		const errors: string[] = [];
-		for (const d of diagnostics) {
-			const location = diagnosticLocation(d, sources);
-			const message = `${location.startsWith(root + sep) ? location.slice(root.length + 1) : location} ${d.message}${d.code && d.code !== 'xph' ? ` [${d.code}]` : ''}${d.hint ? `\n  hint: ${d.hint}` : ''}`;
-			if (d.severity === 'error') errors.push(message);
-			else logger.warn(message);
-		}
-		return errors.length ? errors.join('\n') : undefined;
-	}
+	const report = (diagnostics: Diagnostic[]) =>
+		reportInProject(diagnostics, root, (message) => logger.warn(message));
 	const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 	const summary = (result: Result, started: number) =>
 		`${count(Object.keys(result.signatures).length, 'block')}, ${result.compiled} of ${result.components.size} components compiled ${logger.dim(`in ${Math.round(performance.now() - started)}ms`)}`;
@@ -74,6 +70,7 @@ async function main() {
 		return;
 	}
 
+	const reloadConfig = configReloader(path, config, () => loadConfig(path), 'xph-wordpress dev');
 	let rebuild = createBuilder(config);
 	let previous: Result | undefined;
 	const server = await dev({
@@ -83,16 +80,9 @@ async function main() {
 		// outDir may be inside srcDir.
 		ignore: (file) => inside(outDir, file),
 		async build({ sourceOnly, changed, client, watch }) {
-			if (changed.includes(path)) {
-				const next = await loadConfig(path);
-				const nextRoot = resolve(next.root ?? '.');
-				if (
-					resolve(nextRoot, next.outDir ?? 'dist') !== outDir ||
-					resolve(nextRoot, next.srcDir ?? 'src') !== srcDir
-				)
-					throw new Error('Source or output directory changed. Restart xph-wordpress dev.');
-				config = next;
-				rebuild = createBuilder(config);
+			const next = await reloadConfig(changed);
+			if (next) {
+				rebuild = createBuilder(next);
 				logger.info('config changed, rebuilding');
 			}
 			const started = performance.now();

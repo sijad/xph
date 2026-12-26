@@ -1,22 +1,20 @@
-import { attributeKind, escapeHTML, mergedAttributes, staticAttribute } from '../static-html.js';
+import { hasWork, serializeAttributes, slotContents } from '../emit.js';
+import { escapeHTML, mergedAttributes, VOID_ELEMENTS } from '../static-html.js';
 import type { CompileContext } from '../context.js';
 import type { MarkupHelper } from '../lower.js';
 import type { ServerBlock } from '../source.js';
 import type { IR } from '../types.js';
+import { pascal, structOf, type RT } from '../value-types.js';
 import type { RustExpressions } from './expressions.js';
 import type { RustLowering } from './lower.js';
 import { SERDE_DERIVE, serdeFieldAttributes, structData, structToData } from './data.js';
 import {
 	componentStruct,
-	contractType,
 	hasDefault,
 	moduleName,
-	pascal,
 	rustString,
 	generics,
 	serverMethods,
-	structOf,
-	type RT,
 } from './types.js';
 
 type Element = Extract<IR, { kind: 'element' }>;
@@ -85,47 +83,11 @@ export function emitRust(
 			return `({ let mut out = ::xph::Out::new();\n${inner}out.into_string() })`;
 		});
 
-	const staticAttributes = new WeakMap<object, string>();
-	const attributeKinds = new WeakMap<object, number>();
-	function validateStaticAttributes(nodes: IR[]) {
-		for (const n of nodes) {
-			if (n.kind === 'element') {
-				if (
-					!n.component &&
-					!n.tag &&
-					!n.attributes.some((a) => a.name === undefined || a.name === 'class:list')
-				) {
-					for (const a of n.attributes) {
-						const constant = staticValues.get(a.code);
-						try {
-							attributeKinds.set(a, attributeKind(a.name!));
-							if (constant)
-								staticAttributes.set(a, staticAttribute(a.name!, constant.value, n.name));
-						} catch (e) {
-							if (constant) error((e as Error).message, a.start ?? n.start, a.end ?? n.end);
-						}
-					}
-				}
-				validateStaticAttributes(n.children);
-			} else if (n.kind === 'branch') {
-				validateStaticAttributes(n.yes);
-				validateStaticAttributes(n.no);
-			} else if (n.kind !== 'text' && n.kind !== 'expression' && n.kind !== 'statement')
-				validateStaticAttributes(n.children);
-		}
-	}
-	validateStaticAttributes(ir);
-	for (const helper of markupHelpers) validateStaticAttributes(helper.nodes);
-
-	const hasWork = (nodes: IR[]): boolean =>
-		nodes.some((node) => {
-			if (node.kind === 'text') return node.value !== '';
-			if (node.kind === 'expression' && staticValues.has(node.code))
-				return escapeHTML(staticValues.get(node.code)!.value) !== '';
-			if (node.kind === 'element' && node.fragment && node.html === undefined)
-				return hasWork(node.children);
-			return true;
-		});
+	const { html: staticAttributes, kinds: attributeKinds } = serializeAttributes(
+		[ir, ...markupHelpers.map((helper) => helper.nodes)],
+		staticValues,
+		error,
+	);
 
 	let tagIndex = 0;
 
@@ -133,34 +95,14 @@ export function emitRust(
 	function componentProps(n: Element, target: RT, path: string): string {
 		const struct = structOf(target)!;
 		const generic = n.attributes.some((a) => a.name === undefined || a.name === 'class:list');
-		if (generic) return `::xph::cast::<${path}>(&${lowering.attributeProps(n.attributes)})?`;
+		if (generic) return `::xph::cast::<${path}>(&${code(lowering.attributeProps(n.attributes))})?`;
 		const values = new Map(n.attributes.map((a) => [a.name!, a.code]));
-		const fields = types.fields(struct);
-		const valueCode = (value: string, target: RT) => {
+		const entries = expressions.structEntries(struct, values, (value, target) => {
 			const constant = staticValues.get(value);
 			return constant ? expressions.value(constant.value, target, expressions.file) : code(value);
-		};
-		const entries = fields.map((f) => {
-			const target = f.optional ? { k: 'option' as const, of: f.rt } : f.rt;
-			const value = values.get(f.json);
-			if (value === undefined)
-				return `${f.rust}: ${target.k === 'option' ? 'None' : 'Default::default()'}`;
-			return `${f.rust}: ${valueCode(value, target)}`;
 		});
-		// Undeclared attributes are index-signature keys, as they are PHP array keys.
-		const extra = types.extra(struct);
-		if (extra)
-			entries.push(
-				`${extra.rust}: ::xph::IndexMap::from([${[...values]
-					.filter(([name]) => !fields.some((f) => f.json === name))
-					.map(
-						([name, value]) => `(String::from(${rustString(name)}), ${valueCode(value, extra.rt)})`,
-					)
-					.join(', ')}])`,
-			);
-		return `${path} { ${entries.join(', ')} }`;
+		return expressions.structLiteral(path, entries);
 	}
-	// Static prop values need a node only to report errors at.
 
 	function emitComponent(n: Element) {
 		if (!n.attributes.length && !n.children.length && isRenderless(n.component!)) return;
@@ -170,27 +112,16 @@ export function emitRust(
 		const target: RT = self
 			? props
 			: structOf(
-					contractType(binding?.props ?? { kind: 'object', fields: {} }, pascal(n.component!)),
+					types.model.contractType(
+						binding?.props ?? { kind: 'object', fields: {} },
+						pascal(n.component!),
+					),
 				)!;
-		const groups = new Map<string, IR[]>();
-		for (const child of n.children) {
-			const assignment =
-				child.kind === 'element' ? child.attributes.find((a) => a.name === 'slot') : undefined;
-			const key = assignment
-				? String(staticValues.get(assignment.code)?.value ?? 'default')
-				: 'default';
-			const children = groups.get(key) ?? [];
-			const content =
-				child.kind === 'element'
-					? { ...child, attributes: child.attributes.filter((a) => a.name !== 'slot') }
-					: child;
-			children.push(
-				...(content.kind === 'element' && content.fragment && content.html === undefined
-					? content.children
-					: [content]),
-			);
-			groups.set(key, children);
-		}
+		const slots = slotContents(
+			n,
+			(code) => String((code && staticValues.get(code)?.value) ?? 'default'),
+			error,
+		);
 		const attributes = n.attributes.filter((a) => a.name !== 'slot');
 		line('{');
 		indent++;
@@ -199,30 +130,17 @@ export function emitRust(
 		);
 		const keys: string[] = [];
 		const arms: (() => void)[] = [];
-		for (const [key, children] of groups) {
-			const callbacks = children.filter((c) => c.kind === 'slot-callback');
-			if (
-				callbacks.length &&
-				(callbacks.length !== 1 ||
-					children.some(
-						(c) => c.kind !== 'slot-callback' && !(c.kind === 'text' && !c.value.trim()),
-					))
-			) {
-				error('A slot callback cannot be combined with other content in the same slot.', n.start);
-				continue;
-			}
-			const callback = callbacks[0]?.kind === 'slot-callback' ? callbacks[0] : undefined;
+		for (const { key, nodes, parameters } of slots) {
 			keys.push(key);
 			arms.push(() => {
 				line(`${rustString(key)} => {`);
 				indent++;
-				const parameters = callback?.parameters ?? [];
 				for (const [i, parameter] of parameters.entries())
 					line(
 						`let ${parameter}: ${lowering.slotParameters.get(parameter) ?? '::xph::Data'} = ::xph::arg(&__xph_args, ${i})?;`,
 					);
 				owned.push(...parameters);
-				emit(callback ? callback.children : children);
+				emit(nodes);
 				flush();
 				owned.splice(owned.length - parameters.length);
 				indent--;
@@ -297,7 +215,7 @@ export function emitRust(
 			line(`out.raw(">");`);
 			indent--;
 			line('}');
-		} else if (!VOIDS.has(n.name)) raw('</' + n.name + '>');
+		} else if (!VOID_ELEMENTS.has(n.name)) raw('</' + n.name + '>');
 	}
 
 	function emit(nodes: IR[]) {
@@ -322,7 +240,7 @@ export function emitRust(
 					emit(n.yes);
 					flush();
 					indent--;
-					if (hasWork(n.no)) {
+					if (hasWork(n.no, staticValues)) {
 						line('} else {');
 						indent++;
 						emit(n.no);
@@ -342,7 +260,7 @@ export function emitRust(
 					break;
 				case 'slot': {
 					const name = n.name ? String(staticValues.get(n.name)?.value ?? 'default') : 'default';
-					if (hasWork(n.children)) {
+					if (hasWork(n.children, staticValues)) {
 						line(`if !slots.render(out, ${rustString(name)}, vec![]).await? {`);
 						indent++;
 						emit(n.children);
@@ -436,10 +354,6 @@ export function endsInValue(code: string): boolean {
 	}
 }
 
-const VOIDS = new Set(
-	'area base br col embed hr img input link meta param source track wbr'.split(' '),
-);
-
 /**
  * A struct declaration. `data` structs (Props) derive `Default` where possible and implement
  * `ToData`/`FromData`; with `serde`, they also derive serde's traits.
@@ -466,11 +380,11 @@ export function structDecl(
 	code += `pub struct ${name}${generics(params)}${bounds.length ? `\nwhere\n${bounds.map((b) => `\t${b},\n`).join('')}` : ' '}{\n`;
 	for (const f of fields) {
 		if (withSerde) code += serdeFieldAttributes(f);
-		code += `\tpub ${f.rust}: ${f.type},\n`;
+		code += `\tpub ${f.ident}: ${f.type},\n`;
 	}
 	const extra = types.extra(struct);
 	if (extra)
-		code += `\t/// Keys of the index signature.\n${withSerde ? '\t#[serde(flatten)]\n' : ''}\tpub ${extra.rust}: ${extra.type},\n`;
+		code += `\t/// Keys of the index signature.\n${withSerde ? '\t#[serde(flatten)]\n' : ''}\tpub ${extra.ident}: ${extra.type},\n`;
 	code += '}\n\n';
 	if (data) code += `impl ::xph::Value for ${name} {}\n\n` + structData(name, fields, extra);
 	// A Server converts to data too, as PHP and Go convert it, for `{...server}` and the like;

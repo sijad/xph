@@ -5,7 +5,7 @@ export type Range = { start: Point; end: Point };
 export type TextEdit = { range: Range; newText: string };
 
 /** The indentation of the first line with code. */
-export const indentationOf = (code: string) => /^(?:[ \t]*\r?\n)*([ \t]*)/.exec(code)![1];
+const indentationOf = (code: string) => /^(?:[ \t]*\r?\n)*([ \t]*)/.exec(code)![1];
 
 /** One level of indentation in LSP formatting options. */
 export const indentationUnit = (options: { tabSize: number; insertSpaces: boolean }) =>
@@ -25,7 +25,7 @@ function convertIndentation(space: string, width: number, unit: string) {
 }
 
 /** Lines that start inside a multiline literal, whose indentation is part of its value. */
-export type LiteralLines = (lines: string[]) => Set<number>;
+type LiteralLines = (lines: string[]) => Set<number>;
 
 /**
  * Replace the code's margin, its first line's indentation, and write each level inside it as

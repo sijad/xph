@@ -1,23 +1,14 @@
-import * as ts from '../ts.js';
-import { Lowering } from '../lower.js';
+import type * as ts from '../ts.js';
 import type { PublicData } from '../public-data.js';
-import type { IR } from '../types.js';
-import { option, pascal, structOf, type RT } from '../value-types.js';
+import type { TypedValue } from '../typed/expressions.js';
+import { TypedLowering } from '../typed/lower.js';
+import { isOption } from '../value-types.js';
 import { dataLiteral, type GoExpressions } from './expressions.js';
-import { contractType, goNumber, goString } from './types.js';
-
-type Attribute = Extract<IR, { kind: 'element' }>['attributes'][number];
-
-const PROPS_CODE = /^xph\.(PropsOf|Merge|ClassProps|ScopedClassProps)\(/;
+import { goNumber, goString } from './types.js';
 
 /** Template lowering with Go code in the IR. */
-export class GoLowering extends Lowering {
-	/** Slot callback parameter → Go type, for converting slot arguments. */
-	readonly slotParameters = new Map<string, string>();
-
-	private get gx() {
-		return this.expressions as GoExpressions;
-	}
+export class GoLowering extends TypedLowering<TypedValue, GoExpressions> {
+	protected readonly propsCode = /^xph\.(PropsOf|Merge|ClassProps|ScopedClassProps)\(/;
 
 	protected override literal(value: unknown): string {
 		if (typeof value === 'string') return goString(value);
@@ -31,168 +22,66 @@ export class GoLowering extends Lowering {
 	protected override publicJSON(data: PublicData): string {
 		const value = (data: PublicData): string =>
 			data.kind === 'value'
-				? `xph.ToData(${this.gx.typed(data.node).code})`
+				? this.data(this.typed.typed(data.node).code)
 				: `xph.PublicObject(${data.entries
 						.map(
 							(entry) => `xph.Public(${goString(entry.key)}, ${value(entry.value)}, ${entry.omit})`,
 						)
 						.join(', ')})`;
 		const code = `xph.PublicJSON(${value(data)})`;
-		this.gx.stringValues.add(code);
+		this.typed.stringValues.add(code);
 		return code;
 	}
 
-	/** Go structs already convert in declaration order. */
-	protected override orderedSpread(
-		_node: ts.Expression,
-		_type: ts.Type,
-		_c: boolean,
-		code: string,
-	) {
-		return code;
+	protected data(code: string) {
+		return `xph.ToData(${code})`;
 	}
-
-	protected override svgDefaults(attributes: { name: string; value: string | true }[]): string {
-		return `xph.PropsOf(${attributes
-			.map(
-				(a) =>
-					`xph.P(${goString(a.name)}, ${typeof a.value === 'string' ? goString(a.value) : 'true'})`,
-			)
-			.join(', ')})`;
+	protected text(value: string) {
+		return goString(value);
 	}
-
-	/** Attribute groups merged into an `xph.Props` map, for spreads and class directives. */
-	override attributeProps(attributes: Attribute[], scopedClass?: string): string {
-		const groups: string[] = [];
-		let named: string[] = [];
-		const flush = () => {
-			if (named.length) groups.push(`xph.PropsOf(${named.join(', ')})`);
-			named = [];
-		};
-		for (const a of attributes) {
-			if (a.name === undefined) {
-				flush();
-				groups.push(PROPS_CODE.test(a.code) ? a.code : `xph.Object(xph.ToData(${a.code}))`);
-			} else named.push(`xph.P(${goString(a.name)}, xph.ToData(${a.code}))`);
-		}
-		flush();
-		const classList = attributes.some((a) => a.name === 'class:list');
-		if (scopedClass !== undefined) {
-			if (classList) return `xph.ScopedClassProps(${goString(scopedClass)}, ${groups.join(', ')})`;
-			return `xph.ClassProps(${[...groups, `xph.PropsOf(xph.P("class:list", ${goString(scopedClass)}))`].join(', ')})`;
-		}
-		if (classList) return `xph.ClassProps(${groups.join(', ')})`;
-		if (groups.length === 0) return 'xph.Props{}';
-		if (groups.length === 1) return groups[0];
-		return `xph.Merge(${groups.join(', ')})`;
+	protected entry(name: string, data: string) {
+		return `xph.P(${goString(name)}, ${data})`;
 	}
-
-	/** The Go type a component declares for a prop, when it declares one. */
-	propType(element: string, name: string): RT | undefined {
-		let struct;
-		if (element === 'xph.self') struct = this.gx.props.of;
-		else {
-			const contract = this.ctx.options.components?.[element]?.props;
-			if (!contract) return;
-			struct = structOf(contractType(contract, pascal(element)));
-		}
-		const field = struct?.fields.find((f) => f.json === name);
-		if (!field) return struct?.extra;
-		return field.optional ? option(field.rt) : field.rt;
+	protected constantEntry(name: string, value: string | true) {
+		return this.entry(name, typeof value === 'string' ? goString(value) : 'true');
 	}
-
-	protected override attributeCode(
-		name: string,
-		expression: ts.Expression,
-		component: boolean,
-		element = '',
-	): string {
-		if (component && name !== 'class:list') {
-			const target = this.propType(element, name);
-			if (target) return this.gx.emitAs(expression, target);
-		}
-		return super.attributeCode(name, expression, component, element);
+	protected group(entries: string[]) {
+		return `xph.PropsOf(${entries.join(', ')})`;
 	}
-
-	protected override classCode(node: ts.Expression): string {
-		const { gx } = this;
-		const { checker } = gx;
-		if (ts.isParenthesizedExpression(node)) return this.classCode(node.expression);
-		if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return gx.emit(node);
-		if (gx.foldConstants && typeof gx.staticValue(node)?.value === 'string') return gx.emit(node);
-		if (ts.isArrayLiteralExpression(node))
-			return `xph.ClassList([]xph.Data{${node.elements
-				.map((item) => `xph.ToData(${this.classCode(item as ts.Expression)})`)
-				.join(', ')}}, false)`;
-		if (ts.isConditionalExpression(node))
-			return `func() xph.Data { if ${gx.condition(node.condition)} { return xph.ToData(${this.classCode(node.whenTrue)}) }; return xph.ToData(${this.classCode(node.whenFalse)}) }()`;
-		if (
-			ts.isBinaryExpression(node) &&
-			gx.computedClasses(node.right) &&
-			node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
-		)
-			return `func() xph.Data { if ${gx.condition(node.left)} { return xph.ToData(${this.classCode(node.right)}) }; return xph.ToData(nil) }()`;
-		const computed = gx.computedClasses(node);
-		if (computed)
-			return `xph.ClassList([]xph.Data{${computed
-				.map(
-					([name, condition]) =>
-						`func() xph.Data { if ${gx.condition(condition)} { return xph.ToData(${goString(name)}) }; return xph.ToData(nil) }()`,
-				)
-				.join(', ')}}, false)`;
-		const type = checker.getTypeAtLocation(node);
-		const types = ts.members(type);
-		const list = (t: ts.Type) => checker.isArrayType(t) || checker.isTupleType(t);
-		const object =
-			!types.some(list) && types.some((t) => !!(t.flags & ts.TypeFlags.Object) && !list(t));
-		return `xph.ClassList(xph.ToData(${gx.emit(node)}), ${object})`;
+	protected spreadGroup(code: string) {
+		return `xph.Object(${this.data(code)})`;
+	}
+	protected merge(groups: string[], classList: boolean, scopedClass?: string) {
+		const list = groups.join(', ');
+		if (classList && scopedClass !== undefined)
+			return `xph.ScopedClassProps(${goString(scopedClass)}, ${list})`;
+		if (classList || scopedClass !== undefined) return `xph.ClassProps(${list})`;
+		return groups.length ? `xph.Merge(${list})` : 'xph.Props{}';
+	}
+	protected classList(data: string, object: boolean) {
+		return `xph.ClassList(${data}, ${object})`;
+	}
+	protected dataList(items: string[]) {
+		return `[]xph.Data{${items.join(', ')}}`;
+	}
+	protected chooseData(test: string, yes: string, no = 'nil') {
+		return `func() xph.Data { if ${test} { return ${this.data(yes)} }; return ${this.data(no)} }()`;
+	}
+	/** A narrowed optional is dereferenced first. */
+	protected loopItems(items: TypedValue) {
+		return isOption(items.rt) ? `xph.Narrow(${items.code})` : undefined;
 	}
 
 	protected override logicalTest(n: ts.BinaryExpression) {
-		const left = this.gx.typed(n.left);
+		const left = this.typed.typed(n.left);
 		const value = '__xph_logical_' + n.getStart();
 		// A constant left operand folds the branch, so the local would go unread, which
 		// Go rejects.
-		const constant = this.gx.staticValue(n.left);
+		const constant = this.typed.staticValue(n.left);
 		return {
 			setup: constant ? [] : [`${value} := ${left.code}`],
 			test: left.rt.k === 'bool' ? value : `xph.Truthy(${value})`,
 			value,
 		};
-	}
-
-	/** JSX used as a value renders inline where it is used; see emitGo. */
-	protected override markupValue(
-		node: ts.JsxElement | ts.JsxSelfClosingElement | ts.JsxFragment,
-	): string {
-		const cached = this.markupCache.get(node);
-		if (cached) return cached;
-		const nodes = this.expressionIR(node);
-		const name = `__xph_markup_${this.markupHelpers.length}__`;
-		this.markupHelpers.push({ name, nodes, parameters: [] });
-		this.markupCache.set(node, name);
-		return name;
-	}
-
-	protected override expressionIR(n: ts.Expression): IR[] {
-		const nodes = super.expressionIR(n);
-		const { gx } = this;
-		if (
-			nodes.length === 1 &&
-			nodes[0].kind === 'loop' &&
-			ts.isCallExpression(n) &&
-			ts.isPropertyAccessExpression(n.expression)
-		) {
-			// Loop over a slice; a narrowed optional is dereferenced first.
-			const items = gx.typed(n.expression.expression);
-			if (items.rt.k === 'option') nodes[0].value = `xph.Narrow(${items.code})`;
-		}
-		if (ts.isArrowFunction(n))
-			for (const parameter of n.parameters)
-				this.slotParameters.set(
-					gx.parameterName(parameter),
-					gx.types.code(gx.parameter(parameter)),
-				);
-		return nodes;
 	}
 }

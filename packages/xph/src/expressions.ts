@@ -313,8 +313,8 @@ export abstract class Expressions {
 			: this.checker.getSymbolAtLocation(n);
 	}
 
-	// Rules shared by the PHP and Rust targets: each target rejects what either one
-	// cannot compile, with the same message.
+	// Rules shared by all targets: each rejects what another one cannot compile, with the
+	// same message.
 
 	/** Languages have different members on their dates and maps, so templates can read none. */
 	private checkBuiltin(n: ts.Expression, base: ts.Type) {
