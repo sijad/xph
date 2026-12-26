@@ -133,7 +133,7 @@ export function emitRust(
 	function componentProps(n: Element, target: RT, path: string): string {
 		const struct = structOf(target)!;
 		const generic = n.attributes.some((a) => a.name === undefined || a.name === 'class:list');
-		if (generic) return `::xph::cast::<${path}>(&${lowering.attributeProps(n.attributes)})?`;
+		if (generic) return `::xph::cast::<${path}>(&${code(lowering.attributeProps(n.attributes))})?`;
 		const values = new Map(n.attributes.map((a) => [a.name!, a.code]));
 		const fields = types.fields(struct);
 		const valueCode = (value: string, target: RT) => {
@@ -160,7 +160,6 @@ export function emitRust(
 			);
 		return `${path} { ${entries.join(', ')} }`;
 	}
-	// Static prop values need a node only to report errors at.
 
 	function emitComponent(n: Element) {
 		if (!n.attributes.length && !n.children.length && isRenderless(n.component!)) return;

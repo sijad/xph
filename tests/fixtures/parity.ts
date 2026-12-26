@@ -88,6 +88,17 @@ export interface Props {
 <i {...props.extra}>scoped</i>
 <style>i { color: red; }</style>
 `,
+	'MarkupSpread.xph': `---
+import MarkupChild from './MarkupChild.xph';
+export interface Props { rest: { title: string } }
+---
+<MarkupChild {...props.rest} icon={<em>{props.rest.title}</em>} />
+`,
+	'MarkupChild.xph': `---
+export interface Props { icon: string; title: string }
+---
+<b set:html={props.icon} /><i>{props.title}</i>
+`,
 	'Animated.xph': `---
 export interface Props { to: string; tag: string; extra: { values: string } }
 ---
@@ -491,6 +502,7 @@ export const cases: [string, Record<string, unknown>][] = [
 		},
 	],
 	['Empty', {}],
+	['MarkupSpread', { rest: { title: '<T>' } }],
 	['Written', { on: true }],
 	...[true, false].map((on): [string, Record<string, unknown>] => [
 		'Alpine',
