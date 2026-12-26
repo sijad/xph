@@ -252,8 +252,8 @@ export class GoExpressions extends TypedExpressions<TypedValue, GoTypes> {
 				: `xph.Args(${args})`;
 		return `out.SlotString(slots, ${name.rt.k === 'string' ? name.code : this.string(name.code)}, ${list})`;
 	}
-	protected serverCall(method: string, args: string[]) {
-		return `server.${method}(${args.join(', ')})`;
+	protected serverCall(server: string, method: string, args: string[]) {
+		return `${server}.${method}(${args.join(', ')})`;
 	}
 
 	protected staticBase(identifier: string) {

@@ -4,7 +4,7 @@ import type { CompileContext } from '../context.js';
 import type { MarkupHelper } from '../lower.js';
 import type { ServerBlock } from '../source.js';
 import type { IR } from '../types.js';
-import { pascal, structOf, type RT } from '../value-types.js';
+import { structOf, type RT } from '../value-types.js';
 import { SELF, type GoExpressions } from './expressions.js';
 import type { GoLowering } from './lower.js';
 import { componentToken, goString, moduleName } from './types.js';
@@ -176,7 +176,7 @@ export function emitGo(
 		slotIndex = 0;
 
 	/** The struct literal of a child's props, or a merge of its attributes cast to them. */
-	function componentProps(n: Element, target: RT, type: string): string {
+	function componentProps(n: Pick<Element, 'attributes'>, target: RT, type: string): string {
 		const struct = structOf(target)!;
 		const generic = n.attributes.some((a) => a.name === undefined || a.name === 'class:list');
 		if (generic)
@@ -194,14 +194,7 @@ export function emitGo(
 		const isSelf = n.component === id;
 		const binding = Object.values(options.components ?? {}).find((c) => c.id === n.component);
 		const token = isSelf ? self : componentToken(n.component!);
-		const target: RT = isSelf
-			? props
-			: structOf(
-					types.model.contractType(
-						binding?.props ?? { kind: 'object', fields: {} },
-						pascal(n.component!),
-					),
-				)!;
+		const target: RT = isSelf ? props : expressions.propsOf(n.component!, binding?.props);
 		const slots = slotContents(
 			n,
 			(code) => String((code && staticValues.get(code)?.value) ?? 'default'),
@@ -327,6 +320,21 @@ export function emitGo(
 				case 'statement':
 					line(code(n.code));
 					break;
+				case 'shared': {
+					const token = componentToken(n.component);
+					const target = expressions.propsOf(n.component, options.components?.[n.name]?.props);
+					line('{');
+					indent++;
+					line(
+						`${n.binding} := server${token}(out.Context(), ${componentProps(n, target, `${token}Props`)})`,
+					);
+					line(`_ = ${n.binding}`);
+					emit(n.children);
+					flush();
+					indent--;
+					line('}');
+					break;
+				}
 				case 'element':
 					if (n.fragment) {
 						if (n.html !== undefined) line(`out.HTML(${code(n.html)})`);
@@ -359,6 +367,7 @@ export function emitGo(
 	for (const declaration of expressions.statics.values()) go += declaration + '\n\n';
 	if (hasServer) {
 		go += `func server${self}(ctx xph.Context, props *${self}Props) ${self}Server {\n`;
+		if (ctx.result.shared) go += `\tdefer xph.InComponent(${goString(id)})\n`;
 		go += `\ttype Props = ${self}Props\n\ttype Server = ${self}Server\n`;
 		if (block) {
 			// The markers let xph lsp splice an edited block into the generated file; the line
@@ -370,12 +379,14 @@ export function emitGo(
 			go += `\t{\n\t${SERVER_BLOCK_START}\n//line ${SOURCE_TOKEN}:${sourceLine}:${column}\n${split.code}\n${RESTORE}\n\t${SERVER_BLOCK_END}\n\t}\n}\n\n`;
 		} else go += '\tpanic("unreachable")\n}\n\n';
 	}
-	go += `func render${self}(out *xph.Out, props *${self}Props, slots xph.Slots) {\n`;
-	go += `\tdefer xph.InComponent(${goString(id)})\n`;
-	if (hasServer) go += `\tserver := server${self}(out.Context(), props)\n\t_ = server\n`;
-	go += body;
-	go += '}\n\n';
-	go += `// ${self} is the \`${id}\` component.\nvar ${self} = xph.Component[${self}Props]{ID: ${goString(id)}, RenderInto: render${self}}\n`;
+	if (!ctx.result.shared) {
+		go += `func render${self}(out *xph.Out, props *${self}Props, slots xph.Slots) {\n`;
+		go += `\tdefer xph.InComponent(${goString(id)})\n`;
+		if (hasServer) go += `\tserver := server${self}(out.Context(), props)\n\t_ = server\n`;
+		go += body;
+		go += '}\n\n';
+		go += `// ${self} is the \`${id}\` component.\nvar ${self} = xph.Component[${self}Props]{ID: ${goString(id)}, RenderInto: render${self}}\n`;
+	}
 	go = go.replaceAll(SELF, self);
 	// After the block, positions are the generated file's own again.
 	const at = go.indexOf(RESTORE);

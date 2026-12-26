@@ -30,6 +30,13 @@ export function run(
 	const functions = new Map<string, Render>();
 	const $ = {
 		...helpers,
+		async shared(id: string): Promise<Data> {
+			try {
+				return components.get(id)!.server();
+			} catch (error) {
+				throw failedIn(error, id);
+			}
+		},
 		async render(id: string, props: Data, slots: Slots): Promise<string> {
 			const { code, server } = components.get(id)!;
 			let render = functions.get(id);

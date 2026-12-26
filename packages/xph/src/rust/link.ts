@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { CompileResult } from '../types.js';
-import { linkTypes } from '../typed/link.js';
+import { linkTypes, sharedFirst } from '../typed/link.js';
 import { TYPE_TOKEN } from '../value-types.js';
 import { enumData, SERDE_DERIVE, serdeFieldAttributes, structData, unionData } from './data.js';
 import { componentStruct, moduleName, rustString, type RustTypeDef } from './types.js';
@@ -101,7 +101,7 @@ export function linkRust(
 ): Map<string, string> {
 	const files = new Map<string, string>();
 	const shared = linkTypes(
-		components.map((c) => c.result.rust?.types),
+		sharedFirst(components).map((c) => c.result.rust?.types),
 		RESERVED,
 	);
 	const resolve = (code: string, prefix: string) =>
@@ -124,8 +124,9 @@ export function linkRust(
 	for (const { id, result } of components)
 		files.set(moduleName(id) + '.rs', resolve(result.rust?.code ?? '', 'super::types::'));
 
+	const rendered = components.filter(({ result }) => !result.shared);
 	const exported = new Map<string, number>();
-	for (const { id } of components) {
+	for (const { id } of rendered) {
 		const name = componentStruct(id);
 		exported.set(name, (exported.get(name) ?? 0) + 1);
 	}
@@ -134,7 +135,7 @@ export function linkRust(
 		'#![allow(dead_code, unused_imports, non_snake_case, clippy::all)]\n\npub mod types;\n';
 	for (const { id } of components) root += `pub mod ${moduleName(id)};\n`;
 	root += '\n';
-	for (const { id } of components) {
+	for (const { id } of rendered) {
 		const name = componentStruct(id);
 		if (exported.get(name) === 1 && !RESERVED.has(name) && name !== 'MANIFEST')
 			root += `pub use ${moduleName(id)}::${name};\n`;
@@ -142,7 +143,7 @@ export function linkRust(
 	root +=
 		'\n/// Every component with its assets, for `xph::Renderer` and framework integrations.\n';
 	root += 'pub static MANIFEST: ::xph::Manifest = ::xph::Manifest {\n\tcomponents: &[\n';
-	for (const { id, assets = [] } of components)
+	for (const { id, assets = [] } of rendered)
 		root += `\t\t::xph::Entry {\n\t\t\tid: ${rustString(id)},\n\t\t\tassets: &[${assets.join(', ')}],\n\t\t},\n`;
 	root += '\t],\n\tassets: &[\n';
 	for (const asset of options.assets ?? [])

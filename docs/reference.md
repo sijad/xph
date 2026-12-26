@@ -211,6 +211,50 @@ export interface Server {
 <p>{server.label('Items')} {server.itemCount}</p>
 ```
 
+### Shared server code
+
+To use the same server code in several components, put it in a file whose name ends in
+`.server.xph`, with a `Server` contract and a server block, but no markup. For example,
+`Format.server.xph`:
+
+```astro js
+---
+export interface Props {
+	currency: string;
+}
+
+export interface Server {
+	price(amount: number): string;
+}
+---
+
+<script is:server>
+	return { price: (amount) => props.currency + amount.toFixed(2) };
+</script>
+```
+
+### Using shared server code
+
+Import the file like a component, and read what its block returns in a callback:
+
+```astro
+---
+import Format from './Format.server.xph';
+
+export interface Props {
+	amounts: number[];
+}
+---
+
+<Format currency="$">
+	{({ price }) => (
+		<ul>
+			{props.amounts.map((amount) => <li>{price(amount)}</li>)}
+		</ul>
+	)}
+</Format>
+```
+
 ## Expressions & control flow
 
 ### Text & expressions

@@ -4,7 +4,7 @@ import type { CompileContext } from '../context.js';
 import type { MarkupHelper } from '../lower.js';
 import type { ServerBlock } from '../source.js';
 import type { IR } from '../types.js';
-import { pascal, structOf, type RT } from '../value-types.js';
+import { structOf, type RT } from '../value-types.js';
 import type { RustExpressions } from './expressions.js';
 import type { RustLowering } from './lower.js';
 import { SERDE_DERIVE, serdeFieldAttributes, structData, structToData } from './data.js';
@@ -92,7 +92,7 @@ export function emitRust(
 	let tagIndex = 0;
 
 	/** The struct literal of a child's props, or a JSON merge cast to them. */
-	function componentProps(n: Element, target: RT, path: string): string {
+	function componentProps(n: Pick<Element, 'attributes'>, target: RT, path: string): string {
 		const struct = structOf(target)!;
 		const generic = n.attributes.some((a) => a.name === undefined || a.name === 'class:list');
 		if (generic) return `::xph::cast::<${path}>(&${code(lowering.attributeProps(n.attributes))})?`;
@@ -109,14 +109,7 @@ export function emitRust(
 		const self = n.component === id;
 		const binding = Object.values(options.components ?? {}).find((c) => c.id === n.component);
 		const module = self ? 'self' : `super::${moduleName(n.component!)}`;
-		const target: RT = self
-			? props
-			: structOf(
-					types.model.contractType(
-						binding?.props ?? { kind: 'object', fields: {} },
-						pascal(n.component!),
-					),
-				)!;
+		const target: RT = self ? props : expressions.propsOf(n.component!, binding?.props);
 		const slots = slotContents(
 			n,
 			(code) => String((code && staticValues.get(code)?.value) ?? 'default'),
@@ -270,6 +263,23 @@ export function emitRust(
 					} else line(`slots.render(out, ${rustString(name)}, vec![]).await?;`);
 					break;
 				}
+				case 'shared': {
+					const module = `super::${moduleName(n.component)}`;
+					const target = expressions.propsOf(n.component, options.components?.[n.name]?.props);
+					line('{');
+					indent++;
+					line(`let ${n.binding}_props = ${componentProps(n, target, `${module}::Props`)};`);
+					line(
+						`let ${n.binding}_server = ${module}::${SERVER_FN}(&${n.binding}_props).await.map_err(|error| ::xph::Error::from_server(error).in_component(${rustString(n.component)}))?;`,
+					);
+					// A reference, which slot content copies.
+					line(`let ${n.binding} = &${n.binding}_server;`);
+					emit(n.children);
+					flush();
+					indent--;
+					line('}');
+					break;
+				}
 				case 'statement': {
 					line(code(n.code));
 					const local = /^let\s+(?:mut\s+)?([A-Za-z_]\w*)/.exec(n.code)?.[1];
@@ -307,7 +317,7 @@ export function emitRust(
 		// Methods may borrow props.
 		const type = `Server${generics(methods.map(({ field }) => `impl ${types.code(field.rt)} + 'a`))}`;
 		// An async function: the block can await, and fail with `?` on any error.
-		rust += `#[allow(clippy::needless_return)]\nasync fn ${SERVER_FN}${lt}(props: &${lt ? "'a " : ''}Props) -> ::std::result::Result<${type}, ::xph::ServerError> {\n`;
+		rust += `#[allow(clippy::needless_return)]\n${ctx.result.shared ? 'pub(super) ' : ''}async fn ${SERVER_FN}${lt}(props: &${lt ? "'a " : ''}Props) -> ::std::result::Result<${type}, ::xph::ServerError> {\n`;
 		rust += `\t#[allow(unused_imports)]\n\tuse super::types;\n`;
 		// The markers let xph lsp splice an edited block into the generated module. A block that
 		// ends in `Server { … }` gets its `Ok` here; one that ends in a statement, such as
@@ -317,6 +327,7 @@ export function emitRust(
 			? `${value ? '\t::xph::server_value({\n' : ''}\t${SERVER_BLOCK_START}\n${block.code}\n\t${SERVER_BLOCK_END}\n${value ? '\t})\n' : ''}}\n\n`
 			: '\tunreachable!()\n}\n\n';
 	}
+	if (ctx.result.shared) return rust;
 	rust += `/// Render the component into \`out\`.\n`;
 	rust += `pub async fn render_into(props: &Props, slots: &impl ::xph::Slots, out: &mut ::xph::Out) -> ::xph::Result<()> {\n`;
 	rust += `\tasync {\n`;

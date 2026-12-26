@@ -262,12 +262,31 @@ const NO_SLOTS = slotFunctions();
  */
 const internal = new WeakMap<Component<any>, (props: Data, slots?: SlotFunctions) => Html>();
 
+/** The server blocks of shared server code. */
+const blocks = new WeakMap<object, (props: Data) => Promise<Data>>();
+
+/** Internal: shared server code, from its generated module. */
+export function shared(definition: { id: string; server: (props: Data) => unknown }): {
+	id: string;
+} {
+	const { id, server } = definition;
+	const self = { id };
+	blocks.set(self, async (props) => {
+		try {
+			return ((await server(props)) ?? {}) as Data;
+		} catch (error) {
+			throw failedIn(error, id);
+		}
+	});
+	return self;
+}
+
 /** Internal: a component, from its generated module. */
 export function component(definition: {
 	id: string;
 	assets: Asset[];
-	/** The components its template renders. */
-	uses: Component<any>[];
+	/** The components its template renders, and the shared server code it uses. */
+	uses: { id: string }[];
 	/** Its server block. */
 	server?: (props: Data) => unknown;
 	render: ($: object, props: Data, server: Data, slots: SlotFunctions) => Html;
@@ -299,11 +318,13 @@ export function component(definition: {
 	};
 	internal.set(self, renderHtml);
 	const components = new Map(
-		[self, ...definition.uses].map((item) => [item.id, internal.get(item)!]),
+		[self, ...definition.uses].map((item) => [item.id, internal.get(item as Component<any>)!]),
 	);
+	const loaders = new Map(definition.uses.map((item) => [item.id, blocks.get(item)!]));
 	const $ = {
 		...helpers,
 		render: (id: string, props: Data, slots?: SlotFunctions) => components.get(id)!(props, slots),
+		shared: (id: string, props: Data) => loaders.get(id)!(props),
 	};
 	return self;
 }

@@ -132,37 +132,13 @@ export class PhpExpressions extends Expressions {
 			);
 		}
 
-		if (
-			ts.isCallExpression(n) &&
-			ts.isPropertyAccessExpression(n.expression) &&
-			ts.isIdentifier(n.expression.expression) &&
-			n.expression.expression.text === 'server'
-		) {
-			const root = this.checker.declaration(
-				this.checker.getSymbolAtLocation(n.expression.expression),
-			);
-			if (
-				!this.serverMethods.has(n.expression.name.text) ||
-				(root && ts.isParameterDeclaration(root))
-			)
-				return this.fail(n, 'Only declared Server methods can be called.');
-			if (
-				ts.isOptionalChain(n) ||
-				ts.isOptionalChain(n.expression) ||
-				n.typeArguments?.length ||
-				n.arguments.some(ts.isSpreadElement)
-			)
-				return this.fail(n, 'Server methods require direct calls with positional arguments.');
-			const type = this.checker.getTypeAtLocation(n.expression);
-			if (!type.getCallSignatures().length)
-				return this.fail(n, 'Only declared Server methods can be called.');
-			return (
-				'(' +
-				this.emit(n.expression) +
-				')(' +
-				n.arguments.map((argument) => this.emit(argument)).join(', ') +
-				')'
-			);
+		const method = ts.isCallExpression(n) ? this.serverMethod(n) : undefined;
+		if (method && ts.isCallExpression(n)) {
+			const base = '$' + (method.shared?.name ?? 'server');
+			const args = n.arguments.map((argument) => this.emit(argument)).join(', ');
+			return ts.isPropertyAccessExpression(n.expression) && !method.shared
+				? `(${this.emit(n.expression)})(${args})`
+				: `(${base}[${phpLiteral(method.name)}])(${args})`;
 		}
 		if (ts.isParenthesizedExpression(n)) return '(' + this.emit(n.expression) + ')';
 		if (ts.isCallExpression(n)) {
@@ -194,6 +170,11 @@ export class PhpExpressions extends Expressions {
 		if (n.kind === ts.SyntaxKind.FalseKeyword) return 'false';
 		if (n.kind === ts.SyntaxKind.NullKeyword) return 'null';
 		if (ts.isIdentifier(n)) {
+			const shared = this.sharedBinding(n);
+			if (shared?.key) {
+				const key = phpLiteral(shared.key);
+				return `($${shared.name}[${key}] ?? \\Xph\\get($${shared.name}, ${key}, false))`;
+			}
 			const symbol = this.bindingSymbol(n),
 				declaration = this.checker.declaration(symbol);
 			if (declaration && ts.isParameterDeclaration(declaration))

@@ -1,6 +1,6 @@
 import { readFile, readdir } from 'node:fs/promises';
 import { join, sep } from 'node:path';
-import { idFromPath, pathFrom, type BuildResult } from 'xph';
+import { idFromPath, isShared, pathFrom, type BuildResult } from 'xph';
 import { templateDefinition } from './metadata.js';
 import { phpValue } from './php.js';
 
@@ -31,7 +31,8 @@ export async function themeFiles(
 		for (const child of children) {
 			const file = join(directory, child.name);
 			if (child.isDirectory()) await discover(file);
-			else if (child.isFile()) {
+			// Shared server code renders nothing, so it is no template.
+			else if (child.isFile() && !isShared(child.name)) {
 				const name = pathFrom(theme, file);
 				const output = name.replace(/\.xph$/, '.php');
 				if (

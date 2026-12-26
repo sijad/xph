@@ -1,9 +1,21 @@
 import { typeToken } from '../value-types.js';
+import type { CompileResult } from '../types.js';
 import type { TypeDef } from './types.js';
 
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 /** Contract types come first, then declared names. */
 const rank = (def: TypeDef) => (def.contract ? 0 : 2) + (def.named ? 0 : 1);
+
+/**
+ * Components in the order their types are named. The first name of an unnamed type is used, and
+ * that is the one in the shared file that declares it, not one derived by a component that uses it.
+ */
+export const sharedFirst = <T extends { id: string; result: Pick<CompileResult, 'shared'> }>(
+	components: T[],
+): T[] => [
+	...components.filter(({ result }) => result.shared).sort((a, b) => compare(a.id, b.id)),
+	...components.filter(({ result }) => !result.shared),
+];
 
 /**
  * The shared types of all components with their final names, sorted by name, and the names by

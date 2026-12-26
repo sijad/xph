@@ -2,12 +2,16 @@ import * as ts from './ts.js';
 import { builtinOf } from './builtins.js';
 import { dirname, resolve } from 'node:path';
 import { expressionOptionsIn, type SharedExpressionPrograms } from './typescript-host.js';
-import type { Diagnostic, Mapping } from './types.js';
+import type { Contract, Diagnostic, Mapping } from './types.js';
 /** Thrown after its diagnostic has been recorded, so callers abort without reporting twice. */
 export class ReportedError extends Error {}
 export interface ExpressionInput {
 	text: string;
 	start: number;
+	/** A function that the expression is an argument of, which gives it a type. */
+	wrap?: string;
+	/** Parts of the expression that are arguments of such functions, in order: offsets in `text`. */
+	wraps?: { start: number; end: number; wrap: string }[];
 }
 
 /** What an arrow callback returns: its expression body, or the value of a lone `return`. */
@@ -18,6 +22,33 @@ export function arrowResult(arrow: ts.ArrowFunction): ts.Expression | undefined 
 		? statement.expression
 		: undefined;
 }
+
+/** What shared server code returned, in a local variable of the generated code. */
+export interface SharedServer {
+	/** The variable. */
+	name: string;
+	/** The tag, whose name the types are derived from. */
+	tag: string;
+	/** The shared file's `Server`. */
+	contract: Contract;
+}
+
+/** The function that types the callback of shared server code, in the virtual TypeScript file. */
+export const sharedCallback = (name: string) => `__xph_shared_${name}`;
+
+/** The callback in a call of that function, or the expression itself. */
+export const unwrapCallback = (n: ts.Expression): ts.Expression =>
+	ts.isCallExpression(n) &&
+	ts.isIdentifier(n.expression) &&
+	n.expression.text.startsWith(sharedCallback(''))
+		? (n.arguments[0] ?? n)
+		: n;
+
+export const NOT_A_METHOD = 'Only declared Server methods can be called.';
+
+/** Whether a declaration is a callback's: a parameter, or a name taken out of one. */
+export const isLocal = (declaration: ts.Node) =>
+	ts.isParameterDeclaration(declaration) || ts.isBindingElement(declaration);
 
 /**
  * Template expressions: type-checked together in one virtual TypeScript file, validated
@@ -70,7 +101,7 @@ export abstract class Expressions {
 		if (ts.isCallExpression(n)) return this.buildTimeValues.get(n);
 		if (ts.isIdentifier(n)) {
 			const declaration = this.checker.declaration(this.bindingSymbol(n));
-			if (declaration && ts.isParameterDeclaration(declaration)) return;
+			if (declaration && isLocal(declaration)) return;
 			if (n.text === 'undefined') return known(undefined);
 			if (Object.hasOwn(this.constants, n.text)) return known(this.constants[n.text]);
 			return;
@@ -165,15 +196,31 @@ export abstract class Expressions {
 		// Each expression gets its own function, so TypeScript's control-flow analysis of one
 		// expression never walks back through every earlier expression (quadratic in size).
 		for (const [i, input] of inputs.entries()) {
-			this.code += `function __xph${i}() { return (`;
-			const start = this.code.length;
-			this.code += input.text;
-			this.mappings.push({
-				generatedStart: start,
-				generatedEnd: this.code.length,
-				sourceStart: input.start,
-				sourceEnd: input.start + input.text.length,
-			});
+			this.code += `function __xph${i}() { return ${input.wrap ?? ''}(`;
+			const copy = (from: number, to: number) => {
+				const generatedStart = this.code.length;
+				this.code += input.text.slice(from, to);
+				this.mappings.push({
+					generatedStart,
+					generatedEnd: this.code.length,
+					sourceStart: input.start + from,
+					sourceEnd: input.start + to,
+				});
+			};
+			// Callbacks can hold others, so a wrapper's end may come after the next one's start.
+			const inserts = (input.wraps ?? [])
+				.flatMap(({ start, end, wrap }) => [
+					{ at: start, text: wrap + '(' },
+					{ at: end, text: ')' },
+				])
+				.sort((a, b) => a.at - b.at);
+			let copied = 0;
+			for (const { at, text } of inserts) {
+				copy(copied, at);
+				this.code += text;
+				copied = at;
+			}
+			copy(copied, input.text.length);
 			this.code += '); }\n';
 		}
 		const name = (this.name = ts.typescriptName(filename + '.tsx'));
@@ -205,7 +252,11 @@ export abstract class Expressions {
 				continue;
 			const returned = statement.body?.statements[0];
 			const value = returned && ts.isReturnStatement(returned) ? returned.expression : undefined;
-			if (value) this.nodes.push(ts.isParenthesizedExpression(value) ? value.expression : value);
+			if (!value) continue;
+			if (inputs[this.nodes.length].wrap && ts.isCallExpression(value))
+				// Incomplete code in an editor may leave the call without its argument.
+				this.nodes.push(value.arguments[0] ?? value);
+			else this.nodes.push(ts.isParenthesizedExpression(value) ? value.expression : value);
 		}
 	}
 	/** Whether a contract has no members to ask TypeScript about, as when it is not declared. */
@@ -243,7 +294,7 @@ export abstract class Expressions {
 				source: 'typescript',
 				code: `TS${d.code}`,
 				start: m ? m.sourceStart + d.pos - m.generatedStart : 0,
-				end: m ? Math.min(m.sourceEnd, m.sourceStart + d.end - m.generatedStart) : 0,
+				end: m ? this.sourceEnd(d.end, m) : 0,
 			};
 			// A component attribute's expression is checked as an input and again as a prop.
 			if (
@@ -277,8 +328,14 @@ export abstract class Expressions {
 		const m = this.mappingAt(start);
 		return {
 			start: m ? m.sourceStart + start - m.generatedStart : 0,
-			end: m ? Math.min(m.sourceEnd, m.sourceStart + node.end - m.generatedStart) : 0,
+			end: m ? this.sourceEnd(node.end, m) : 0,
 		};
+	}
+	/** The source offset of the end of what starts in the mapping `from`. */
+	private sourceEnd(end: number, from: Mapping) {
+		// An expression with a wrapped callback has several mappings.
+		const m = this.mappingAt(end) ?? from;
+		return Math.min(m.sourceEnd, m.sourceStart + end - m.generatedStart);
 	}
 	fail(node: ts.Node, message: string): never {
 		this.diagnostics.push({ message, severity: 'error', source: 'xph', ...this.range(node) });
@@ -320,6 +377,66 @@ export abstract class Expressions {
 	private checkBuiltin(n: ts.Expression, base: ts.Type) {
 		if (ts.members(base).some((part) => builtinOf(this.checker, part)))
 			this.fail(n, 'Templates can only pass a Date or Map on, to components and islands.');
+	}
+
+	/** The parameters that hold what shared server code returned; lowering adds them. */
+	readonly shared = new Map<ts.Node, SharedServer>();
+
+	/** The shared server code an identifier reads: all it returned, or the field `key` of it. */
+	protected sharedBinding(n: ts.Identifier): (SharedServer & { key?: string }) | undefined {
+		const declaration = this.checker.declaration(this.bindingSymbol(n));
+		if (!declaration) return;
+		const whole = this.shared.get(declaration);
+		if (whole || !ts.isBindingElement(declaration)) return whole;
+		const shared = this.shared.get(declaration.parent.parent);
+		return (
+			shared && {
+				...shared,
+				key: ((declaration.propertyName ?? declaration.name) as ts.Identifier).text,
+			}
+		);
+	}
+
+	/**
+	 * A call of a declared `Server` method: the component's own, as `server.price(1)`, or one of
+	 * shared server code, as `price(1)` or `format.price(1)`.
+	 */
+	protected serverMethod(
+		n: ts.CallExpression,
+	): { name: string; shared?: SharedServer } | undefined {
+		const callee = n.expression;
+		let shared: SharedServer | undefined;
+		let name: string | undefined;
+		if (ts.isIdentifier(callee)) {
+			const binding = this.sharedBinding(callee);
+			if (!binding?.key) return;
+			shared = binding;
+			name = binding.key;
+		} else if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression)) {
+			const binding = this.sharedBinding(callee.expression);
+			if (binding?.key || (!binding && callee.expression.text !== 'server')) return;
+			shared = binding;
+			name = callee.name.text;
+			if (!shared) {
+				const root = this.checker.declaration(this.checker.getSymbolAtLocation(callee.expression));
+				if (root && isLocal(root)) return this.fail(n, NOT_A_METHOD);
+			}
+		} else return;
+		const fields = shared?.contract.kind === 'object' ? shared.contract.fields : {};
+		if (
+			shared
+				? !Object.hasOwn(fields, name) || fields[name].type.kind !== 'function'
+				: !this.serverMethods.has(name)
+		)
+			return this.fail(n, NOT_A_METHOD);
+		if (
+			ts.isOptionalChain(n) ||
+			ts.isOptionalChain(callee) ||
+			n.typeArguments?.length ||
+			n.arguments.some(ts.isSpreadElement)
+		)
+			return this.fail(n, 'Server methods require direct calls with positional arguments.');
+		return { name, shared };
 	}
 
 	/** `a.name`: only objects, dictionaries, unions, `any`/`unknown` and array `.length`. */

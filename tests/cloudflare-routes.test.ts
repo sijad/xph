@@ -203,7 +203,16 @@ describe('invalid routes', () => {
 	});
 
 	it('makes endpoints of source files, but not of error pages', async () => {
-		const routes = await routesOf(['a.xph', 'b.ts', 'c.js', 'd.d.ts', '_e.ts', 'f.css', '.g/h.ts']);
+		const routes = await routesOf([
+			'a.xph',
+			'b.ts',
+			'c.js',
+			'd.d.ts',
+			'_e.ts',
+			'f.css',
+			'.g/h.ts',
+			'i.server.xph',
+		]);
 		expect(routes.map(({ route, type }) => [route, type])).toEqual([
 			['/a', 'page'],
 			['/b', 'endpoint'],

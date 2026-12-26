@@ -33,6 +33,7 @@ import {
 	extractServerScript,
 	findFrontmatter,
 	componentImports,
+	bindingOf,
 	type ComponentBinding,
 	type CompileResult,
 	type Config,
@@ -342,7 +343,7 @@ export class LanguageServer {
 					renderers,
 					root,
 				});
-				components[name] = { id: id(file), props: result.props };
+				components[name] = bindingOf(file, id(file), result);
 			} catch (e) {
 				importErrors.push({
 					message: (e as Error).message,
@@ -1056,11 +1057,14 @@ export class LanguageServer {
 		{ file, checker, pos, ask }: VirtualPosition,
 	) {
 		const completions = await ask();
-		let entries: any[] = (completions?.items ?? completions ?? []).map((item: any) => ({
-			...item,
-			// Optional properties end with a question mark.
-			label: item.label.replace(/\?$/, ''),
-		}));
+		let entries: any[] = (completions?.items ?? completions ?? [])
+			// The virtual file's own names.
+			.filter((item: any) => !item.label.startsWith('__xph'))
+			.map((item: any) => ({
+				...item,
+				// Optional properties end with a question mark.
+				label: item.label.replace(/\?$/, ''),
+			}));
 		let receiver: ts.Expression | undefined;
 		const findReceiver = (node: ts.Node) => {
 			if (

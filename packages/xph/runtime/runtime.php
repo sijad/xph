@@ -458,8 +458,15 @@ function render(string $component, array $props = [], callable|array|null $slot 
   $entry = $GLOBALS['xph_manifest'][$component] ?? null;
   if ($entry === null) throw new \InvalidArgumentException('Unknown xph component: ' . $component);
   if ($entry['renderless'] ?? false) return '';
+  if ($entry['shared'] ?? false) throw new \InvalidArgumentException($component . ' is shared server code, which renders nothing.');
   $closure = $GLOBALS['xph_closures'][$component] ??= require $GLOBALS['xph_directory'] . '/' . $entry['file'];
   return $closure($props, $slot);
+}
+
+/** What the server block of shared server code returns. */
+function shared(string $id, array $props): array {
+  $closure = $GLOBALS['xph_closures'][$id] ??= require $GLOBALS['xph_directory'] . '/' . $GLOBALS['xph_manifest'][$id]['file'];
+  return $closure($props);
 }
 
 /** An independent, non-consuming collection of dependency assets. */
