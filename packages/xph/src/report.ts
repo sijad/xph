@@ -1,14 +1,46 @@
 import { readFileSync } from 'node:fs';
+import { sep } from 'node:path';
 import { pathFrom } from './paths.js';
 import { diagnosticLocation, position } from './source.js';
 import type { Diagnostic } from './types.js';
+
+/** A diagnostic's message, code and hint. */
+const details = (d: Diagnostic) =>
+	`${d.message}${d.code && d.code !== 'xph' ? ` [${d.code}]` : ''}${d.hint ? `\n  hint: ${d.hint}` : ''}`;
 
 /** One diagnostic as `file:line:column: source: message [code]`, with its hint on the next line. */
 export function formatDiagnostic(
 	d: Diagnostic,
 	sources = new Map<string, string | undefined>(),
 ): string {
-	return `${d.filename ? diagnosticLocation(d, sources) + ': ' : ''}${d.source}: ${d.message}${d.code && d.code !== 'xph' ? ` [${d.code}]` : ''}${d.hint ? `\n  hint: ${d.hint}` : ''}`;
+	return `${d.filename ? diagnosticLocation(d, sources) + ': ' : ''}${d.source}: ${details(d)}`;
+}
+
+/** One diagnostic as `file:line:column message [code]`, with files in `root` relative to it. */
+export function formatInProject(
+	d: Diagnostic,
+	root: string,
+	sources = new Map<string, string | undefined>(),
+): string {
+	const location = diagnosticLocation(d, sources);
+	const shown = location.startsWith(root + sep) ? location.slice(root.length + 1) : location;
+	return `${shown} ${details(d)}`;
+}
+
+/** Give each warning to `warn`, and return the errors as one message, if there are any. */
+export function reportInProject(
+	diagnostics: Diagnostic[],
+	root: string,
+	warn: (message: string) => void,
+): string | undefined {
+	const sources = new Map<string, string | undefined>();
+	const errors: string[] = [];
+	for (const d of diagnostics) {
+		const message = formatInProject(d, root, sources);
+		if (d.severity === 'error') errors.push(message);
+		else warn(message);
+	}
+	return errors.length ? errors.join('\n') : undefined;
 }
 
 /** Diagnostics as text, printing a hint that several of them share only the first time. */

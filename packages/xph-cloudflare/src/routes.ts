@@ -4,7 +4,8 @@
  * here (`packages/astro/src/core/routing/` in withastro/astro).
  */
 import { readdir } from 'node:fs/promises';
-import { extname, join, relative, sep } from 'node:path';
+import { extname, join } from 'node:path';
+import { pathFrom } from 'xph';
 
 export interface RoutePart {
 	content: string;
@@ -45,7 +46,7 @@ const DYNAMIC_SPLIT = /\[(.+?\(.+?\)|.+?)\]/;
 const SPREAD = /^\.{3}.+$/;
 
 /** The parts of one segment, such as `[lang]-[version]`. */
-export function getParts(segment: string, file: string): RoutePart[] {
+function getParts(segment: string, file: string): RoutePart[] {
 	if (segment.includes(']['))
 		throw new RouteError(`Invalid route ${file}: parameters must be separated.`, file);
 	const count = (char: string) => [...segment].filter((c) => c === char).length;
@@ -74,7 +75,7 @@ export function getParts(segment: string, file: string): RoutePart[] {
 const isStatic = (segment: RoutePart[]) => segment.every((part) => !part.dynamic);
 
 /** `/blog/[slug]`, from its segments. */
-export function routeOf(segments: RoutePart[][]): string {
+function routeOf(segments: RoutePart[][]): string {
 	return (
 		'/' +
 		segments
@@ -184,7 +185,7 @@ export async function scanRoutes(
 ): Promise<Route[]> {
 	const routes: Route[] = [];
 	const errors: RouteError[] = [];
-	const display = (path: string) => relative(srcDir, path).split(sep).join('/');
+	const display = (path: string) => pathFrom(srcDir, path);
 
 	async function walk(directory: string, parents: RoutePart[][]) {
 		const entries = (await readdir(directory, { withFileTypes: true })).sort((a, b) =>

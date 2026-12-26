@@ -6,6 +6,9 @@ export { build, createBuilder, stylesOnly, updateOf } from './build.js';
 export { cssClasses, resolveCSS } from './bundle.js';
 export { islandPath } from './islands.js';
 export { withoutAlias } from './aliases.js';
+export { hash } from './context.js';
+export { createManifest, packManifest, resolveAssets } from './output.js';
+export { configPath, configReloader } from './cli-config.js';
 export { assetBaseOf, idFromPath, importPath, pathFrom, projectPaths } from './paths.js';
 export { clientTypes } from './typescript.js';
 export { componentImports, type ComponentBinding } from './components.js';
@@ -25,6 +28,8 @@ export { explain, diagnosticCodes } from './explain.js';
 export {
 	formatDiagnostic,
 	formatDiagnostics,
+	formatInProject,
+	reportInProject,
 	diagnosticRecords,
 	jsonReport,
 	type DiagnosticRecord,
