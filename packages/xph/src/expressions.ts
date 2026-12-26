@@ -10,6 +10,8 @@ export interface ExpressionInput {
 	start: number;
 	/** A function that the expression is an argument of, which gives it a type. */
 	wrap?: string;
+	/** Parts of the expression that are arguments of such functions, in order: offsets in `text`. */
+	wraps?: { start: number; end: number; wrap: string }[];
 }
 
 /** What an arrow callback returns: its expression body, or the value of a lone `return`. */
@@ -33,6 +35,14 @@ export interface SharedServer {
 
 /** The function that types the callback of shared server code, in the virtual TypeScript file. */
 export const sharedCallback = (name: string) => `__xph_shared_${name}`;
+
+/** The callback in a call of that function, or the expression itself. */
+export const unwrapCallback = (n: ts.Expression): ts.Expression =>
+	ts.isCallExpression(n) &&
+	ts.isIdentifier(n.expression) &&
+	n.expression.text.startsWith(sharedCallback(''))
+		? (n.arguments[0] ?? n)
+		: n;
 
 const NOT_A_METHOD = 'Only declared Server methods can be called.';
 
@@ -187,14 +197,30 @@ export abstract class Expressions {
 		// expression never walks back through every earlier expression (quadratic in size).
 		for (const [i, input] of inputs.entries()) {
 			this.code += `function __xph${i}() { return ${input.wrap ?? ''}(`;
-			const start = this.code.length;
-			this.code += input.text;
-			this.mappings.push({
-				generatedStart: start,
-				generatedEnd: this.code.length,
-				sourceStart: input.start,
-				sourceEnd: input.start + input.text.length,
-			});
+			const copy = (from: number, to: number) => {
+				const generatedStart = this.code.length;
+				this.code += input.text.slice(from, to);
+				this.mappings.push({
+					generatedStart,
+					generatedEnd: this.code.length,
+					sourceStart: input.start + from,
+					sourceEnd: input.start + to,
+				});
+			};
+			// Callbacks can hold others, so a wrapper's end may come after the next one's start.
+			const inserts = (input.wraps ?? [])
+				.flatMap(({ start, end, wrap }) => [
+					{ at: start, text: wrap + '(' },
+					{ at: end, text: ')' },
+				])
+				.sort((a, b) => a.at - b.at);
+			let copied = 0;
+			for (const { at, text } of inserts) {
+				copy(copied, at);
+				this.code += text;
+				copied = at;
+			}
+			copy(copied, input.text.length);
 			this.code += '); }\n';
 		}
 		const name = (this.name = ts.typescriptName(filename + '.tsx'));
@@ -268,7 +294,7 @@ export abstract class Expressions {
 				source: 'typescript',
 				code: `TS${d.code}`,
 				start: m ? m.sourceStart + d.pos - m.generatedStart : 0,
-				end: m ? Math.min(m.sourceEnd, m.sourceStart + d.end - m.generatedStart) : 0,
+				end: m ? this.sourceEnd(d.end, m) : 0,
 			};
 			// A component attribute's expression is checked as an input and again as a prop.
 			if (
@@ -302,8 +328,14 @@ export abstract class Expressions {
 		const m = this.mappingAt(start);
 		return {
 			start: m ? m.sourceStart + start - m.generatedStart : 0,
-			end: m ? Math.min(m.sourceEnd, m.sourceStart + node.end - m.generatedStart) : 0,
+			end: m ? this.sourceEnd(node.end, m) : 0,
 		};
+	}
+	/** The source offset of the end of what starts in the mapping `from`. */
+	private sourceEnd(end: number, from: Mapping) {
+		// An expression with a wrapped callback has several mappings.
+		const m = this.mappingAt(end) ?? from;
+		return Math.min(m.sourceEnd, m.sourceStart + end - m.generatedStart);
 	}
 	fail(node: ts.Node, message: string): never {
 		this.diagnostics.push({ message, severity: 'error', source: 'xph', ...this.range(node) });

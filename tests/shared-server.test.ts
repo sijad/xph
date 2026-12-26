@@ -1,11 +1,19 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { build, createBuilder, renderComponent } from '../packages/xph/src/index.js';
+import {
+	build,
+	createBuilder,
+	linkGo,
+	linkRust,
+	renderComponent,
+} from '../packages/xph/src/index.js';
 import type { Config, Target } from '../packages/xph/src/index.js';
+import { build as themeBuild } from '../packages/xph-wordpress/src/build.js';
 import { LanguageServer } from './fixtures/php.js';
 
 process.env.PATH = [
@@ -411,4 +419,111 @@ it('types the callback in the editor', async () => {
 			),
 		]);
 	await server.handle({ id: 2, method: 'shutdown' });
+});
+
+it('keeps children out of the props of components', async () => {
+	const template = `{props.a && <Card x={1}>hi <b>there</b></Card>}`;
+	const files = {
+		'src/Card.xph':
+			'---\nexport interface Props { x: number; [name: string]: number }\n---\n<div><slot /></div>',
+	};
+	expect(await errors(template, files)).toEqual([]);
+});
+
+it('types nested callbacks like those at the top level', async () => {
+	const root = await project({
+		'src/Stamp.server.xph':
+			stamp.replace('---\n', '---\nexport interface Props { [name: string]: string }\n') +
+			block(languages.js.stamp),
+		'src/Page.xph': `---
+import Stamp from './Stamp.server.xph';
+---
+{['x'].map((i) => <Stamp a="b"> {/* note */} {(s) => <p>{s.stamp(i)}{[1].map((n) => <Stamp> {({ stamp }) => <i>{stamp(s.stamp('y'))}</i>} </Stamp>)}{[1].map((n) => <Stamp>{({ stamp }) => stamp('z')}</Stamp>)}</p>} </Stamp>)}`,
+	});
+	const { html, diagnostics } = await renderComponent({ root, target: 'js' }, 'Page');
+	expect(diagnostics).toEqual([]);
+	expect(plain(html)).toBe('<p>[x]<i>[[y]]</i>[z]</p>');
+});
+
+it('locates errors in and after nested callbacks', async () => {
+	const source = `---
+import Stamp from './Stamp.server.xph';
+---
+{[1].map((n) => <div><Stamp>{({ stamp }) => <p>{stamp(n)}</p>}</Stamp><b>{n.nope}</b></div>)}`;
+	const root = await project({
+		'src/Stamp.server.xph': stamp + block(languages.js.stamp),
+		'src/Page.xph': source,
+	});
+	const { diagnostics } = await build({ root, target: 'js' }, { write: false });
+	expect(diagnostics.map((d) => source.slice(d.start, d.end))).toEqual(['n', 'nope']);
+});
+
+it('is no WordPress template', async () => {
+	const root = await project({
+		'src/theme/Stamp.server.xph': stamp + block(languages.php.stamp),
+		'src/theme/index.xph': `---\nimport Stamp from './Stamp.server.xph';\n---\n<Stamp>{({ stamp }) => <p>{stamp('a')}</p>}</Stamp>`,
+	});
+	const { diagnostics } = await themeBuild({ root, outDir: 'theme' }, { check: false });
+	expect(diagnostics).toEqual([]);
+	expect(existsSync(join(root, 'theme/index.php'))).toBe(true);
+	expect(existsSync(join(root, 'theme/Stamp.server.php'))).toBe(false);
+});
+
+it('leaves the Go names of components alone', async () => {
+	const root = await project({
+		'src/lib/Format.server.xph': stamp + block(languages.go.stamp),
+		'src/ui/Format.xph': '<p>a</p>',
+	});
+	const { components } = await build({ root, target: 'go' }, { write: false, check: false });
+	const linked = linkGo(
+		[...components].map(([file, result]) => ({
+			id: relative(join(root, 'src'), file).replace(/\.xph$/, ''),
+			result,
+		})),
+	);
+	expect(linked.get('ui_format.xph.go')).toContain('var Format = xph.Component[');
+});
+
+it.each(['go', 'rust'] as const)('names types alike in any order in %s', async (target) => {
+	const root = await project({
+		'src/Format.server.xph': `---
+export interface Server { rows: { id: string }[]; pick(o: { id: string }): string }
+---
+${block(languages[target].stamp)}`,
+		'src/About.xph': `---\nimport Format from './Format.server.xph';\n---\n<Format>{({ pick }) => <p>{pick({ id: 'q' })}</p>}</Format>`,
+	});
+	const { components } = await build({ root, target }, { write: false, check: false });
+	const list = [...components].map(([file, result]) => ({
+		id: relative(join(root, 'src'), file).replace(/\.xph$/, ''),
+		result,
+	}));
+	const types = (order: typeof list) =>
+		target === 'go' ? linkGo(order).get('types.xph.go') : linkRust(order).get('types.rs');
+	expect(types(list)).toContain('FormatServerServerRowsItem');
+	expect(types([...list].reverse())).toBe(types(list));
+});
+
+it('completes no internal names in the editor', async () => {
+	const source = `---\nimport Stamp from './Stamp.server.xph';\nimport Card from './Card.xph';\n---\n<Stamp>{({ stamp }) => <Card head={stamp('a')} />}</Stamp>{[1].map(() => <Card  head="a" />)}`;
+	const root = await project({
+		'src/Stamp.server.xph': stamp + block(languages.php.stamp),
+		'src/Card.xph': card,
+		'src/Page.xph': source,
+	});
+	const server = new LanguageServer(() => {}, { root });
+	const uri = pathToFileURL(join(root, 'src/Page.xph')).href;
+	server.documents.set(uri, { text: source, version: 1 });
+	const labels = async (at: string) => {
+		const before = source.slice(0, source.indexOf(at) + at.length).split('\n');
+		const { items } = (await server.query('textDocument/completion', {
+			textDocument: { uri },
+			position: { line: before.length - 1, character: before.at(-1)!.length },
+		})) as any;
+		return items.map((item: any) => item.label) as string[];
+	};
+	const attributes = await labels('() => <Card ');
+	expect(attributes).toContain('slot');
+	const names = await labels('head={st');
+	expect(names).toContain('stamp');
+	expect([...attributes, ...names].filter((name) => name.startsWith('__xph'))).toEqual([]);
 });

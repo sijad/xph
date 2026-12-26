@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { sharedFirst } from '../components.js';
 import type { CompileResult } from '../types.js';
 import { linkTypes } from '../typed/link.js';
 import { TYPE_TOKEN } from '../value-types.js';
@@ -101,7 +102,7 @@ export function linkRust(
 ): Map<string, string> {
 	const files = new Map<string, string>();
 	const shared = linkTypes(
-		components.map((c) => c.result.rust?.types),
+		sharedFirst(components).map((c) => c.result.rust?.types),
 		RESERVED,
 	);
 	const resolve = (code: string, prefix: string) =>

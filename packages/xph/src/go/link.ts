@@ -1,3 +1,4 @@
+import { sharedFirst } from '../components.js';
 import type { CompileResult } from '../types.js';
 import { linkTypes } from '../typed/link.js';
 import type { TypeDef } from '../typed/types.js';
@@ -36,12 +37,14 @@ const RESERVED = new Set(
 	),
 );
 
-/** Go names of components: their file name, or their whole path when two share a file name. */
-function nameComponents(ids: string[]): Map<string, string> {
+/**
+ * Go names of components: their file name, or their whole path when two share a file name. Adds
+ * them to `used`, with those of the types they declare.
+ */
+function nameComponents(ids: string[], used: Set<string>): Map<string, string> {
 	const counts = new Map<string, number>();
 	for (const id of ids) counts.set(componentName(id), (counts.get(componentName(id)) ?? 0) + 1);
 	const names = new Map<string, string>();
-	const used = new Set<string>();
 	for (const id of [...ids].sort()) {
 		let base = componentName(id);
 		if (counts.get(base)! > 1) base = exported(id.replace(/\//g, ' '));
@@ -114,20 +117,19 @@ export function linkGo(
 		modules.set(module, id);
 	}
 
-	const componentNames = nameComponents(components.map((c) => c.id));
-	const tokens = new Map<string, string>();
+	const ids = (shared: boolean) =>
+		components.filter(({ result }) => !!result.shared === shared).map(({ id }) => id);
 	const taken = new Set<string>();
-	for (const [id, name] of componentNames) {
-		tokens.set(componentToken(id), name);
-		taken
-			.add(name)
-			.add(name + 'Props')
-			.add(name + 'Server');
-	}
+	const componentNames = nameComponents(ids(false), taken);
 	const shared = linkTypes(
-		components.map((c) => c.result.go?.types),
+		sharedFirst(components).map((c) => c.result.go?.types),
 		RESERVED,
 		taken,
+	);
+	// An application uses the names above, so shared server code gets what they leave.
+	const sharedNames = nameComponents(ids(true), new Set([...taken, ...shared.names.values()]));
+	const tokens = new Map(
+		[...componentNames, ...sharedNames].map(([id, name]) => [componentToken(id), name]),
 	);
 	const resolve = (code: string) =>
 		replaceTokens(

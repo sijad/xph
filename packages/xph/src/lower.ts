@@ -14,6 +14,7 @@ import {
 	arrowResult,
 	ReportedError,
 	sharedCallback,
+	unwrapCallback,
 	type ExpressionInput,
 	type Expressions,
 } from './expressions.js';
@@ -95,6 +96,26 @@ const REACT_ATTRIBUTES = new Map([
 ]);
 const WHITESPACE_SENSITIVE = ['pre', 'textarea', 'script', 'style', 'listing', 'xmp', 'plaintext'];
 
+/** The callbacks of shared server code in the markup of an expression. */
+function nestedCallbacks(text: string, isShared: (name: string) => boolean) {
+	const wraps: NonNullable<ExpressionInput['wraps']> = [];
+	if (![...text.matchAll(/<([A-Za-z_$][\w$]*)/g)].some(([, name]) => isShared(name))) return wraps;
+	const file = ts.parse('/expression.tsx', `(${text})`);
+	const visit = (n: ts.Node) => {
+		if (ts.isJsxElement(n) && isShared(n.openingElement.tagName.getText(file)))
+			for (const child of n.children)
+				if (ts.isJsxExpression(child) && child.expression && !child.dotDotDotToken)
+					wraps.push({
+						start: child.expression.getStart(file) - 1,
+						end: child.expression.end - 1,
+						wrap: sharedCallback(n.openingElement.tagName.getText(file)),
+					});
+		ts.forEachChild(n, visit);
+	};
+	visit(file);
+	return wraps;
+}
+
 /**
  * Collect every template expression, attribute expression and dynamic tag name so they can be
  * type-checked together in one virtual TypeScript file. `refs` maps each template node to its
@@ -110,7 +131,7 @@ export function gatherExpressions(
 	const refs = new Map<TemplateKey, number>();
 	const input = (text: string, start: number, key?: TemplateKey, wrap?: string) => {
 		if (key) refs.set(key, inputs.length);
-		inputs.push({ text, start, wrap });
+		inputs.push({ text, start, wrap, wraps: nestedCallbacks(text, isShared) });
 	};
 	function gather(n: TemplateNode, wrap?: string) {
 		if (n.type === 'frontmatter') return;
@@ -417,7 +438,9 @@ export abstract class Lowering {
 					const [child, ...rest] = children.filter((c) =>
 						ts.isJsxText(c) ? c.text.trim() : !ts.isJsxExpression(c) || c.expression,
 					);
-					return child && ts.isJsxExpression(child) && !rest.length ? child.expression : undefined;
+					return child && ts.isJsxExpression(child) && child.expression && !rest.length
+						? unwrapCallback(child.expression)
+						: undefined;
 				},
 				tag: () => n.tagName as ts.Expression,
 			},

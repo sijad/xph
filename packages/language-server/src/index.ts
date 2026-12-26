@@ -1057,11 +1057,14 @@ export class LanguageServer {
 		{ file, checker, pos, ask }: VirtualPosition,
 	) {
 		const completions = await ask();
-		let entries: any[] = (completions?.items ?? completions ?? []).map((item: any) => ({
-			...item,
-			// Optional properties end with a question mark.
-			label: item.label.replace(/\?$/, ''),
-		}));
+		let entries: any[] = (completions?.items ?? completions ?? [])
+			// The virtual file's own names.
+			.filter((item: any) => !item.label.startsWith('__xph'))
+			.map((item: any) => ({
+				...item,
+				// Optional properties end with a question mark.
+				label: item.label.replace(/\?$/, ''),
+			}));
 		let receiver: ts.Expression | undefined;
 		const findReceiver = (node: ts.Node) => {
 			if (

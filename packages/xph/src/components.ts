@@ -4,6 +4,19 @@ import type { CompileOptions, CompileResult } from './types.js';
 /** Whether a path is that of shared server code, such as `Format.server.xph`, not of a component. */
 export const isShared = (path: string) => path.endsWith('.server.xph');
 
+/**
+ * Components in the order their types are named. The first name of an unnamed type is used, and
+ * that is the one in the shared file that declares it, not one derived by a component that uses it.
+ */
+export const sharedFirst = <T extends { id: string; result: Pick<CompileResult, 'shared'> }>(
+	components: T[],
+): T[] => [
+	...components
+		.filter(({ result }) => result.shared)
+		.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+	...components.filter(({ result }) => !result.shared),
+];
+
 /** What a component's final compile needs to know about each component it renders. */
 export type ComponentBinding = NonNullable<CompileOptions['components']>[string];
 

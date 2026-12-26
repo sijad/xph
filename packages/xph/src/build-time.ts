@@ -6,7 +6,7 @@ import { aliasPlugin } from './aliases.js';
 import { bundleInputs, errorInputs } from './bundle.js';
 import { addInputs, type CompileContext } from './context.js';
 import { serializable } from './literal.js';
-import type { Expressions } from './expressions.js';
+import { unwrapCallback, type Expressions } from './expressions.js';
 import type { Frontmatter } from './frontmatter.js';
 
 const TIMEOUT = 2000;
@@ -31,6 +31,8 @@ export function buildTimeCalls(
 		node.expression.name.text === 'map' &&
 		checker.isArrayType(checker.getTypeAtLocation(node.expression.expression));
 	function isStatic(node: ts.CallExpression) {
+		// The typing of a callback of shared server code, which runs at request time.
+		if (unwrapCallback(node) !== node) return false;
 		let root: ts.Expression = node.expression;
 		while (
 			ts.isPropertyAccessExpression(root) ||
