@@ -16,6 +16,11 @@ export abstract class TypedLowering<
 	/** Code of an attribute group, which needs no conversion to be merged. */
 	protected abstract readonly propsCode: RegExp;
 
+	constructor(...args: ConstructorParameters<typeof Lowering>) {
+		super(...args);
+		this.typed.declareContracts();
+	}
+
 	protected get typed() {
 		return this.expressions as unknown as X;
 	}

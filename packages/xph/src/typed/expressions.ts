@@ -159,6 +159,15 @@ export abstract class TypedExpressions<
 	get server(): Local {
 		return (this.serverType ??= this.local('Server', 'server'));
 	}
+	/** Register the types of Props and Server; emission reports unsupported ones. */
+	declareContracts() {
+		for (const name of ['props', 'server'] as const)
+			try {
+				this.types.declareContract(this[name].of);
+			} catch (e) {
+				if (!(e instanceof UnsupportedType)) throw e;
+			}
+	}
 	private local(name: 'Props' | 'Server', binding: string): Local {
 		const hint = name === 'Props' ? this.hint : this.hint + name;
 		// Most components declare no Server, and many no Props.

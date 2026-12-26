@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { linkGo, linkRust } from '../packages/xph/src/index.js';
 import { compile } from './fixtures/php.js';
 
 /** xph diagnostics of a component compiled for one target. */
@@ -181,3 +182,60 @@ it.each(['props.m.size', "props.m['size']", "props.m?.['size']"])(
 			);
 	},
 );
+
+const list = await compile(
+	'---\nexport interface Props { items?: { id: number; kind: string; label?: string }[] }\n---\n<p />',
+	{ filename: 'List.xph', scopeId: 'List', contractsOnly: true },
+);
+
+/** The generated names of the types of `item`, `other` and `tags`, by target. */
+async function contractTypes(template: string, frontmatter = '') {
+	const source = `---\nimport List from './List.xph';\n${frontmatter}\nexport interface Props { item: { id: number; kind: string }; other: { id: number; label: string }; n: number; o?: string }\n---\n${template}`;
+	const link = async (target: 'go' | 'rust') => {
+		const result = await compile(source, {
+			filename: 'Page.xph',
+			scopeId: 'Page',
+			target,
+			components: { List: { id: 'List', props: list.props } },
+		});
+		expect(result.diagnostics).toEqual([]);
+		const components = [{ id: 'Page', result }];
+		return target === 'go'
+			? linkGo(components).get('page.xph.go')!
+			: linkRust(components).get('page.rs')!;
+	};
+	const names = (code: string, pattern: RegExp) => [...code.matchAll(pattern)].map((m) => m[1]);
+	return {
+		go: names(await link('go'), /^\t(?:Item|Other) (\w+) `json/gm),
+		rust: names(await link('rust'), /^\tpub (?:item|other): super::types::(\w+),/gm),
+	};
+}
+
+it.each([
+	['nothing', '<p />'],
+	[
+		'a list of objects of different shapes',
+		"<List items={[{ id: 1, kind: 'x' }, { id: props.n, kind: 'y', label: props.o }]} />",
+	],
+	[
+		'a list with an object of the same shape first',
+		"{[{ id: props.n, kind: 'x' }].map((entry) => <i>{entry.kind}</i>)}",
+	],
+	[
+		'a list with an object of another shape',
+		'{[{ zero: props.n }].map((entry) => <i>{entry.zero}</i>)}',
+	],
+	[
+		'a declared type of the same shape',
+		'{rows.map((row) => <i>{row.kind}{props.n}</i>)}',
+		"interface Row { id: number; kind: string }\nconst rows: Row[] = [{ id: 1, kind: 'x' }];",
+	],
+	[
+		'a declared type of the same name',
+		'{rows.map((row) => <i>{row.a}{props.n}</i>)}',
+		'interface PageItem { a: number }\nconst rows: PageItem[] = [{ a: 1 }];',
+	],
+])('names the types of Props alike whatever the template uses: %s', async (_name, ...page) => {
+	const names = ['PageItem', 'PageOther'];
+	expect(await contractTypes(...(page as [string, string?]))).toEqual({ go: names, rust: names });
+});

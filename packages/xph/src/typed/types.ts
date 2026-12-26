@@ -24,6 +24,8 @@ export interface TypeDef {
 	suggested: string;
 	/** Whether `suggested` comes from a declared TypeScript name. */
 	named: boolean;
+	/** Whether Props or Server use the type, so that the application may name it. */
+	contract: boolean;
 	fields?: TypeDefField[];
 	/** Index-signature keys of a struct, next to its fields. */
 	extra?: { ident: string; type: string };
@@ -63,6 +65,7 @@ export function uniqueNames(names: string[], separator = ''): string[] {
 /** The types that one component uses in a statically typed language, and the shared ones they need. */
 export abstract class TypedTypes<D extends TypeDef = TypeDef> {
 	readonly defs = new Map<string, D>();
+	private inContract = false;
 	/** Converts TypeScript types and contracts for the target. */
 	abstract readonly model: TypeModel;
 	/** The name of the field with a struct's index-signature keys. */
@@ -79,6 +82,17 @@ export abstract class TypedTypes<D extends TypeDef = TypeDef> {
 	): { ident: string; json: string }[];
 	/** A new shared type, before its members are known. */
 	protected abstract define(def: TypeDef, rt: Shared): D;
+
+	/** Register the types of Props or Server, before the template's: it must not name them. */
+	declareContract(rt: Extract<RT, { k: 'struct' }>) {
+		this.inContract = true;
+		try {
+			this.fields(rt);
+			this.extra(rt);
+		} finally {
+			this.inContract = false;
+		}
+	}
 
 	/** The field holding a struct's index-signature keys, named apart from its fields. */
 	extra(rt: Extract<RT, { k: 'struct' }>) {
@@ -115,7 +129,7 @@ export abstract class TypedTypes<D extends TypeDef = TypeDef> {
 		const token = typeToken(key);
 		const existing = this.defs.get(key);
 		if (existing) {
-			if (!existing.named && rt.name) {
+			if (!existing.named && rt.name && existing.contract === this.inContract) {
 				existing.suggested = pascal(rt.name);
 				existing.named = true;
 			}
@@ -127,6 +141,7 @@ export abstract class TypedTypes<D extends TypeDef = TypeDef> {
 				kind: rt.k,
 				suggested: pascal(rt.name ?? rt.hint) || 'Anonymous',
 				named: !!rt.name,
+				contract: this.inContract,
 			},
 			rt,
 		);
