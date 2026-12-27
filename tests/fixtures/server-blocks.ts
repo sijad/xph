@@ -247,42 +247,44 @@ export function testServerBlocks(testCase: ServerBlockCase) {
 				await remove(root);
 			}
 		}, 300_000);
+	});
+}
 
-		it.skipIf(!testCase.settings)(
-			'are checked with the settings in xph.config.ts',
-			async () => {
-				const { block, settings, files } = testCase.settings!;
-				const { root, config } = await project(testCase, block, target === 'rust', files);
-				try {
-					const { root: _root, ...options } = config;
-					const check = async (extra: object) => {
-						const { languageServer } = (options as any)[target];
-						const own = { [target]: { languageServer: { ...languageServer, ...extra } } };
-						await writeFile(
-							join(root, 'xph.config.ts'),
-							`export default ${JSON.stringify({ ...options, ...own })};\n`,
-						);
-						const { stdout } = spawnSync(
-							process.execPath,
-							[resolve('packages/xph/dist/cli.js'), 'check', '--lsp', '--format=json'],
-							{ cwd: root, env, encoding: 'utf8' },
-						);
-						return JSON.parse(stdout);
-					};
-					expect((await check({})).ok).toBe(false);
-					expect(await check({ settings })).toMatchObject({ ok: true, diagnostics: [] });
-					// Intelephense takes none of its settings at initialization.
-					if (target === 'php') return;
-					const [initializationOptions] = Object.values(settings);
-					expect(await check({ initializationOptions })).toMatchObject({
-						ok: true,
-						diagnostics: [],
-					});
-				} finally {
-					await remove(root);
-				}
-			},
-			300_000,
-		);
+/** Each check loads the project again, so a slow server's have a file of their own. */
+export function testServerBlockSettings(testCase: ServerBlockCase) {
+	const { target } = testCase;
+	describe.skipIf(!testCase.available)(`${target} server blocks`, () => {
+		it('are checked with the settings in xph.config.ts', async () => {
+			const { block, settings, files } = testCase.settings!;
+			const { root, config } = await project(testCase, block, target === 'rust', files);
+			try {
+				const { root: _root, ...options } = config;
+				const check = async (extra: object) => {
+					const { languageServer } = (options as any)[target];
+					const own = { [target]: { languageServer: { ...languageServer, ...extra } } };
+					await writeFile(
+						join(root, 'xph.config.ts'),
+						`export default ${JSON.stringify({ ...options, ...own })};\n`,
+					);
+					const { stdout } = spawnSync(
+						process.execPath,
+						[resolve('packages/xph/dist/cli.js'), 'check', '--lsp', '--format=json'],
+						{ cwd: root, env, encoding: 'utf8' },
+					);
+					return JSON.parse(stdout);
+				};
+				expect((await check({})).ok).toBe(false);
+				expect(await check({ settings })).toMatchObject({ ok: true, diagnostics: [] });
+				// Intelephense takes none of its settings at initialization.
+				if (target === 'php') return;
+				const [initializationOptions] = Object.values(settings);
+				expect(await check({ initializationOptions })).toMatchObject({
+					ok: true,
+					diagnostics: [],
+				});
+			} finally {
+				await remove(root);
+			}
+		}, 300_000);
 	});
 }

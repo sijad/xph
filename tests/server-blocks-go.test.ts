@@ -1,5 +1,10 @@
 import { resolve } from 'node:path';
-import { runs, testServerBlocks, type ServerBlockCase } from './fixtures/server-blocks.js';
+import {
+	runs,
+	testServerBlocks,
+	testServerBlockSettings,
+	type ServerBlockCase,
+} from './fixtures/server-blocks.js';
 
 const testCase: ServerBlockCase = {
 	target: 'go',
@@ -43,3 +48,4 @@ const testCase: ServerBlockCase = {
 };
 
 testServerBlocks(testCase);
+testServerBlockSettings(testCase);

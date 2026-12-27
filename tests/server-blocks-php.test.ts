@@ -8,6 +8,7 @@ import {
 	project,
 	remove,
 	testServerBlocks,
+	testServerBlockSettings,
 	type ServerBlockCase,
 } from './fixtures/server-blocks.js';
 
@@ -48,6 +49,7 @@ const testCase: ServerBlockCase = {
 };
 
 testServerBlocks(testCase);
+testServerBlockSettings(testCase);
 
 it('warns when the language server is missing or broken, or fails with --lsp', async () => {
 	const { root } = await project(testCase, testCase.valid, false);
