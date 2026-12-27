@@ -3,20 +3,16 @@
 Composer package `xph/laravel` for Laravel 13 and PHP 8.3+. Render compiled xph components
 from Blade with automatic CSS and JavaScript loading.
 
-Run the application setup commands below from your Laravel application's root directory.
-Development requires Node.js 22.12+ and Composer. Production needs PHP and the generated
-build files; Node.js is only required when building components.
+Building components requires Node.js 22.12+. Production only needs PHP.
 
 ## Install
-
-Install the package from Packagist and the xph compiler from npm:
 
 ```sh
 composer require xph/laravel:^0.1
 npm install --save-dev xph
 ```
 
-Laravel discovers the service provider automatically. Optionally publish configuration:
+Optionally publish the configuration:
 
 ```sh
 php artisan vendor:publish --tag=xph-config
@@ -49,8 +45,6 @@ export interface Props {
 </script>
 ```
 
-The compiler generates PHP for the markup, scoped CSS, and a JavaScript module.
-
 ## Build
 
 Create `xph.config.ts` in the Laravel application root:
@@ -65,17 +59,14 @@ export default {
 };
 ```
 
-Build and publish assets after each build, including during deployment:
+Build the components and publish their assets:
 
 ```sh
 npx xph build
 php artisan vendor:publish --tag=xph-assets --force
 ```
 
-All `.xph` files under `srcDir` are compiled automatically, including imports.
-Keep the generated PHP and manifest in storage; only asset files are published to `public/xph`.
-The default asset publication path is `public/xph`; keep it aligned with `assetBase`.
-Changing `outDir` also requires changing `build_path` in `config/xph.php`.
+If you change `outDir`, change `build_path` in `config/xph.php` too.
 
 ## Runtime diagnostics
 
@@ -86,11 +77,8 @@ To show original `.xph` source locations in Laravel's debug page and exception l
 APP_DEBUG=true npx xph build
 ```
 
-The build reads `APP_DEBUG` from the shell environment; Laravel reads it from `.env`.
-Rebuild components and refresh any cached Laravel configuration after changing it.
-Source snippets and editor links require the original component files. If you change
-`srcDir`, set `xph.source_path` in `config/xph.php` to the same source directory
-(the default is `resource_path()`).
+The build reads `APP_DEBUG` from the shell, not from `.env`.
+If you change `srcDir`, set `xph.source_path` in `config/xph.php` to the same directory.
 Leave debugging disabled in production.
 
 ## Blade
@@ -119,27 +107,19 @@ Route::get('/', function () {
 });
 ```
 
-Start Laravel with `php artisan serve` and open the URL printed by Artisan. The page
-renders the component, loads its stylesheet, and runs its button script automatically.
-
 Component names are relative to `resources/views/xph/`, without the `.xph` extension.
 For example, `@xph('nested/Card')` renders `resources/views/xph/nested/Card.xph`.
 To use a different location, publish `xph-config` and update `component_prefix`.
 
-Props are passed as a PHP array; map Eloquent models to the arrays/scalars expected by
-the component contract. No head directive is needed. Component HTML is output directly;
-the xph runtime escapes dynamic text and attributes.
+Pass props as arrays and scalars, not Eloquent models.
 
-Middleware automatically adds dependency CSS before `</head>` and module scripts before
-`</body>`, deduplicated per request. For fragments without those closing tags, CSS is
-prepended and scripts appended. Render complete HTML through the normal Laravel response
-flow so middleware can collect assets before sending it. JSON, downloads, encoded responses,
-and event streams are left untouched. HTML response caches must store the injected result.
+Middleware adds the stylesheets and scripts of the rendered components to HTML responses.
+If you cache HTML responses, cache them after this middleware has run.
 
 ## Development and deployment
 
-For local development, link the generated assets so rebuilds are available without
-republishing. Add this entry to the existing `links` array in `config/filesystems.php`:
+For local development, link the assets instead of publishing them. Add this entry to the
+existing `links` array in `config/filesystems.php`:
 
 ```php
 public_path('xph') => storage_path('framework/xph/assets'),
@@ -153,44 +133,34 @@ npx xph build
 php artisan storage:link
 ```
 
-The package automatically registers an `xph` tab with Laravel's development command.
-Start the development processes together:
+Start Laravel's development command, which also runs `xph dev`:
 
 ```sh
 composer run dev
 ```
 
-To run the watcher separately:
+Or run only the watcher:
 
 ```sh
 npx xph dev
 ```
 
-It watches `srcDir`, `xph.config.ts` and the files components import, rebuilds components and assets when files change,
-and adds a live reload script to pages that render xph components. Pages reload after a
-rebuild, stylesheet-only changes apply without a reload, and build errors show in an
-overlay. Run `npx xph build` before deploying so the script is removed. No asset
-publication is needed while using the link. Keep `assetBase: '/xph/'` aligned
-with the public link.
+Pages reload when components change.
 
-For deployment, build and publish assets:
+For deployment, build and publish the assets before serving the new release:
 
 ```sh
 npx xph build
 php artisan vendor:publish --tag=xph-assets --force
 ```
 
-During deployment, build and publish before serving the new release. Include both
-`storage/framework/xph` and `public/xph` in the deployed application. Keep the manifest,
-compiled components, runtime, and public assets from the same build together.
+Deploy `storage/framework/xph` and `public/xph` together. Do not deploy the output of `xph dev`:
+it adds a live reload script to pages.
 
 ## Streamed HTML
 
-For `response()->stream(...)`, explicitly set `Content-Type: text/html` and render the
-Blade components inside the stream callback. Asset tags are emitted before the first
-component using them, since an already sent head cannot be modified. Late stylesheet
-loading can cause layout shifts. Streaming the output of `view(...)->render()` still
-buffers that individual Blade view before emitting it.
+Set `Content-Type: text/html` and render the views inside the stream callback. Stylesheets are
+added right before the first component using them, which can cause layout shifts.
 
 ```php
 Route::get('/stream', function () {
@@ -213,9 +183,7 @@ Here, `resources/views/partials/greeting.blade.php` contains:
 - **Missing xph build:** run `npx xph build` and check that the compiler's `outDir`
   matches Laravel's `xph.build_path` configuration.
 - **Unknown xph component:** check the component ID in `storage/framework/xph/manifest.php`.
-  The configured `xph.component_prefix` is prepended to the name passed to `@xph`.
-  Check that the source file is inside
-  `srcDir`, rebuild, and ensure Laravel's `xph.build_path` points to that build.
+  `xph.component_prefix` is prepended to the name passed to `@xph`.
 - **CSS or JavaScript returns 404:** publish assets again and check that `assetBase`
   is `/xph/` when using the default `public/xph` destination.
 - **Blade prints an old directive or configuration:** run `php artisan view:clear`
@@ -223,32 +191,20 @@ Here, `resources/views/partials/greeting.blade.php` contains:
 
 ## Tests
 
-Run the PHP test suite with Composer; Node and npm are not needed:
-
 ```sh
 composer install
 composer test
 ```
 
-The suite uses Laravel 13 via Orchestra Testbench and committed xph compiler output
-with the real PHP runtime. It covers Blade layouts and includes, compiled view reuse,
-dependency assets, request isolation, streaming, response headers, failure cleanup,
-and source diagnostics in debug and production builds.
-
-Fixtures live in `tests/fixtures`; see its README for their provenance. To test an
-unreleased PHP runtime from a sibling checkout:
+To test the PHP runtime of a sibling xph checkout:
 
 ```sh
 XPH_RUNTIME_PATH=../xph/packages/xph/runtime/runtime.php composer test
 ```
 
-Application components still use the Node-based xph compiler described above.
-
-A daily workflow also builds the fixtures with the latest xph from npm, and renders them with
-both `main` and the latest release of this package.
+See `tests/fixtures/README.md` to rebuild the fixtures.
 
 ## Releases
 
-Add a `## x.y.z` section to the top of `CHANGELOG.md`. Once it is on `main` and the tests pass,
-CI tags that version and publishes a GitHub release with the section as its notes. Preview it with
-`.github/release.sh --dry-run`.
+Add a `## x.y.z` section to the top of `CHANGELOG.md`. CI releases it once it is on `main`.
+Preview the release with `.github/release.sh --dry-run`.
