@@ -1,0 +1,28 @@
+name: Set up xph
+description: Installs the toolchains of every target and the packages, and builds xph.
+
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@v6
+      with:
+        version: 12.9.1
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24
+        cache: pnpm
+    - uses: shivammathur/setup-php@v2
+      with:
+        php-version: '8.4'
+        coverage: none
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        components: clippy, rustfmt
+    - uses: actions/setup-go@v7
+      with:
+        go-version: stable
+        cache: false
+    - run: pnpm install --frozen-lockfile
+      shell: bash
+    - run: pnpm build
+      shell: bash
