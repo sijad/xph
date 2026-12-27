@@ -83,8 +83,9 @@ jobs:
           composer test
 
   # Copies packages/xph-laravel to sijad/xph-laravel, which Packagist follows, and releases it there.
+  # Runs after the release of xph, since a new version of xph/laravel can need it.
   release-laravel:
-    needs: [checks, unit, e2e, laravel]
+    needs: release
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
