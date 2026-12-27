@@ -200,6 +200,8 @@ async function compileComponents(
 		const previous = cache?.get(file);
 		return (
 			previous?.source === sourceText.get(file) &&
+			// As in Vite, failures are not kept: what was missing may be there now.
+			!hasErrors(previous!.result.diagnostics) &&
 			!previous!.result.inputs?.some((input) => changed.has(input))
 		);
 	};
@@ -527,8 +529,9 @@ async function buildProject(
 	const found: Diagnostic[] = [...components].flatMap(([file, result]) =>
 		result.diagnostics.map((d) => ({ ...d, filename: file })),
 	);
+	const own = new Set(sources);
 	const inputs = [...components].flatMap(([file, result]) => [
-		...(isInside(srcDir, file) ? [] : [file]),
+		...(own.has(file) ? [] : [file]),
 		...(result.inputs ?? []),
 	]);
 	const browserInputs = new Set<string>();

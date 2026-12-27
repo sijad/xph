@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { dirname, resolve } from 'node:path';
@@ -26,7 +26,8 @@ export function reportCargo(
 		// A directory reruns the script when any file in it changes, including added components.
 		resolve(root, config.srcDir ?? 'src'),
 		...result.components.keys(),
-		...result.inputs,
+		// Cargo would rerun the script every time for one that is missing; a failed build runs again anyway.
+		...result.inputs.filter((file) => existsSync(file)),
 		...xph,
 		// Starting or stopping `xph dev --cargo` adds or removes the live reload script.
 		...(dev ? [dev] : []),

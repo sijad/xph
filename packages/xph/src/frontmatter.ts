@@ -22,7 +22,14 @@ import { contractResolver } from './resolved-contracts.js';
 import { literalValue, serializable } from './literal.js';
 import { addInputs, isDependency, type CompileContext } from './context.js';
 import { isShared } from './components.js';
-import { exportedComponent, packageComponent, packageInputs, resolveModule } from './packages.js';
+import {
+	exportedComponent,
+	isBare,
+	packageComponent,
+	packageInputs,
+	realComponent,
+	resolveModule,
+} from './packages.js';
 import { sharedCallback, type Expressions } from './expressions.js';
 import { isCSSModule, isRemote, isStylesheet } from './bundle.js';
 import { readCSSModule } from './styles.js';
@@ -91,6 +98,8 @@ export async function analyzeFrontmatter(
 	};
 	// Its aliases decide what imports mean, those of the component's scripts and types too.
 	if (/\bimport\b/.test(source)) addInputs(ctx, aliasesOf(dirname(filename)).files);
+	// An update can change what a package's component imports, but not the component.
+	if (isDependency(filename)) watchPackages(ctx);
 	const report = (e: unknown, node: ts.Node) =>
 		ctx.error((e as Error).message, start + node.getStart(sf), start + node.end);
 	// Copy a statement into the virtual file, mapping it back to its frontmatter source.
@@ -241,16 +250,20 @@ async function analyzeImport(
 	const { root = process.cwd() } = ctx.options;
 	// Where the alias says, if the file is missing.
 	const missing = aliasTargets(path, directory)[0];
+	// Also while the package is missing: installing it is what fixes the import.
+	if (clause && !typeOnly && isBare(path)) watchPackages(ctx);
 	const packaged =
-		missing || typeOnly || (clause && !clause.name)
+		typeOnly || (clause && !clause.name)
 			? undefined
-			: packageComponent(path, directory, root);
+			: packageComponent(path, directory, root, missing !== undefined);
 	if (packaged || path.endsWith('.xph')) {
 		const name = clause?.name?.text;
 		if (!name || clause?.namedBindings)
 			throw new Error('Component imports require a default binding.');
-		if (packaged) watchPackages(ctx);
-		const signature = bindComponent(ctx, fm, n, sf, name, packaged ?? missing ?? path);
+		const file = resolve(directory, missing ?? path);
+		const real = realComponent(file, resolve(root));
+		const component = packaged ?? (real === file ? (missing ?? path) : real);
+		const signature = bindComponent(ctx, fm, n, sf, name, component);
 		fm.prefix += `declare function ${name}${signature}\n`;
 	} else if (path.endsWith('.svg')) {
 		const name = clause?.name?.text;
@@ -378,7 +391,7 @@ function analyzeIndex(
 		}
 	if (!components.size) return false;
 	addInputs(ctx, read);
-	if (isDependency(index) || !specifier.startsWith('.')) watchPackages(ctx);
+	if (isDependency(index)) watchPackages(ctx);
 
 	const members: TagMembers = new Map();
 	for (const [name, file] of components)
@@ -533,6 +546,8 @@ function bindingUses(source: string, ast: TemplateRoot, sf: ts.SourceFile): Bind
 	const visit = (node: ts.Node, names: Set<string>) => {
 		if (ts.isImportDeclaration(node)) return;
 		const property = propertyName(node);
+		// Tags are not values, nor are the names of attributes.
+		if (ts.isJsxClosingElement(node)) return;
 		if (ts.isIdentifier(node)) names.add(node.text);
 		const isType =
 			ts.isTypeNode(node) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node);
@@ -543,23 +558,36 @@ function bindingUses(source: string, ast: TemplateRoot, sf: ts.SourceFile): Bind
 	for (const statement of sf.statements) visit(statement, values);
 	const expressions: string[] = [];
 	const collect = (node: TemplateNode) => {
-		if (node.type === 'expression') expressions.push(source.slice(node.start, node.end));
+		// Without the braces of `{…}`.
+		if (node.type === 'expression') expressions.push(source.slice(node.start + 1, node.end - 1));
 		if (isTemplateElement(node))
 			for (const { kind, name, value } of node.attributes)
 				if (kind === 'shorthand') expressions.push(name);
+				else if (kind === 'template-literal') expressions.push('`' + value + '`');
 				else if (kind !== 'quoted' && kind !== 'empty') expressions.push(value);
 		templateChildren(node).forEach(collect);
 	};
 	collect(ast);
 	// Tags are not values.
 	const code = expressions.join('\n').replace(/<\/?[\w$.]+/g, '<');
+	/** The names that expressions use, without those in their strings and text. */
+	let used: Set<string> | undefined;
+	const usedNames = () => {
+		const names = new Set<string>();
+		for (const text of expressions) visit(ts.parse('/expression.tsx', `(${text}\n)`), names);
+		return names;
+	};
 	return {
 		value(name) {
 			if (values.has(name)) return true;
 			const text = name.replaceAll('$', '\\$');
 			// Nor are the names in `a.name` and `{ name: 1 }`.
 			const key = `(?<=[{,]\\s*)${text}\\s*:`;
-			return new RegExp(`(?<![\\w$]|(?<!\\.\\.)\\.)(?!${key})${text}(?![\\w$])`).test(code);
+			// Most names are not there at all, which needs no parser to tell.
+			return (
+				new RegExp(`(?<![\\w$]|(?<!\\.\\.)\\.)(?!${key})${text}(?![\\w$])`).test(code) &&
+				(used ??= usedNames()).has(name)
+			);
 		},
 		type: (name) => types.has(name),
 	};
@@ -567,6 +595,8 @@ function bindingUses(source: string, ast: TemplateRoot, sf: ts.SourceFile): Bind
 
 /** The identifier in a node that names a property, and so refers to no binding. */
 function propertyName(node: ts.Node): ts.Node | undefined {
+	if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) return node.tagName;
+	if (ts.isJsxAttribute(node)) return node.name;
 	if (ts.isQualifiedName(node)) return node.right;
 	if (ts.isBindingElement(node))
 		return node.propertyName && ts.isIdentifier(node.propertyName) ? node.propertyName : undefined;

@@ -93,6 +93,18 @@ describe('components from packages', () => {
 			`{[1, 2].map((n) => <UI.Button label={n > 0 ? 'a' : 'b'} />)}`,
 			button + button,
 		],
+		[
+			'a namespace of shared server code in an expression',
+			`import * as UI from '@acme/ui';`,
+			`{[1, 2].map((n) => <UI.Text>{({ upper }) => <b>{upper('a')}</b>}</UI.Text>)}`,
+			'<b>A</b><b>A</b>',
+		],
+		[
+			'a namespace whose name is also in text',
+			`import * as UI from '@acme/ui';`,
+			'<UI.Button label={[\'Our UI kit\'][0]} />{true && <i title="UI">The UI</i>}<b title={`UI`}></b>',
+			'<button>Our UI kit</button><i title="UI">The UI</i><b title="UI"></b>',
+		],
 	])('are imported by %s', async (_, front, body, html) => {
 		const root = await project({
 			...inside('node_modules/@acme/ui', ui),
@@ -231,6 +243,128 @@ describe('components from packages', () => {
 			join(root, 'node_modules/@acme/ui/src/Input.xph'),
 			join(root, 'src/Page.xph'),
 		]);
+	});
+
+	it.each([
+		['a path', `import Button from '@acme/ui/Button.xph';`],
+		['a name', `import { Button } from '@acme/ui';`],
+	])('are found by %s once the package is installed', async (_, front) => {
+		const root = await project({
+			'package.json': '{"name":"app"}',
+			...page(front, '<Button label="a" />'),
+		});
+		const rebuild = createBuilder(js(root));
+		const failed = await rebuild({ write: false });
+		expect(failed.diagnostics).not.toEqual([]);
+		const state = join(root, 'node_modules/.package-lock.json');
+		expect(failed.inputs).toContain(state);
+		await write(root, {
+			...inside('node_modules/@acme/ui', ui),
+			'node_modules/.package-lock.json': '{}',
+		});
+		const { diagnostics } = await rebuild({ write: false, changed: [state] });
+		expect(diagnostics).toEqual([]);
+		// As in Vite, also when nothing tells of the install, such as for a linked package.
+		await rm(join(root, 'node_modules'), { recursive: true });
+		const other = createBuilder(js(root));
+		await other({ write: false });
+		await write(root, inside('node_modules/@acme/ui', ui));
+		expect((await other({ write: false, changed: [] })).diagnostics).toEqual([]);
+	});
+
+	it('are rebuilt when an update only changes what they import', async () => {
+		const files = (name: string, props: string) =>
+			inside('node_modules/@acme/ui', {
+				'package.json': '{"name":"@acme/ui"}',
+				'tokens.ts': `export const cls = '${name}';`,
+				'types.ts': `export interface Props { ${props} }`,
+				'Button.xph': `---\nimport { cls } from './tokens';\nimport type { Props as P } from './types';\ntype Props = P;\n---\n<b class={cls}>{props.label}</b>`,
+			});
+		const root = await project({
+			...files('old', 'label: string'),
+			'node_modules/.package-lock.json': '{}',
+			...page(`import Button from '@acme/ui/Button.xph';`, '<Button label="a" />'),
+		});
+		const rebuild = createBuilder(js(root));
+		const first = await rebuild({ write: false });
+		expect(first.diagnostics).toEqual([]);
+		await write(root, files('new', 'label: string; size: string'));
+		const { components, diagnostics } = await rebuild({
+			write: false,
+			changed: [join(root, 'node_modules/.package-lock.json')],
+		});
+		const button = components.get(join(root, 'node_modules/@acme/ui/Button.xph'))!;
+		expect(button.js!.render).toContain('new');
+		expect(diagnostics.map((d) => d.message)).toEqual([expect.stringContaining("'size'")]);
+	});
+
+	it('are inputs also when srcDir is the root', async () => {
+		const root = await project({
+			...inside('node_modules/@acme/ui', ui),
+			'Page.xph': `---\nimport B from '@acme/ui/Button.xph';\n---\n<B label="a" />`,
+		});
+		const { inputs } = await build({ ...js(root), srcDir: '.' }, { write: false });
+		expect(inputs).toContain(join(root, 'node_modules/@acme/ui/src/Button.xph'));
+		expect(inputs).not.toContain(join(root, 'Page.xph'));
+	});
+
+	it('use the dependencies of their package in server blocks', async () => {
+		const dep = (value: string) => ({
+			'package.json': JSON.stringify({
+				name: 'dep',
+				type: 'module',
+				exports: { types: './index.d.ts', require: './none.cjs', import: './index.js' },
+			}),
+			'index.js': `export const x = '${value}';`,
+			'index.d.ts': 'export declare const x: string;',
+		});
+		const show = (extra = '') =>
+			`---\nexport interface Server { x: string }\n---\n<script is:server>\nimport { x } from 'dep';\n${extra}return { x };\n</script>\n<i>{server.x}</i>`;
+		const root = await project({
+			...inside('node_modules/ui', { 'package.json': '{"name":"ui"}', 'T.xph': show() }),
+			...inside('node_modules/ui/node_modules/dep', dep('nested')),
+			...page(`import T from 'ui/T.xph';\nimport Own from './Own.xph';`, '<T /><Own />'),
+			'src/Own.xph': show(),
+			...inside('node_modules/dep', dep('project')),
+		});
+		expect(await render(root)).toBe('<i>nested</i><i>project</i>');
+		// What the project has too is imported by name, wherever it is installed.
+		await rm(join(root, 'node_modules/ui/node_modules'), { recursive: true });
+		await write(root, {
+			'node_modules/ui/T.xph': show(`await import('dep');\nawait import('node:fs');\n`),
+		});
+		expect(await render(root)).toBe('<i>project</i><i>project</i>');
+		const { components } = await build(js(root), { write: false });
+		const { server } = components.get(join(root, 'node_modules/ui/T.xph'))!.js!;
+		expect(server!.code).toMatch(/from 'dep'[^]*import\('dep'\)[^]*import\('node:fs'\)/);
+	});
+
+	it('are found when an alias also matches', async () => {
+		const root = await project({
+			'tsconfig.json': '{"compilerOptions":{"paths":{"*":["./types/*"]}}}',
+			...inside('node_modules/@acme/ui', ui),
+			...page(`import B from '@acme/ui/Button.xph';`, '<B label="a" />'),
+		});
+		expect(await render(root)).toBe(button);
+	});
+
+	it('are one component by a symlink and by their package', async () => {
+		const root = await project({
+			...inside('packages/ui', ui),
+			'app/package.json': '{"name":"app"}',
+			'app/tsconfig.json':
+				'{"compilerOptions":{"paths":{"~ui/*":["./node_modules/@acme/ui/src/*"]}}}',
+			...inside(
+				'app',
+				page(
+					`import A from '~ui/Button.xph';\nimport B from '../node_modules/@acme/ui/src/Button.xph';\nimport { Button } from '@acme/ui';`,
+					'<A label="a" /><B label="a" /><Button label="a" />',
+				),
+			),
+		});
+		await mkdir(join(root, 'app/node_modules/@acme'), { recursive: true });
+		await symlink(join(root, 'packages/ui'), join(root, 'app/node_modules/@acme/ui'), 'junction');
+		expect(await render(join(root, 'app'))).toBe(button + button + button);
 	});
 
 	it('are listed with the names they render by', async () => {

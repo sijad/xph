@@ -1,7 +1,9 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative } from 'node:path';
+import { isBuiltin } from 'node:module';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { ResolverFactory } from 'rolldown/experimental';
 import { aliasesOf, aliasTargets } from './aliases.js';
+import { isDependency } from './context.js';
 import { isInside } from './paths.js';
 import * as ts from './ts.js';
 
@@ -19,10 +21,14 @@ const resolver = new ResolverFactory({
 });
 
 /** Look for files again: a package may be installed or updated since. */
-export const forgetPackages = () => resolver.clearCache();
+export function forgetPackages() {
+	resolver.clearCache();
+	nodeResolver.clearCache();
+}
 
 /** Whether a specifier is a package's, not a path. */
-const isBare = (specifier: string) => !/^\.\.?(?:\/|$)/.test(specifier) && !isAbsolute(specifier);
+export const isBare = (specifier: string) =>
+	!/^\.\.?(?:\/|$)/.test(specifier) && !isAbsolute(specifier);
 
 /** A real path as one in `root`, which may itself be named through a symlink. */
 function inRoot(path: string, root: string): string {
@@ -49,16 +55,50 @@ export function resolveModule(
 	return path ? { file: inRoot(path, root) } : { error };
 }
 
-/** The component that a package's specifier, such as `ui/button`, names. */
-export function packageComponent(
+/** The file of a component by its real path, so that symlinks to a package are no other component. */
+export function realComponent(file: string, root: string): string {
+	try {
+		return inRoot(realpathSync(file), root);
+	} catch {
+		return file;
+	}
+}
+
+const nodeResolver = new ResolverFactory({
+	conditionNames: ['node', 'import', 'module-sync', 'default'],
+	mainFields: ['main'],
+	extensions: ['.js', '.json', '.node'],
+});
+
+/**
+ * The file that Node must import for a package's specifier in `directory`, if the project's root
+ * leads to another or none: packages can have dependencies that the project does not.
+ */
+export function ownDependency(
 	specifier: string,
 	directory: string,
 	root: string,
 ): string | undefined {
+	if (!isBare(specifier) || specifier.startsWith('#') || isBuiltin(specifier)) return;
+	const { path } = nodeResolver.sync(resolve(directory), specifier);
+	if (!path || path === nodeResolver.sync(resolve(root), specifier).path) return;
+	return inRoot(path, resolve(root));
+}
+
+/**
+ * The component that a package's specifier, such as `ui/button`, names. One that is missing is an
+ * error, unless it may be an `alias` of a missing file.
+ */
+export function packageComponent(
+	specifier: string,
+	directory: string,
+	root: string,
+	alias: boolean,
+): string | undefined {
 	if (!isBare(specifier)) return;
 	const { file, error } = resolveModule(specifier, directory, root);
 	if (file?.endsWith('.xph')) return file;
-	if (specifier.endsWith('.xph'))
+	if (specifier.endsWith('.xph') && !alias)
 		throw new Error(`Cannot find the component "${specifier}"${error ? `: ${error}` : '.'}`);
 }
 
@@ -159,18 +199,27 @@ export function exportedComponent(
 /** What package managers write on every install, so that it tells when packages change. */
 const INSTALL_STATE = [
 	'node_modules/.package-lock.json',
+	'node_modules/.pnpm/lock.yaml',
 	'node_modules/.modules.yaml',
 	'node_modules/.yarn-state.yml',
 	'node_modules/.yarn-integrity',
 	'bun.lock',
 ];
 
-/** The files to watch for a component that `importer` imports from a package. */
+/**
+ * The files that tell when the packages change that `importer` can import. Before the first
+ * install, those that it may create.
+ */
 export function packageInputs(importer: string): string[] {
+	const { files } = aliasesOf(dirname(importer));
+	const missing: string[] = [];
 	for (let directory = dirname(importer); ; directory = dirname(directory)) {
-		const found = INSTALL_STATE.map((name) => join(directory, name)).filter((f) => existsSync(f));
-		if (found.length) return [...found, ...aliasesOf(dirname(importer)).files];
-		if (dirname(directory) === directory) return [];
+		const state = INSTALL_STATE.map((name) => join(directory, name));
+		const found = state.filter((file) => existsSync(file));
+		if (found.length) return [...found, ...files];
+		if (!isDependency(directory) && existsSync(join(directory, 'package.json')))
+			missing.push(...state);
+		if (dirname(directory) === directory) return [...missing, ...files];
 	}
 }
 

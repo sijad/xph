@@ -619,3 +619,20 @@ it('watches the components of packages that a build names', async () => {
 	await server.settled();
 	expect(builds.slice(1).flatMap(({ changed }) => changed)).toEqual([file]);
 });
+
+it.each([
+	['node_modules', 'node_modules/.package-lock.json'],
+	['the state of pnpm', 'node_modules/.pnpm/lock.yaml'],
+])('rebuilds when an install creates %s', async (_, name) => {
+	const root = await project();
+	const file = join(root, name);
+	const { server, builds } = await start(root, async ({ watch }) => watch([file]));
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	await mkdir(join(root, 'node_modules/other'), { recursive: true });
+	await writeFile(join(root, 'node_modules/other/index.js'), '');
+	await mkdir(join(file, '..'), { recursive: true });
+	await writeFile(file, '{}');
+	await until(() => builds.length > 1);
+	await server.settled();
+	expect(builds.slice(1).flatMap(({ changed }) => changed)).toEqual([file]);
+});
