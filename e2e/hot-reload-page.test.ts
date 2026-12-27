@@ -31,3 +31,35 @@ it('reloads for other scripts and for templates', async () => {
 	expect(updates).toEqual(['reload', 'reload']);
 	expect(problems).toEqual([]);
 });
+
+it('updates a page that was opened just before a build', async () => {
+	const late = await page.context().browser()!.newPage();
+	try {
+		// The page connects only after the update was sent.
+		let connect = () => {};
+		const built = new Promise<void>((done) => (connect = done));
+		await late.route('**/events', async (route) => {
+			await built;
+			await route.continue();
+		});
+		await late.goto(page.url(), { waitUntil: 'commit' });
+		await late.locator('#react button').waitFor();
+		updates.length = 0;
+		const undo = await edit('react/Counter.tsx', (source) => source.replaceAll('React', 'Edited'));
+		await expect.poll(() => updates.length, { timeout: 5000 }).toBe(1);
+		await expect
+			.poll(() => page.locator('#react button').innerText(), { timeout: 5000 })
+			.toContain('Edited');
+		expect(await late.locator('#react button').innerText()).toContain('React');
+		connect();
+		await expect
+			.poll(() => late.locator('#react button').innerText(), { timeout: 5000 })
+			.toContain('Edited');
+		await undo();
+		await expect
+			.poll(() => late.locator('#react button').innerText(), { timeout: 5000 })
+			.toContain('React');
+	} finally {
+		await late.close();
+	}
+});

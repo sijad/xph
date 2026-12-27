@@ -556,6 +556,7 @@ async function buildProject(
 					id: (file) => idFromPath(srcDir, file),
 					outDir,
 					resolveAssets: (manifest) => resolveAssets(manifest, client),
+					dev: client !== undefined,
 				});
 	return {
 		compiled,

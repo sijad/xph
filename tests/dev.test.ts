@@ -316,6 +316,92 @@ it('reloads once the server renders the new build', async () => {
 	}
 });
 
+it.each([
+	{
+		name: 'reloads a page that missed an update',
+		shown: 'b1',
+		renders: 'b2',
+		ok: true,
+		reloads: 1,
+	},
+	{ name: 'leaves a page of the current build', shown: 'b2', renders: 'b2', ok: true, reloads: 0 },
+	// It would reload forever.
+	{
+		name: 'leaves a page still of an old build',
+		shown: 'b1',
+		renders: 'b1',
+		ok: false,
+		reloads: 0,
+	},
+])('$name when it connects', async ({ shown, renders, ok, reloads }) => {
+	const { client } = await import('../packages/xph-dev/src/client.js');
+	const listeners: Record<string, (event: { data: string }) => void> = {};
+	let reloaded = 0;
+	let fetches = 0;
+	const globals = {
+		location: { href: 'http://php.test/page', reload: () => reloaded++ },
+		EventSource: class {
+			addEventListener(name: string, listener: (event: { data: string }) => void) {
+				listeners[name] = listener;
+			}
+		},
+		fetch: async () => {
+			fetches++;
+			return { ok, status: ok ? 200 : 500, text: async () => renders };
+		},
+		DOMParser: class {
+			parseFromString(build: string) {
+				const src = `http://127.0.0.1:1/client.js?build=${build}`;
+				return { querySelectorAll: () => [{ getAttribute: () => src }] };
+			}
+		},
+	};
+	const saved = Object.keys(globals).map((key) => [key, Reflect.get(globalThis, key)] as const);
+	Object.assign(globalThis, globals);
+	try {
+		new Function(
+			client.replace('import.meta.url', `'http://127.0.0.1:1/client.js?build=${shown}'`),
+		)();
+		listeners.current({ data: JSON.stringify('b2') });
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		expect(fetches).toBe(shown === 'b2' ? 0 : 1);
+		expect(reloaded).toBe(reloads);
+	} finally {
+		for (const [key, value] of saved)
+			if (value === undefined) Reflect.deleteProperty(globalThis, key);
+			else Reflect.set(globalThis, key, value);
+	}
+});
+
+it('tells new connections the last build that succeeded', async () => {
+	const root = await project();
+	let tag = 'b1';
+	const server = await dev({
+		root,
+		logger: silent,
+		async build() {
+			if (tag === 'broken') throw new Error('Broken build');
+			return { build: tag };
+		},
+	});
+	cleanup.unshift(() => server.close());
+	const first = await listen(server);
+	await until(() => first.length > 0);
+	expect(first).toEqual([{ event: 'current', data: 'b1' }]);
+	tag = 'b2';
+	await writeFile(join(root, 'src/A.xph'), '<p>A</p>');
+	await until(() => first.some((e) => e.event === 'reload'));
+	tag = 'broken';
+	await writeFile(join(root, 'src/A.xph'), '<p>');
+	await until(() => first.some((e) => e.event === 'failed'));
+	const late = await listen(server);
+	await until(() => late.length > 1);
+	expect(late).toEqual([
+		{ event: 'current', data: 'b2' },
+		{ event: 'failed', data: 'Broken build' },
+	]);
+});
+
 it('names the build a runtime tags in its updates', async () => {
 	const root = await project();
 	let tag = 'b1';

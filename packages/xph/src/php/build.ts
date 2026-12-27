@@ -17,6 +17,7 @@ export async function writePHP({
 	id,
 	outDir,
 	resolveAssets,
+	dev,
 }: WriteInput): Promise<Manifest> {
 	const manifest = phpManifest({ components, id }, assetBaseOf(config));
 	const stage = outDir + '.xph-' + randomUUID();
@@ -36,7 +37,7 @@ export async function writePHP({
 		);
 		await writeFile(
 			join(stage, 'manifest.php'),
-			`<?php\nreturn ${phpLiteral(packManifest(manifest, resolveAssets(manifest)))};\n`,
+			`<?php\nreturn ${phpLiteral({ ...(dev ? { dev } : {}), ...packManifest(manifest, resolveAssets(manifest)) })};\n`,
 		);
 		await writeFile(
 			join(stage, 'xph.php'),

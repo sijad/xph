@@ -93,7 +93,7 @@ async function main() {
 			if (!changed.length) logger.info(`built ${summary(result, started)}`);
 			const before = previous;
 			previous = result;
-			return updateOf(before, result, changed);
+			return { update: updateOf(before, result, changed), build: result.revision };
 		},
 		async onError(message) {
 			// The block editor preview polls dev.json for errors.

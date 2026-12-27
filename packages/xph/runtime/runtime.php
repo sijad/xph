@@ -36,6 +36,8 @@ function configure(string $directory, bool $diagnostics = false): void {
   $path = $directory . '/manifest.php';
   if (!is_file($path)) throw new \RuntimeException('Unable to read xph manifest: ' . $path);
   $manifest = require $path;
+  $dev = $manifest['dev'] ?? false;
+  if ($dev) $manifest = fresh($path);
   $data = $manifest['components'];
   $assets = $manifest['assets'];
   if (isset($manifest['assetTable'])) {
@@ -46,8 +48,22 @@ function configure(string $directory, bool $diagnostics = false): void {
   enableRuntimeDiagnostics($diagnostics);
   $GLOBALS['xph_manifest'] = $data;
   $GLOBALS['xph_directory'] = $directory;
+  $GLOBALS['xph_dev'] = $dev;
   $GLOBALS['xph_closures'] = [];
   $GLOBALS['xph_assets'] = $assets;
+}
+
+/** @internal Load a file as it is now: OPcache may run the one of an earlier build for a few seconds. */
+function fresh(string $path): mixed {
+  // Hosts can restrict this function, which then warns.
+  if (function_exists('opcache_invalidate')) @opcache_invalidate($path, true);
+  return require $path;
+}
+
+/** @internal The closure in the file of a component. */
+function load(string $file): \Closure {
+  $path = $GLOBALS['xph_directory'] . '/' . $file;
+  return ($GLOBALS['xph_dev'] ?? false) ? fresh($path) : require $path;
 }
 
 /** Enable private source-location metadata explicitly; disabled until requested. */
@@ -381,13 +397,13 @@ function render(string $component, array $props = [], callable|array|null $slot 
   if ($entry === null) throw new \InvalidArgumentException('Unknown xph component: ' . $component);
   if ($entry['renderless'] ?? false) return '';
   if ($entry['shared'] ?? false) throw new \InvalidArgumentException($component . ' is shared server code, which renders nothing.');
-  $closure = $GLOBALS['xph_closures'][$component] ??= require $GLOBALS['xph_directory'] . '/' . $entry['file'];
+  $closure = $GLOBALS['xph_closures'][$component] ??= load($entry['file']);
   return $closure($props, $slot);
 }
 
 /** What the server block of shared server code returns. */
 function shared(string $id, array $props): array {
-  $closure = $GLOBALS['xph_closures'][$id] ??= require $GLOBALS['xph_directory'] . '/' . $GLOBALS['xph_manifest'][$id]['file'];
+  $closure = $GLOBALS['xph_closures'][$id] ??= load($GLOBALS['xph_manifest'][$id]['file']);
   return $closure($props);
 }
 

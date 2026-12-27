@@ -76,6 +76,8 @@ export async function dev(options: DevOptions): Promise<DevServer> {
 		logger.dim(files.map((file) => relative(root, file)).join(', '));
 	const clients = new Set<ServerResponse>();
 	let failure: string | undefined;
+	/** The tag of the last successful build, if it has one. */
+	let current: string | null = null;
 	const send = (event: string, data: unknown = null) => {
 		for (const response of clients)
 			response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -96,11 +98,11 @@ export async function dev(options: DevOptions): Promise<DevServer> {
 				'Cache-Control': 'no-store',
 				Connection: 'keep-alive',
 			});
-			response.write(
-				failure === undefined
-					? ': connected\n\n'
-					: `event: failed\ndata: ${JSON.stringify(failure)}\n\n`,
-			);
+			response.write(': connected\n\n');
+			// A page rendered just before a build may connect only after its update was sent.
+			if (current !== null) response.write(`event: current\ndata: ${JSON.stringify(current)}\n\n`);
+			if (failure !== undefined)
+				response.write(`event: failed\ndata: ${JSON.stringify(failure)}\n\n`);
 			clients.add(response);
 			request.once('close', () => clients.delete(response));
 		} else {
@@ -181,6 +183,7 @@ export async function dev(options: DevOptions): Promise<DevServer> {
 			// After a failure, the build has to say that the page need not reload.
 			const reload = failure !== undefined && !chosen;
 			failure = undefined;
+			current = build;
 			unbuilt.clear();
 			// Stylesheets and islands swap in place; anything else may change the page itself.
 			if (!reload && changed.length > 0 && update !== 'reload') {
