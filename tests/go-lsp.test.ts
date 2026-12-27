@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { LanguageServer, build } from './fixtures/php.js';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { checkServerBlocks } from '../packages/language-server/src/check.js';
+import { Connection } from '../packages/language-server/src/connection.js';
 import { goLiteralLines, goOverlay } from '../packages/language-server/src/go.js';
 import { goServerBlock } from '../packages/xph/src/go/server-block.js';
 import { extractServerScript, position } from '../packages/xph/src/source.js';
@@ -153,6 +155,43 @@ describe.skipIf(!hasGopls)('Go language server', () => {
 				.toBe(true);
 		} finally {
 			await server.handle({ id: 2, method: 'shutdown', params: {} });
+			process.env.PATH = previousPath;
+			await rm(root, { recursive: true, force: true });
+		}
+	}, 200_000);
+
+	it('asks gopls for diagnostics in `xph check`, or waits for those it publishes', async () => {
+		const previousPath = process.env.PATH;
+		process.env.PATH = PATH;
+		const { root, config, file } = await project();
+		const request = vi.spyOn(Connection.prototype, 'request');
+		try {
+			await writeFile(file, component('return Server{Length: strings.ToUpper(props.Title)}'));
+			await writeFile(join(root, 'components', 'Other.xph'), component(first));
+			const { components } = await build(config);
+			const check = async (initializationOptions?: Record<string, unknown>) => {
+				request.mockClear();
+				const languageServer = { command: 'gopls', initializationOptions };
+				const diagnostics = await checkServerBlocks(
+					{ ...config, go: { languageServer } },
+					components,
+				);
+				const asked = request.mock.calls.some(([method]) => method === 'textDocument/diagnostic');
+				return { asked, diagnostics };
+			};
+			const { asked, diagnostics } = await check();
+			expect(asked).toBe(true);
+			expect(diagnostics).toEqual([
+				expect.objectContaining({
+					filename: file,
+					severity: 'error',
+					message: expect.stringContaining('cannot use strings.ToUpper'),
+				}),
+			]);
+			// As with a gopls that does not know the setting.
+			expect(await check({ pullDiagnostics: false })).toEqual({ asked: false, diagnostics });
+		} finally {
+			request.mockRestore();
 			process.env.PATH = previousPath;
 			await rm(root, { recursive: true, force: true });
 		}
