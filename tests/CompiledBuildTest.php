@@ -75,4 +75,26 @@ class CompiledBuildTest extends TestCase {
       }
     }
   }
+
+  public function test_activating_a_build_again_keeps_the_source_locations_of_earlier_errors(): void {
+    $renderer = new Renderer($this->directory . '/debug', true);
+    try {
+      $renderer->render('resources/Broken');
+      $this->fail('Expected a component failure.');
+    } catch (\RuntimeException $error) {
+    }
+    $frames = \Xph\runtimeDiagnostics($error);
+    $this->assertCount(1, $frames);
+
+    $renderer->reset();
+    $renderer->render('resources/Page', ['title' => 'Again']);
+    $this->assertSame($frames, \Xph\runtimeDiagnostics($error));
+
+    (new Renderer($this->directory . '/production', true))->render('resources/Page', ['title' => 'Other']);
+    $this->assertSame($frames, \Xph\runtimeDiagnostics($error));
+
+    (new Renderer($this->directory . '/debug'))->render('resources/Page', ['title' => 'Disabled']);
+    \Xph\enableRuntimeDiagnostics();
+    $this->assertSame([], \Xph\runtimeDiagnostics($error));
+  }
 }
