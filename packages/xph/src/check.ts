@@ -1,4 +1,9 @@
+import { basename, dirname } from 'node:path';
 import { build } from './build.js';
+import { eachScript } from './importers.js';
+import { resolveModule } from './packages.js';
+import { isInside, projectPaths } from './paths.js';
+import * as ts from './ts.js';
 import type { Config, Diagnostic } from './types.js';
 export { run, analyzePHP } from './php/check.js';
 
@@ -12,9 +17,41 @@ export interface CheckOptions {
 	lsp?: 'auto' | 'required';
 }
 
+/**
+ * Imports of components that do not exist in index files, also of those that no component uses:
+ * TypeScript takes any path to an `.xph` file.
+ */
+async function missingComponents(config: Config, outDir: string): Promise<Diagnostic[]> {
+	const { root } = projectPaths(config);
+	const found: Diagnostic[] = [];
+	// Composer and Cargo keep dependencies and builds there.
+	const ignore = (path: string) =>
+		isInside(outDir, path) || ['vendor', 'target'].includes(basename(path));
+	await eachScript(root, ignore, (file, code) => {
+		if (!/\.xph['"]/.test(code)) return;
+		const source = ts.parse(file, code);
+		for (const n of source.statements) {
+			const from =
+				ts.isImportDeclaration(n) || ts.isExportDeclaration(n) ? n.moduleSpecifier : undefined;
+			if (!from || !ts.isStringLiteral(from) || !from.text.endsWith('.xph')) continue;
+			if (resolveModule(from.text, dirname(file), root).file) continue;
+			found.push({
+				source: 'xph',
+				severity: 'error',
+				message: `Cannot find the component "${from.text}".`,
+				start: from.getStart(source),
+				end: from.end,
+				filename: file,
+			});
+		}
+	});
+	return found.sort((a, b) => (a.filename! < b.filename! ? -1 : 1));
+}
+
 export async function check(config: Config, options: CheckOptions = {}): Promise<Diagnostic[]> {
 	const files = options.files && new Set(options.files);
-	const { diagnostics, components } = await build(config, { write: false });
+	const { diagnostics, components, outDir } = await build(config, { write: false });
+	if (!files) diagnostics.push(...(await missingComponents(config, outDir)));
 	if (options.lsp && [...components.values()].some((result) => result.hasServerBlock)) {
 		const { checkServerBlocks } = await import('./lsp.js');
 		// A syntax error is reported already, and makes the server report more that are not there.

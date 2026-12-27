@@ -1,10 +1,12 @@
 import { afterAll, describe, expect, it } from 'vitest';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
 	build,
+	check,
 	createBuilder,
 	inspectComponents,
 	renderComponent,
@@ -339,6 +341,82 @@ describe('components from packages', () => {
 		expect(server!.code).toMatch(/from 'dep'[^]*import\('dep'\)[^]*import\('node:fs'\)/);
 	});
 
+	it('are linked to dependencies that only NODE_PATH has for the project', async () => {
+		// As pnpm sets it for the commands of packages. Only a process of its own reads it.
+		const root = await project({
+			...inside('node_modules/ui', {
+				'package.json': '{"name":"ui"}',
+			}),
+			'store/dep/package.json': '{"name":"dep","type":"module","main":"index.js"}',
+			'store/dep/index.js': `export const x = 'stored';`,
+		});
+		await mkdir(join(root, 'node_modules/ui/node_modules'), { recursive: true });
+		await symlink(
+			join(root, 'store/dep'),
+			join(root, 'node_modules/ui/node_modules/dep'),
+			'junction',
+		);
+		const script = `import { ownDependency } from ${JSON.stringify(pathToFileURL(resolve('packages/xph/dist/packages.js')).href)};
+console.log(ownDependency('dep', ${JSON.stringify(join(root, 'node_modules/ui'))}, ${JSON.stringify(root)}));`;
+		const output = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+			encoding: 'utf8',
+			env: { ...process.env, NODE_PATH: join(root, 'store') },
+		});
+		expect(output.trim()).toBe(join(root, 'store/dep/index.js'));
+	});
+
+	it('are accepted by TypeScript in index files with the client types', async () => {
+		const root = await project({
+			'index.ts': `export { default as Button } from './Button.xph';`,
+			'Button.xph': '<b></b>',
+		});
+		const tsc = (...types: string[]) =>
+			spawnSync(
+				process.execPath,
+				[
+					resolve('node_modules/typescript/bin/tsc'),
+					'--noEmit',
+					'--ignoreConfig',
+					'--module',
+					'esnext',
+					'--moduleResolution',
+					'bundler',
+					'--types',
+					'',
+					join(root, 'index.ts'),
+					...types,
+				],
+				{ encoding: 'utf8', cwd: root },
+			).stdout;
+		expect(tsc()).toContain("Cannot find module './Button.xph'");
+		expect(tsc(resolve('packages/xph/runtime/client.d.ts'))).toBe('');
+	});
+
+	it('are checked in index files, also when nothing uses them', async () => {
+		const root = await project({
+			...inside('node_modules/@acme/ui', ui),
+			'node_modules/broken/index.ts': `export { default as A } from './None.xph';`,
+			'dist/old.js': `export { default as A } from './None.xph';`,
+			'tsconfig.json': '{"compilerOptions":{"paths":{"~/*":["./src/*"]}}}',
+			'index.ts': `// './Comment.xph'
+export { default as Page } from './src/Page.xph';
+export { default as Alias } from '~/Page.xph';
+export { default as Button } from '@acme/ui/Button.xph';
+export { default as Typo } from './src/Pgae.xph';
+import Other from '~/Other.xph';
+`,
+			'src/Page.xph': '<b></b>',
+		});
+		const config = { ...js(root), outDir: 'dist' };
+		const found = await check(config);
+		expect(found.map(({ message, filename }) => [message, filename])).toEqual([
+			['Cannot find the component "./src/Pgae.xph".', join(root, 'index.ts')],
+			['Cannot find the component "~/Other.xph".', join(root, 'index.ts')],
+		]);
+		// Not when asked about certain components.
+		expect(await check(config, { files: [join(root, 'src/Page.xph')] })).toEqual([]);
+	});
+
 	it('are found when an alias also matches', async () => {
 		const root = await project({
 			'tsconfig.json': '{"compilerOptions":{"paths":{"*":["./types/*"]}}}',
@@ -413,7 +491,8 @@ it('goes to the definition of a component of a package', async () => {
 import { Button } from '@acme/ui';
 import * as UI from '@acme/ui';
 ---
-<Button label="a" /><UI.Card />`;
+<Button label="a" /><UI.Card />
+{[1].map((n) => <UI.Text>{({ upper }) => <b>{upper('a')}</b>}</UI.Text>)}`;
 	const root = await project({
 		...inside('node_modules/@acme/ui', ui),
 		'src/Page.xph': source,
@@ -433,5 +512,6 @@ import * as UI from '@acme/ui';
 	expect(await definition('Button }')).toBe(file('src/Button.xph'));
 	expect(await definition('Button label')).toBe(file('src/Button.xph'));
 	expect(await definition('UI.Card')).toBe(file('src/Card.xph'));
+	expect(await definition('UI.Text')).toBe(file('src/Text.server.xph'));
 	expect(await definition(`'@acme`)).toBe(file('index.ts'));
 });

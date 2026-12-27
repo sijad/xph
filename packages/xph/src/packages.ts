@@ -13,6 +13,8 @@ import * as ts from './ts.js';
  */
 
 const resolver = new ResolverFactory({
+	// pnpm sets NODE_PATH for commands, to packages that neither Node's `import` nor Vite finds.
+	nodePath: false,
 	conditionNames: ['module', 'node', 'import', 'default'],
 	mainFields: ['module', 'main'],
 	extensions: ['.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json'],
@@ -55,16 +57,23 @@ export function resolveModule(
 	return path ? { file: inRoot(path, root) } : { error };
 }
 
-/** The file of a component by its real path, so that symlinks to a package are no other component. */
-export function realComponent(file: string, root: string): string {
+/**
+ * The file of a component that `directory` imports, by its real path if a symlink leads to it, so
+ * that it is not taken for another component. Symlinks to both, such as to the project, stay.
+ */
+export function realComponent(file: string, directory: string, root: string): string {
+	let shared = resolve(directory);
+	while (!isInside(shared, file) && dirname(shared) !== shared) shared = dirname(shared);
 	try {
-		return inRoot(realpathSync(file), root);
+		const real = realpathSync(file);
+		return real === join(realpathSync(shared), relative(shared, file)) ? file : inRoot(real, root);
 	} catch {
 		return file;
 	}
 }
 
 const nodeResolver = new ResolverFactory({
+	nodePath: false,
 	conditionNames: ['node', 'import', 'module-sync', 'default'],
 	mainFields: ['main'],
 	extensions: ['.js', '.json', '.node'],

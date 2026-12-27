@@ -988,13 +988,13 @@ export class LanguageServer {
 		const findTag = (
 			nodes: IR[],
 			parentNamespace = 'html',
-		): Extract<IR, { kind: 'element' }> | undefined => {
+		): Extract<IR, { kind: 'element' | 'shared' }> | undefined => {
 			for (const node of nodes) {
 				const currentNamespace =
 					node.kind === 'element' && (node.name === 'svg' || node.name === 'math')
 						? node.name
 						: parentNamespace;
-				if (node.kind === 'element') {
+				if (node.kind === 'element' || node.kind === 'shared') {
 					const opening = node.start + 1;
 					// An island is an `<xph-island>`, which the source calls by the component's name.
 					const name =
@@ -1026,7 +1026,8 @@ export class LanguageServer {
 		const tag = findTag(result.ir);
 		if (island) return this.islandLocations(query, island);
 		if (tag?.component) return this.componentLocation(query, tag.name);
-		if (tag && !tag.tag && !tag.fragment) return nativeTagDefinition(tag.name, namespace);
+		if (tag?.kind === 'element' && !tag.tag && !tag.fragment)
+			return nativeTagDefinition(tag.name, namespace);
 		const front = findFrontmatter(doc.text);
 		if (front) {
 			const { start } = front;

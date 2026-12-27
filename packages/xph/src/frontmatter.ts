@@ -261,7 +261,7 @@ async function analyzeImport(
 		if (!name || clause?.namedBindings)
 			throw new Error('Component imports require a default binding.');
 		const file = resolve(directory, missing ?? path);
-		const real = realComponent(file, resolve(root));
+		const real = realComponent(file, directory, resolve(root));
 		const component = packaged ?? (real === file ? (missing ?? path) : real);
 		const signature = bindComponent(ctx, fm, n, sf, name, component);
 		fm.prefix += `declare function ${name}${signature}\n`;

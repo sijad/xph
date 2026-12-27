@@ -1,4 +1,10 @@
-/** Files that browser scripts and islands can import: add `"xph/client"` to `types` in tsconfig.json. */
+/** Files that TypeScript does not know: add `"xph/client"` to `types` in tsconfig.json. */
+/** A component, which index files export and only components render. */
+declare module '*.xph' {
+	const component: unknown;
+	export default component;
+}
+/* What browser scripts and islands can import. */
 declare module '*.module.css' {
 	const classes: { readonly [name: string]: string };
 	export default classes;
