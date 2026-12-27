@@ -39,7 +39,6 @@ function link(
 	modulePath: (id: string) => string,
 ): { code: string; map?: string } {
 	const { filename, render, server, uses } = result.js!;
-	const source = result.serverFile?.path ?? filename;
 	const factory = result.shared ? 'shared' : 'component';
 	const path = modulePath(id);
 	const code = server?.code.replace(RELATIVE_SPECIFIER, (_, _quote, target: string) =>
@@ -67,7 +66,7 @@ function link(
 		'',
 	].join('\n');
 	if (!server) return { code: module };
-	const map = { ...JSON.parse(server.map), file: name, sources: [specifier(path, source)] };
+	const map = { ...JSON.parse(server.map), file: name, sources: [specifier(path, filename)] };
 	return { code: module, map: JSON.stringify(map) };
 }
 

@@ -32,7 +32,6 @@ import {
 	offsetAt as sourceOffset,
 	extractServerScript,
 	forgetPackages,
-	located,
 	resolveModule,
 	findFrontmatter,
 	componentImports,
@@ -40,7 +39,6 @@ import {
 	type ComponentBinding,
 	type CompileResult,
 	type Config,
-	type Diagnostic,
 	type IR,
 	type Target,
 	explain,
@@ -58,21 +56,11 @@ type Document = {
 	result?: CompileResult;
 	timer?: ReturnType<typeof setTimeout>;
 	abort?: AbortController;
-	/** The URI of the file that holds its server code, while errors are shown there. */
-	serverFile?: string;
 	/** Diagnostics from the server-block language server. */
 	serverDiagnostics?: any[];
 	diagnostics?: any[];
 	analysis?: { text: string; result: Promise<CompileResult> };
 };
-
-const lspDiagnostic = (d: Diagnostic, text: string) => ({
-	range: { start: position(text, d.start), end: position(text, d.end) },
-	severity: d.severity === 'error' ? 1 : 2,
-	source: d.source,
-	...(d.code && d.code !== 'xph' ? { code: d.code } : {}),
-	message: d.hint ? `${d.message}\n${d.hint}` : d.message,
-});
 
 function moveDiagnostics(items: any[], before: string, after: string) {
 	let start = 0;
@@ -219,10 +207,7 @@ export class LanguageServer {
 					if (!abort.signal.aborted)
 						port.postMessage({
 							id: message.id,
-							result: {
-								...result,
-								diagnostics: [...result.diagnostics, ...native.map((d) => located(d, result))],
-							},
+							result: { ...result, diagnostics: [...result.diagnostics, ...native] },
 						});
 				} catch (error) {
 					if (!abort.signal.aborted) port.postMessage({ id: message.id, error: String(error) });
@@ -490,33 +475,17 @@ export class LanguageServer {
 		});
 		return result;
 	}
-	/** Show errors in the file that holds a component's server code there. */
-	private publishServerFile(doc: Document, result?: CompileResult) {
-		const file = result?.serverFile;
-		const uri = file && pathToFileURL(file.path).href;
-		const publish = (uri: string, diagnostics: unknown[]) =>
-			this.send({
-				jsonrpc: '2.0',
-				method: 'textDocument/publishDiagnostics',
-				params: { uri, diagnostics },
-			});
-		if (doc.serverFile && doc.serverFile !== uri) publish(doc.serverFile, []);
-		doc.serverFile = uri;
-		if (file)
-			publish(
-				uri!,
-				result.diagnostics
-					.filter((d) => d.filename === file.path)
-					.map((d) => lspDiagnostic(explain(d, file.code), file.code)),
-			);
-	}
 	private publish(uri: string, doc: Document, result: CompileResult) {
-		this.publishServerFile(doc, result);
 		this.publishDiagnostics(uri, doc, [
 			...result.diagnostics
-				.filter((d) => !d.filename)
 				.map((d) => explain(d, doc.text))
-				.map((d) => lspDiagnostic(d, doc.text)),
+				.map((d) => ({
+					range: { start: position(doc.text, d.start), end: position(doc.text, d.end) },
+					severity: d.severity === 'error' ? 1 : 2,
+					source: d.source,
+					...(d.code && d.code !== 'xph' ? { code: d.code } : {}),
+					message: d.hint ? `${d.message}\n${d.hint}` : d.message,
+				})),
 			...(doc.serverDiagnostics ?? []),
 		]);
 	}
@@ -555,18 +524,15 @@ export class LanguageServer {
 				doc.analysis = { text: doc.text, result: Promise.resolve(result) };
 				doc.result = result;
 				this.publish(uri, doc, result);
-				// Server code in its own file is that file's.
-				if (result.serverFile) this.serverClient?.close(uri);
-				else
-					void this.languageClient()
-						?.sync(uri, doc.text, version, result)
-						.catch((error) => {
-							this.send({
-								jsonrpc: '2.0',
-								method: 'window/logMessage',
-								params: { type: 1, message: String(error) },
-							});
+				void this.languageClient()
+					?.sync(uri, doc.text, version, result)
+					.catch((error) => {
+						this.send({
+							jsonrpc: '2.0',
+							method: 'window/logMessage',
+							params: { type: 1, message: String(error) },
 						});
+					});
 			} catch (e) {
 				if (!abort.signal.aborted)
 					this.send({
@@ -699,7 +665,7 @@ export class LanguageServer {
 					// diagnostics see (such as a regenerated acf.generated.php) all affect open documents.
 					if (
 						params.changes.some((change: { uri: string }) =>
-							/\.(?:xph|php|rs|go|css|scss|sass|[cm]?[jt]sx?)$/.test(change.uri),
+							/\.(?:xph|php|css|scss|sass|[cm]?[jt]sx?)$/.test(change.uri),
 						)
 					)
 						for (const uri of this.documents.keys()) this.schedule(uri);
@@ -709,7 +675,6 @@ export class LanguageServer {
 						d = this.documents.get(uri);
 					clearTimeout(d?.timer);
 					d?.abort?.abort();
-					if (d) this.publishServerFile(d);
 					this.serverClient?.close(uri);
 					this.documents.delete(uri);
 					this.stylesheets.close(uri);

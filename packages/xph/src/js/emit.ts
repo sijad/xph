@@ -2,7 +2,6 @@ import { dirname } from 'node:path';
 import * as ts from '../ts.js';
 import type { CompileContext } from '../context.js';
 import type { MarkupHelper } from '../lower.js';
-import { blockPosition, requireServer } from '../server-file.js';
 import { position, type ServerBlock } from '../source.js';
 import { slotContents } from '../emit.js';
 import {
@@ -46,9 +45,11 @@ export function emitModule(
 	expressions: JsExpressions,
 	block: ServerBlock | undefined,
 ): JsComponent {
-	const { source } = ctx;
+	const { result, source } = ctx;
 	const id = ctx.options.scopeId ?? ctx.filename;
-	requireServer(ctx, block);
+	const { server } = result;
+	if (!block && server.kind === 'object' && (Object.keys(server.fields).length || server.index))
+		ctx.error('A Server contract requires a <script is:server> block that returns it.');
 	const uses = new Set<string>();
 	const render = emitRender(ctx, ir, lowering.markupHelpers, expressions, id, {
 		uses,
@@ -91,12 +92,13 @@ function onOneLine(declaration: string): string {
  * line and column in the component file, so the source map TypeScript writes maps to that file.
  */
 function emitServer(ctx: CompileContext, block: ServerBlock): { code: string; map: string } {
+	const { source } = ctx;
 	const directory = dirname(ctx.filename);
 	const { imports, body } = splitImports(block.code, (specifier) => {
 		const path = /^\.\.?(?:\/|$)/.test(specifier) ? specifier : moduleAlias(specifier, directory);
 		return path === undefined ? specifier : RELATIVE + path;
 	});
-	const at = blockPosition(ctx, block);
+	const at = position(source, block.contentStart);
 	const start = `async function ${SERVER_FUNCTION}(props) {`;
 	const { outputText, sourceMapText } = ts
 		.api()

@@ -4,15 +4,13 @@ import { AttributeKind, escapeHTML, mergedAttributes, VOID_ELEMENTS } from '../s
 import { hasWork, serializeAttributes, slotContents } from '../emit.js';
 import type { MarkupHelper } from '../lower.js';
 import { attributeProps } from './lower.js';
-import { blockPosition, requireServer } from '../server-file.js';
 import { lineAt, position, type ServerBlock } from '../source.js';
 import type { CompileContext } from '../context.js';
 import type { PhpExpressions } from './expressions.js';
 import type { IR } from '../types.js';
 
 type Range = { start: number; end: number };
-/** `file` is set for the file beside the component that holds its server code. */
-type Location = [start: number, end: number, line: number, column: number, file?: string];
+type Location = [start: number, end: number, line: number, column: number];
 
 const HELPER = /__xph_markup_\d+/g;
 
@@ -80,7 +78,6 @@ export function emitPHP(
 ): string {
 	const { source, options, debug, result, error } = ctx;
 	const { staticValues, stringValues, numberValues } = expressions;
-	requireServer(ctx, block);
 	const textAttributeKinds = new Set<number>([AttributeKind.Text, AttributeKind.Optional]);
 	// Unchecked props can still hold other values, so string-typed output keeps the helper as a fallback.
 	const escapeString = (code: string, wrap: (escaped: string) => string, fallback: string) =>
@@ -194,20 +191,18 @@ export function emitPHP(
 		);
 		// Mark the call outside the isolated PHP scope; PHP-body line mappings use __LINE__.
 		const blockLocation = locations.length;
-		const file = result.serverFile;
-		const at = blockPosition(ctx, block);
-		const start = block.contentStart - (file?.offset ?? 0);
-		const place: [file?: string] = file ? [component + '.php'] : [];
-		locations.push([start, start + block.code.length, at.line + 1, at.character + 1, ...place]);
+		locations.push(
+			location({ start: block.contentStart, end: block.contentStart + block.code.length }),
+		);
 		const generatedLine = lineCount() - baseLine;
-		let sourceOffset = start;
+		let sourceOffset = block.contentStart;
+		const blockPosition = position(source, block.contentStart);
 		for (const [index, line] of block.code.split('\n').entries()) {
 			origins[generatedLine + index] = [
 				sourceOffset,
 				sourceOffset + line.length,
-				at.line + index + 1,
-				index === 0 ? at.character + 1 : 1,
-				...place,
+				blockPosition.line + index + 1,
+				index === 0 ? blockPosition.character + 1 : 1,
 			];
 			sourceOffset += line.length + 1;
 		}

@@ -1,4 +1,4 @@
-import { basename, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import {
 	parseTemplate,
 	tagName,
@@ -22,7 +22,6 @@ import {
 	isInert,
 	validateSlots,
 } from './lower.js';
-import { located, readServerFile, serverFilesOf } from './server-file.js';
 import { extractServerScript } from './source.js';
 import { Assets } from './styles.js';
 import { targetOf } from './targets.js';
@@ -40,10 +39,7 @@ import type { CompileOptions, CompileResult, Diagnostic } from './types.js';
  */
 export async function compile(source: string, options: CompileOptions): Promise<CompileResult> {
 	const result = await finish(await prepare(source, options));
-	result.diagnostics = explainAll(
-		result.diagnostics.map((d) => located(d, result)),
-		(d) => (d.filename ? result.serverFile?.code : source),
-	);
+	result.diagnostics = explainAll(result.diagnostics, () => source);
 	return result;
 }
 
@@ -99,28 +95,10 @@ export async function prepare(
 		strategy: options.scopedStyleStrategy ?? 'attribute',
 		scopeAttribute: `data-xph-${id}`,
 		scopeClass: `xph-${id}`,
-		serverFileName: basename(serverFilesOf(filename, target.serverFile)[0]),
 		result,
 		diagnostics,
 		error,
 	};
-	if (options.filename && !options.contractsOnly) {
-		const [block] = extracted.blocks;
-		const file = readServerFile(filename, source, target.serverFile, block ? () => {} : error);
-		// Also one of a package.
-		if (file) (result.inputs ??= []).push(file.path);
-		if (file && block)
-			error(
-				`This server block and ${basename(file.path)} both hold server code. Keep one.`,
-				block.start,
-				block.contentStart,
-			);
-		else if (file) {
-			extracted.blocks.push(file.block);
-			result.serverFile = file;
-			result.hasServerBlock = true;
-		}
-	}
 	const hasErrors = () => diagnostics.some((d) => d.severity === 'error');
 	if (!['attribute', 'class', 'where'].includes(ctx.strategy)) {
 		error('scopedStyleStrategy must be attribute, class, or where.');
@@ -252,7 +230,7 @@ async function finishPrepared(
 }
 
 /** Shared server code is a contract and a server block, and nothing that renders. */
-function checkShared({ result, error, serverFileName }: CompileContext, ast: TemplateRoot) {
+function checkShared({ result, error }: CompileContext, ast: TemplateRoot) {
 	const style = ast.children.find((n) => ['style', 'script'].includes(tagName(n) ?? ''));
 	const markup = result.ir.find(
 		(n) => n.kind !== 'text' || n.value.replace(/<!--[^]*?-->/g, '').trim(),
@@ -271,7 +249,7 @@ function checkShared({ result, error, serverFileName }: CompileContext, ast: Tem
 			!result.server.index)
 	)
 		error(
-			`Shared server code needs a Server contract, and a <script is:server> block or ${serverFileName} that returns it.`,
+			'Shared server code needs a Server contract and a <script is:server> block that returns it.',
 		);
 	result.ir = [];
 }

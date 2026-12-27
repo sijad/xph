@@ -20,8 +20,6 @@ export interface CompileContext {
 	/** The project's PostCSS config, once a stylesheet needs it. */
 	postcss?: ReturnType<typeof loadPostCSS>;
 	result: CompileResult;
-	/** The name of the file that can hold the component's server code. */
-	serverFileName: string;
 	diagnostics: Diagnostic[];
 	error(message: string, start?: number, end?: number): void;
 }

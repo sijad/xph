@@ -67,7 +67,7 @@ export interface DevServer {
 const excluded = /(?:^|[/\\])(?:node_modules|\.git|\.xph)(?:[/\\]|$)/;
 // Components in packages, and what package managers write on every install.
 const packaged =
-	/[/\\]node_modules[/\\](?:.*\.xph(?:\.\w+)?|\.(?:package-lock\.json|modules\.yaml|yarn-state\.yml|yarn-integrity))$/;
+	/[/\\]node_modules[/\\](?:.*\.xph|\.(?:package-lock\.json|modules\.yaml|yarn-state\.yml|yarn-integrity))$/;
 // Editors write backups, swap files and Vim's 4913 write probe next to the file being saved.
 const scratch = /(?:~|\.sw[nop]|[/\\]4913|[/\\]\.#[^/\\]*)$/;
 

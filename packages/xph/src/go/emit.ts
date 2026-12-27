@@ -2,7 +2,6 @@ import { hasWork, serializeAttributes, slotContents } from '../emit.js';
 import { escapeHTML, mergedAttributes, VOID_ELEMENTS } from '../static-html.js';
 import type { CompileContext } from '../context.js';
 import type { MarkupHelper } from '../lower.js';
-import { blockPosition, requireServer } from '../server-file.js';
 import type { ServerBlock } from '../source.js';
 import type { IR } from '../types.js';
 import { structOf, type RT } from '../value-types.js';
@@ -133,7 +132,8 @@ export function emitGo(
 	const props = expressions.props;
 	const server = expressions.server;
 	const hasServer = !!block || server.of.fields.length > 0;
-	requireServer(ctx, block);
+	if (!block && server.of.fields.length)
+		error('A Server contract requires a <script is:server> block that returns it.');
 
 	let body = '';
 	let markup = '';
@@ -371,10 +371,11 @@ export function emitGo(
 		if (block) {
 			// The markers let xph lsp splice an edited block into the generated file; the line
 			// directive points compiler errors in the block at the component.
-			const at = blockPosition(ctx, block);
-			const file = SOURCE_TOKEN + (ctx.result.serverFile ? '.go' : '');
+			const before = ctx.source.slice(0, block.contentStart);
+			const sourceLine = before.split('\n').length;
+			const column = block.contentStart - before.lastIndexOf('\n');
 			// Its own scope lets the block declare a variable named ctx.
-			go += `\t{\n\t${SERVER_BLOCK_START}\n//line ${file}:${at.line + 1}:${at.character + 1}\n${split.code}\n${RESTORE}\n\t${SERVER_BLOCK_END}\n\t}\n}\n\n`;
+			go += `\t{\n\t${SERVER_BLOCK_START}\n//line ${SOURCE_TOKEN}:${sourceLine}:${column}\n${split.code}\n${RESTORE}\n\t${SERVER_BLOCK_END}\n\t}\n}\n\n`;
 		} else go += '\tpanic("unreachable")\n}\n\n';
 	}
 	if (!ctx.result.shared) {

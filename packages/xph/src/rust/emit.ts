@@ -2,7 +2,6 @@ import { hasWork, serializeAttributes, slotContents } from '../emit.js';
 import { escapeHTML, mergedAttributes, VOID_ELEMENTS } from '../static-html.js';
 import type { CompileContext } from '../context.js';
 import type { MarkupHelper } from '../lower.js';
-import { requireServer } from '../server-file.js';
 import type { ServerBlock } from '../source.js';
 import type { IR } from '../types.js';
 import { structOf, type RT } from '../value-types.js';
@@ -50,7 +49,8 @@ export function emitRust(
 	const server = expressions.server;
 	const hasServer = !!block || server.of.fields.length > 0;
 	const methods = serverMethods(types.fields(server.of));
-	requireServer(ctx, block);
+	if (!block && server.of.fields.length)
+		error('A Server contract requires a <script is:server> block that returns it.');
 
 	let body = '';
 	let markup = '';

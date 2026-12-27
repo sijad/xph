@@ -3,7 +3,6 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
 	extractServerScript,
-	serverBlockOf,
 	GO_SERVER_BLOCK_END,
 	GO_SERVER_BLOCK_START,
 	goFieldName,
@@ -77,7 +76,7 @@ export class GoClient extends GeneratedClient {
 		source: string,
 		result: CompileResult,
 	): Promise<VirtualDocument | undefined> {
-		const block = serverBlockOf(source, result, targetOf('go').serverBlock);
+		const block = extractServerScript(source, targetOf('go').serverBlock).blocks[0];
 		if (!block || !uri.startsWith('file:')) return;
 		const name = goModuleName(this.generated.id(uri)) + '.xph.go';
 		const file = join(this.outDir, name);

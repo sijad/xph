@@ -15,14 +15,6 @@ export interface ServerBlockLanguage {
 	end(source: string, from: number): number;
 }
 
-/** The files beside a component that can hold its server code. */
-export interface ServerFileLanguage {
-	/** What each adds to the component's file name. */
-	extensions: string[];
-	/** Where the server code starts in the file, and what is wrong with what comes before it. */
-	read?(code: string): { start: number; problem?: string };
-}
-
 /** What the build records about each component: its output file, own assets and imports. */
 export type Manifest = Record<
 	string,
@@ -95,8 +87,6 @@ export interface TargetBackend<E extends Expressions = Expressions, L extends Lo
 	};
 	/** How `<script is:server>` blocks are scanned. */
 	readonly serverBlock: ServerBlockLanguage;
-	/** The files that can hold server code instead, such as `Button.xph.php`. */
-	readonly serverFile: ServerFileLanguage;
 	/** The output directory when the config sets none. */
 	readonly defaultOutDir: string;
 

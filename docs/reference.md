@@ -211,20 +211,6 @@ export interface Server {
 <p>{server.label('Items')} {server.itemCount}</p>
 ```
 
-### Server code in a file
-
-Server code can also be in a file beside the component, named after the target's language:
-`Card.xph.js` (or `.ts`), `Card.xph.php`, `Card.xph.rs` or `Card.xph.go`. A component with
-several of these files compiles to each of those targets.
-
-The file holds what the `<script is:server>` block would. A PHP file can start with `<?php`, and a
-Go file must start with `//go:build ignore`, so that Go does not build it by itself. For example,
-`Card.xph.js`:
-
-```js
-return { year: new Date().getFullYear() };
-```
-
 ### Shared server code
 
 To use the same server code in several components, put it in a file whose name ends in

@@ -286,8 +286,8 @@ describe('Go target compilation', () => {
 		const result = await goCompile(
 			'---\nexport interface Server { x: string }\n---\n<p>{server.x}</p>',
 		);
-		expect(result.diagnostics.map((d) => d.message)).toContainEqual(
-			expect.stringContaining('A Server contract requires a <script is:server> block'),
+		expect(result.diagnostics.map((d) => d.message)).toContain(
+			'A Server contract requires a <script is:server> block that returns it.',
 		);
 	});
 

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -23,7 +23,8 @@ async function write(root: string, files: Record<string, string>) {
 	}
 }
 async function project(files: Record<string, string>) {
-	const root = await mkdtemp(join(tmpdir(), 'xph-packages-'));
+	// Without symlinks, as macOS has in its temporary directory: they change the order of paths.
+	const root = await mkdtemp(join(await realpath(tmpdir()), 'xph-packages-'));
 	roots.push(root);
 	await write(root, files);
 	return root;
@@ -166,25 +167,37 @@ describe('components from packages', () => {
 		}
 	});
 
-	it('compile on every target', async () => {
+	it('can have a version for each target', async () => {
+		const contract = '---\nexport interface Server { upper(text: string): string }\n---\n';
+		const code = {
+			js: 'return { upper: (text) => text.toUpperCase() };',
+			php: "return ['upper' => fn (string $text) => strtoupper($text)];",
+			go: 'import "strings"\n\nreturn Server{Upper: func(text string) string { return strings.ToUpper(text) }}',
+			rust: 'Server { upper: |text: &str| text.to_uppercase() }',
+		};
+		const targets = Object.keys(code) as Target[];
 		const root = await project({
-			...inside('node_modules/@acme/ui', {
-				...ui,
-				'src/Text.server.xph': ui['src/Text.server.xph'].replace(/<script[^]*/, ''),
-				'src/Text.server.xph.php': '<?php\nreturn [];',
-				'src/Text.server.xph.go': '//go:build ignore\n\nreturn Server{}',
-				'src/Text.server.xph.rs': 'todo!()',
-				'src/Text.server.xph.js': 'return { upper: (text) => text };',
+			...inside('node_modules/helpers', {
+				'package.json': JSON.stringify({
+					name: 'helpers',
+					exports: Object.fromEntries(targets.map((t) => [`./${t}/*`, `./${t}/*.server.xph`])),
+				}),
+				...Object.fromEntries(
+					targets.map((target) => [
+						`${target}/Text.server.xph`,
+						`${contract}<script is:server>\n${code[target]}\n</script>`,
+					]),
+				),
 			}),
-			...page(
-				`import * as UI from '@acme/ui';`,
-				`<UI.Card /><UI.Text>{({ upper }) => <b>{upper('a')}</b>}</UI.Text>`,
-			),
 		});
-		for (const target of ['js', 'php', 'go', 'rust'] as const) {
-			const outDir = `out-${target}`;
-			const { diagnostics } = await build({ root, target, outDir });
+		for (const target of targets) {
+			const front = `import Text from 'helpers/${target}/Text';`;
+			await write(root, page(front, `<Text>{({ upper }) => <b>{upper('a')}</b>}</Text>`));
+			const { diagnostics, manifest } = await build({ root, target, outDir: `out-${target}` });
 			expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+			// Those of other targets are not compiled.
+			expect(Object.keys(manifest)).toEqual([`npm/helpers/${target}/Text.server`, 'Page']);
+			if (target === 'js') expect(await render(root)).toBe('<b>A</b>');
 		}
 	});
 

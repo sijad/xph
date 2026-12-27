@@ -1,4 +1,3 @@
-import type { ServerFile } from './server-file.js';
 import type { JsComponent } from './js/emit.js';
 import type { Island } from './islands.js';
 import type { RustTypeDef } from './rust/types.js';
@@ -201,10 +200,8 @@ export interface CompileResult {
 	renderless?: boolean;
 	/** The file is shared server code: a server block that other components use, without markup. */
 	shared?: boolean;
-	/** The component has server code, in a `<script is:server>` block or a file beside it. */
+	/** The component has a `<script is:server>` block. */
 	hasServerBlock?: boolean;
-	/** The file beside the component that holds its server code, such as `Button.xph.php`. */
-	serverFile?: ServerFile;
 	/** The PHP component. */
 	php?: string;
 	/** The Rust component module and the shared types it uses, before linking. */

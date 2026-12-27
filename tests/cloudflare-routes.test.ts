@@ -212,7 +212,6 @@ describe('invalid routes', () => {
 			'f.css',
 			'.g/h.ts',
 			'i.server.xph',
-			'j.xph.js',
 		]);
 		expect(routes.map(({ route, type }) => [route, type])).toEqual([
 			['/a', 'page'],

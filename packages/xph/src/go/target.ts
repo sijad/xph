@@ -22,18 +22,6 @@ export const go: TargetBackend<GoExpressions, GoLowering> = {
 		docs: 'go',
 	},
 	serverBlock: goServerBlock,
-	serverFile: {
-		extensions: ['.go'],
-		read(code) {
-			const ignore = /^\uFEFF?\s*\/\/go:build ignore[^\S\n]*(?:\n|$)/.exec(code);
-			return ignore
-				? { start: ignore[0].length }
-				: {
-						start: 0,
-						problem: 'must start with `//go:build ignore`, as it is no Go file of its own.',
-					};
-		},
-	},
 	defaultOutDir: 'views',
 	createExpressions: (...args) => new GoExpressions(...args),
 	createLowering: (...args) => new GoLowering(...args),

@@ -24,9 +24,8 @@ export {
 	findFrontmatter,
 	maskAttributes,
 } from './source.js';
-export { fullSource, located, serverBlockOf } from './server-file.js';
 export { forgetPackages, resolveModule } from './packages.js';
-export { isServerFile, targetOf } from './targets.js';
+export { targetOf } from './targets.js';
 export { explain, diagnosticCodes } from './explain.js';
 export {
 	formatDiagnostic,

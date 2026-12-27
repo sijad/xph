@@ -15,7 +15,6 @@ import { importedElsewhere } from './importers.js';
 import { resolveAssets } from './output.js';
 import { componentStubs, forgetPackages } from './packages.js';
 import { idFromPath, isInside, isPackageFile, projectPaths } from './paths.js';
-import { located, readServerFile } from './server-file.js';
 import type { Manifest, TargetBackend } from './target.js';
 import { targetOf } from './targets.js';
 import type { Asset, CompileResult, Config, Diagnostic, Target } from './types.js';
@@ -118,8 +117,6 @@ export async function build(config: Config, options: BuildOptions = {}): Promise
 
 interface CachedComponent {
 	source: string;
-	/** The code of the file beside the component that holds its server code. */
-	serverCode?: string;
 	bindings: string;
 	/** `bindings` without `renderless`: what the component's virtual TypeScript file reads. */
 	typeBindings: string;
@@ -197,14 +194,12 @@ async function compileComponents(
 	const changed = new Set(options.changed);
 	const discovered = new Set(sources);
 	const sourceText = new Map<string, string>();
-	const serverText = new Map<string, string | undefined>();
 	/** The files of components by id: a package's could have that of another. */
 	const ids = new Map<string, string>();
 	const unchangedOf = (file: string) => {
 		const previous = cache?.get(file);
 		return (
 			previous?.source === sourceText.get(file) &&
-			previous!.serverCode === serverText.get(file) &&
 			!previous!.result.inputs?.some((input) => changed.has(input))
 		);
 	};
@@ -229,7 +224,6 @@ async function compileComponents(
 		active.add(file);
 		const source = await readFile(file, 'utf8');
 		sourceText.set(file, source);
-		serverText.set(file, readServerFile(file, source, target.serverFile, () => {})?.code);
 		// First pass discovers imports and contracts; component checking runs after dependencies resolve.
 		const first = unchangedOf(file)
 			? cache!.get(file)!.result
@@ -322,7 +316,6 @@ async function compileComponents(
 		if (result !== previous?.result) compiled++;
 		entries.set(file, {
 			source,
-			serverCode: serverText.get(file),
 			bindings: signature,
 			typeBindings: signatureOf(
 				Object.fromEntries(
@@ -504,7 +497,7 @@ async function checkComponents(
 		const checked = entry.checked ?? checkedFiles.get(file)!;
 		// Retry failed checks: an executable or other external condition may recover.
 		if (!checked.length) entry.checked = checked;
-		return checked.map((d) => located(d, components.get(file)!, file));
+		return checked.map((d) => ({ ...d, filename: file }));
 	});
 }
 
@@ -532,7 +525,7 @@ async function buildProject(
 	}
 	const components = new Map([...entries].map(([file, { result }]) => [file, result]));
 	const found: Diagnostic[] = [...components].flatMap(([file, result]) =>
-		result.diagnostics.map((d) => located(d, result, file)),
+		result.diagnostics.map((d) => ({ ...d, filename: file })),
 	);
 	const inputs = [...components].flatMap(([file, result]) => [
 		...(isInside(srcDir, file) ? [] : [file]),
@@ -563,13 +556,9 @@ async function buildProject(
 			(path) => isInside(resolve(realRoot, relative(root, outDir)), path),
 		))
 			browserInputs.delete(file);
-	const sourceOf = new Map(
-		[...entries].flatMap(([file, { source, result }]) => [
-			[file, source] as const,
-			...(result.serverFile ? [[result.serverFile.path, result.serverFile.code] as const] : []),
-		]),
+	const diagnostics = explainAll(found, (d) =>
+		d.filename ? entries.get(d.filename)?.source : undefined,
 	);
-	const diagnostics = explainAll(found, (d) => d.filename && sourceOf.get(d.filename));
 	const failed = hasErrors(diagnostics);
 	const fingerprint = failed ? undefined : outputFingerprint(srcDir, config, components, digest);
 	const client = options.client && `${options.client}?build=${fingerprint}`;
@@ -614,9 +603,12 @@ function outputFingerprint(
 	const hash = createHash('sha256').update(
 		JSON.stringify([config.assetBase ?? null, ...[...digest].sort()]),
 	);
-	for (const file of [...components.keys()].sort()) {
-		const component = components.get(file)!;
-		hash.update(`\0${idFromPath(srcDir, file)}\0${output(component)}`);
+	// By id, as the order of paths depends on where packages are installed.
+	const byId = [...components]
+		.map(([file, component]) => ({ id: idFromPath(srcDir, file), component }))
+		.sort((a, b) => (a.id < b.id ? -1 : 1));
+	for (const { id, component } of byId) {
+		hash.update(`\0${id}\0${output(component)}`);
 		for (const asset of component.assets)
 			if (!digest.size || asset.type === 'css')
 				hash.update(`\0${asset.type}\0${asset.filename}\0`).update(asset.content);

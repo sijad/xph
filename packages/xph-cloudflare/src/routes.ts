@@ -5,7 +5,7 @@
  */
 import { readdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import { isServerFile, isShared, pathFrom } from 'xph';
+import { isShared, pathFrom } from 'xph';
 
 export interface RoutePart {
 	content: string;
@@ -197,8 +197,7 @@ export async function scanRoutes(
 			const extension = isDir ? '' : extname(entry.name);
 			const isPage = extension === '.xph';
 			if (!isDir && !(entry.isFile() && (isPage || endpoints.includes(extension)))) continue;
-			if (entry.name.endsWith('.d.ts') || isShared(entry.name) || isServerFile(entry.name))
-				continue;
+			if (entry.name.endsWith('.d.ts') || isShared(entry.name)) continue;
 			const name = extension ? entry.name.slice(0, -extension.length) : entry.name;
 			if (name.startsWith('_') || (entry.name.startsWith('.') && entry.name !== '.well-known'))
 				continue;
