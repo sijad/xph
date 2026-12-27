@@ -168,10 +168,18 @@ function functionContract(
 }
 // A string in a PHPDoc type. `*/` would end the comment, so its slash is escaped.
 const phpDocString = (value: string) => JSON.stringify(value).replaceAll('*/', '*\\x2F');
+/** An optional parameter can be left out, or get `null` for a missing value. */
+function phpDocParameter({ type, optional }: { type: Contract; optional?: true }): string {
+	if (!optional) return phpDoc(type);
+	const nullable =
+		type.kind === 'null' ||
+		(type.kind === 'union' && type.types.some((member) => member.kind === 'null'));
+	return phpDoc(type) + (nullable ? '=' : '|null=');
+}
 export function phpDoc(type: Contract): string {
 	switch (type.kind) {
 		case 'function':
-			return `\\Closure(${type.parameters.map((p) => phpDoc(p.type) + (p.optional ? '=' : '')).join(', ')}): ${phpDoc(type.returns)}`;
+			return `\\Closure(${type.parameters.map(phpDocParameter).join(', ')}): ${phpDoc(type.returns)}`;
 		case 'number':
 			return 'int|float';
 		case 'string':

@@ -4,6 +4,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { build, renderComponent } from '../packages/xph/src/index.js';
+import { phpDoc } from '../packages/xph/src/contracts.js';
+import type { Contract } from '../packages/xph/src/contracts.js';
 import type { Target } from '../packages/xph/src/index.js';
 
 process.env.PATH = [
@@ -167,6 +169,61 @@ describe.each(Object.keys(languages) as Target[])('optional parameters in %s', (
 			expect(result.html?.trim()).toBe(expected);
 		}
 	});
+});
+
+it.runIf(languages.php.available)('passes missing arguments as null to PHP', async () => {
+	const root = await project({
+		'components/Page.xph': `---
+export interface Props { s?: string; on: boolean; names: Record<string, string>; list: string[] }
+export interface Server { t(a: string, size?: string, n?: number | null): string }
+---
+${script(`  return ['t' => static fn (string $a, ?string $size = 'm', $n = 1): string => $a . '-' . json_encode($size) . '-' . json_encode($n)];`)}${[
+			`'a'`,
+			`'a', props.s`,
+			`'a', undefined, 2`,
+			`'a', 's', undefined`,
+			`'a', props.on ? props.s : 'x'`,
+			`'a', props.names.none`,
+			`'a', props.names['none']`,
+			`'a', props.list[3]`,
+			`'a', props.s ?? 'd'`,
+		]
+			.map((args) => `<li>{server.t(${args})}</li>`)
+			.join('')}`,
+	});
+	const config = { root, target: 'php' as const, srcDir: 'components' };
+	const result = await renderComponent(config, 'Page', {
+		props: { on: true, names: { a: 'b' }, list: [] },
+	});
+	expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+	expect(result.html?.trim().replaceAll('&quot;', '"').replaceAll('&#34;', '"')).toBe(
+		[
+			'a-"m"-1',
+			'a-null-1',
+			'a-null-2',
+			'a-"s"-null',
+			'a-null-1',
+			'a-null-1',
+			'a-null-1',
+			'a-null-1',
+			'a-"d"-1',
+		]
+			.map((text) => `<li>${text}</li>`)
+			.join(''),
+	);
+});
+
+it('declares that optional PHP parameters can be null', () => {
+	const type = (type: Contract) =>
+		phpDoc({
+			kind: 'function',
+			parameters: [{ name: 'a', type, optional: true }],
+			returns: { kind: 'string' },
+		});
+	expect(type({ kind: 'string' })).toBe('\\Closure(string|null=): string');
+	expect(type({ kind: 'union', types: [{ kind: 'string' }, { kind: 'null' }] })).toBe(
+		'\\Closure(string|null=): string',
+	);
 });
 
 it.each([

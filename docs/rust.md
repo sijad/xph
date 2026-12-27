@@ -180,8 +180,7 @@ Field names are snake case (`itemCount` becomes `item_count`). Shared types are 
 
 Server methods are closures, which may borrow `props`. They receive strings as `&str`, arrays as
 `&[T]` and objects as `&types::Name`, or an `Option` of these. Numbers, booleans, dates and
-string unions are passed by value. An optional parameter is an `Option`, and `None` if a call
-omits it.
+string unions are passed by value.
 
 xph adds the `Ok` to the block's value. A `return` leaves the function, which returns a
 `Result`, so it is `return Ok(Server { … })` or `return Err(…)`. An error the block returns

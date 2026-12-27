@@ -150,8 +150,7 @@ export interface Server {
 `Props` and `Server` are aliases of the component's structs, such as `PageProps`. Field names
 are exported PascalCase, with common initialisms in capitals: `itemCount` becomes `ItemCount`,
 `id` becomes `ID` and `aria-label` becomes `AriaLabel`. Server methods are `func` fields.
-An optional parameter is a pointer, and `nil` if a call omits it. Shared types and the `xph`
-runtime package are in scope.
+Shared types and the `xph` runtime package are in scope.
 
 ### Checks
 

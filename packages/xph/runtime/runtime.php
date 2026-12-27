@@ -361,6 +361,11 @@ function nullish(mixed $value, callable $fallback): mixed {
   return $value === null || $value === Undefined::value() ? $fallback() : $value;
 }
 
+/** An argument of a server method: `null` for a missing value. */
+function argument(mixed $value): mixed {
+  return $value === Undefined::value() ? null : $value;
+}
+
 function length(mixed $value): mixed {
   return $value === null || $value === Undefined::value() ? Undefined::value() : count($value);
 }

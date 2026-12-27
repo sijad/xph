@@ -129,8 +129,8 @@ export interface Server {
 - The block runs each time the component renders.
 - `Server` methods are closures, called while the template renders. PHP parameters that receive
   numbers should accept `float` or `int|float`.
-- An argument that a call omits is not passed, so give the closure's parameter a default. One that
-  is passed but missing, such as an optional prop, is `null`.
+- Give optional parameters a default and accept `null`, which an unset optional prop is passed as:
+  `?string $size = null`.
 - Props and server data are arrays with the names the contract declares. Objects are not
   converted: return arrays.
 
