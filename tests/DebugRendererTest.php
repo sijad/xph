@@ -55,6 +55,11 @@ class DebugRendererTest extends TestCase {
     $this->fail('Expected a component failure.');
   }
 
+  /** The page can show the compiled component either way, which also has the name of the source file. */
+  private function showsSource(string $html): bool {
+    return str_contains(html_entity_decode(strip_tags($html)), '{server.name()}');
+  }
+
   private function installRenderer(): void {
     $this->assertInstanceOf(DebugRenderer::class, $this->app->make(LaravelRenderer::class));
     $this->app->instance(LaravelRenderer::class, new DebugRenderer(
@@ -82,6 +87,7 @@ class DebugRendererTest extends TestCase {
     $this->assertSame(500, $response->getStatusCode());
     $this->assertStringContainsString('resources/Broken.xph', $html);
     $this->assertStringContainsString('original failure', $html);
+    $this->assertTrue($this->showsSource($html));
     $sourceFrame = $display->frames()->first();
     $this->assertSame('resources/Broken.xph', $sourceFrame->file());
     $this->assertSame(5, $sourceFrame->line());
@@ -151,7 +157,7 @@ class DebugRendererTest extends TestCase {
     \Xph\enableRuntimeDiagnostics(false);
     $html = $this->app->make(LaravelRenderer::class)->render(Request::create('/broken'), $error);
     $this->assertStringContainsString('original failure', $html);
-    $this->assertStringNotContainsString('resources/Broken.xph', $html);
+    $this->assertFalse($this->showsSource($html));
   }
 
   public function test_missing_source_falls_back_to_laravels_normal_page(): void {
@@ -161,6 +167,6 @@ class DebugRendererTest extends TestCase {
     $request = Request::create('/broken');
     $html = $this->app->make(LaravelRenderer::class)->render($request, $error);
     $this->assertStringContainsString('original failure', $html);
-    $this->assertStringNotContainsString('resources/Broken.xph', $html);
+    $this->assertFalse($this->showsSource($html));
   }
 }
