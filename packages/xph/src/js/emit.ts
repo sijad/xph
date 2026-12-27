@@ -284,6 +284,15 @@ export function emitRender(
 					}
 					case 'slot-callback':
 						break;
+					case 'shared':
+						options.uses?.add(n.component);
+						addAt(
+							n,
+							`{ const ${n.binding} = await $.shared(${jsLiteral(n.component)}, ${attributeProps(n.attributes)});`,
+						);
+						nested(n.children);
+						add('}');
+						break;
 					case 'element':
 						if (n.component) component(n);
 						else if (!n.fragment) element(n);

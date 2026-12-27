@@ -68,15 +68,7 @@ export class JsExpressions extends Expressions {
 		if (ts.isIdentifier(n)) return this.identifier(n);
 		if (ts.isPropertyAccessExpression(n)) {
 			this.checkPropertyAccess(n);
-			const base = this.emit(n.expression);
-			const key = n.name.text;
-			// Read the common case, an own property of a plain object in a variable, directly: engines
-			// cache such reads, but not `Object.hasOwn`. A value that differs from the one on
-			// `Object.prototype` is the object's own. get() handles the rest: missing keys, nullish
-			// bases, class instances, and runtimes without `__proto__`.
-			if (!ts.isOptionalChain(n) && /^[a-z_]\w*$/i.test(base) && key !== '__proto__')
-				return `(${base}?.__proto__ === Object.prototype && ${base}.${key} !== Object.prototype.${key} ? ${base}.${key} : $.get(${base}, ${jsLiteral(key)}, false))`;
-			return `$.get(${base}, ${jsLiteral(key)}, ${ts.isOptionalChain(n)})`;
+			return this.member(this.emit(n.expression), n.name.text, ts.isOptionalChain(n));
 		}
 		if (ts.isElementAccessExpression(n)) {
 			this.checkElementAccess(n);
@@ -114,27 +106,13 @@ export class JsExpressions extends Expressions {
 	private call(n: ts.CallExpression): string {
 		if (this.isSlotRender(n))
 			return `(await $.slot(slots, ${n.arguments.map((argument) => this.emit(argument)).join(', ')}))`;
-		const callee = n.expression;
-		if (
-			ts.isPropertyAccessExpression(callee) &&
-			ts.isIdentifier(callee.expression) &&
-			callee.expression.text === 'server'
-		) {
-			const root = this.checker.declaration(this.checker.getSymbolAtLocation(callee.expression));
-			if (!this.serverMethods.has(callee.name.text) || (root && ts.isParameterDeclaration(root)))
-				return this.fail(n, 'Only declared Server methods can be called.');
-			if (
-				ts.isOptionalChain(n) ||
-				ts.isOptionalChain(callee) ||
-				n.typeArguments?.length ||
-				n.arguments.some(ts.isSpreadElement)
-			)
-				return this.fail(n, 'Server methods require direct calls with positional arguments.');
+		const method = this.serverMethod(n);
+		if (method)
 			return this.serverCall(
-				callee,
+				method.shared?.name ?? 'server',
+				method.name,
 				n.arguments.map((argument) => this.emit(argument)),
 			);
-		}
 		const evaluate = this.buildTimeCalls.get(n);
 		if (!evaluate) return this.unsupported(n);
 		evaluate();
@@ -143,12 +121,25 @@ export class JsExpressions extends Expressions {
 		return jsLiteral(value);
 	}
 
-	/** A call of a declared `Server` method. */
-	protected serverCall(callee: ts.PropertyAccessExpression, args: string[]): string {
-		return `server[${jsLiteral(callee.name.text)}](${args.join(', ')})`;
+	/** A call of a declared `Server` method of `server`. */
+	protected serverCall(server: string, method: string, args: string[]): string {
+		return `${server}[${jsLiteral(method)}](${args.join(', ')})`;
+	}
+
+	/** A property of a value. */
+	protected member(base: string, key: string, optional = false): string {
+		// Read the common case, an own property of a plain object in a variable, directly: engines
+		// cache such reads, but not `Object.hasOwn`. A value that differs from the one on
+		// `Object.prototype` is the object's own. get() handles the rest: missing keys, nullish
+		// bases, class instances, and runtimes without `__proto__`.
+		if (!optional && /^[a-z_]\w*$/i.test(base) && key !== '__proto__')
+			return `(${base}?.__proto__ === Object.prototype && ${base}.${key} !== Object.prototype.${key} ? ${base}.${key} : $.get(${base}, ${jsLiteral(key)}, false))`;
+		return `$.get(${base}, ${jsLiteral(key)}, ${optional})`;
 	}
 
 	private identifier(n: ts.Identifier): string {
+		const shared = this.sharedBinding(n);
+		if (shared) return shared.key ? this.member(shared.name, shared.key) : shared.name;
 		const declaration = this.checker.declaration(this.bindingSymbol(n));
 		if (declaration && ts.isParameterDeclaration(declaration))
 			return this.parameterName(declaration);

@@ -179,11 +179,22 @@ export interface CompileOptions {
 	renderers?: Renderer[];
 	/** The project root, which renderers' `include` globs are relative to. Defaults to the working directory. */
 	root?: string;
-	components?: Record<string, { id: string; props: Contract; renderless?: boolean }>;
+	components?: Record<
+		string,
+		{
+			id: string;
+			props: Contract;
+			renderless?: boolean;
+			/** What shared server code (a `.server.xph` file) gives to callbacks. */
+			server?: Contract;
+		}
+	>;
 	assetBase?: string;
 }
 export interface CompileResult {
 	renderless?: boolean;
+	/** The file is shared server code: a server block that other components use, without markup. */
+	shared?: boolean;
 	/** The component has a `<script is:server>` block. */
 	hasServerBlock?: boolean;
 	/** The PHP component. */
@@ -245,7 +256,20 @@ export type IR =
 			start: number;
 			end: number;
 	  }
-	| { kind: 'slot'; name?: string; children: IR[]; start: number; end: number };
+	| { kind: 'slot'; name?: string; children: IR[]; start: number; end: number }
+	/** Shared server code: runs its server block, and renders the children with the result in `binding`. */
+	| {
+			kind: 'shared';
+			/** The id of the shared file. */
+			component: string;
+			/** The tag, whose name the props' types are derived from. */
+			name: string;
+			binding: string;
+			attributes: { name?: string; code: string; start?: number; end?: number }[];
+			children: IR[];
+			start: number;
+			end: number;
+	  };
 export interface Config {
 	/** The output language: php, rust, go or js. */
 	target: Target;

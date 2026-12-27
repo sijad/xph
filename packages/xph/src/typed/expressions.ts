@@ -1,6 +1,8 @@
 import { basename } from 'node:path';
+import { emptyContract } from '../contracts.js';
 import * as ts from '../ts.js';
-import { Expressions } from '../expressions.js';
+import type { Contract } from '../types.js';
+import { Expressions, NOT_A_METHOD, type SharedServer } from '../expressions.js';
 import {
 	UnsupportedType,
 	isOption,
@@ -147,7 +149,7 @@ export abstract class TypedExpressions<
 	protected abstract payloadLength(payload: E): string;
 	/** Render a slot. `args` is a list, or the values to make one of. */
 	protected abstract slotString(name: E, args: string | string[] | undefined): string;
-	protected abstract serverCall(method: string, args: string[]): string;
+	protected abstract serverCall(server: string, method: string, args: string[]): string;
 	/** The name of a constant's static, before it is made unique in the component. */
 	protected abstract staticBase(identifier: string): string;
 	protected abstract staticDeclaration(name: string, rt: RT, value: () => string): string;
@@ -498,27 +500,15 @@ export abstract class TypedExpressions<
 		return entries;
 	}
 
-	/** A call of a method that the component's Server declares. */
-	private serverMethod(n: ts.CallExpression, callee: ts.PropertyAccessExpression): E {
-		const method = callee.name.text;
-		const root = this.checker.declaration(this.checker.getSymbolAtLocation(callee.expression));
-		if (!this.serverMethods.has(method) || (root && ts.isParameterDeclaration(root)))
-			return this.fail(n, 'Only declared Server methods can be called.');
-		if (
-			ts.isOptionalChain(n) ||
-			ts.isOptionalChain(callee) ||
-			n.typeArguments?.length ||
-			n.arguments.some(ts.isSpreadElement)
-		)
-			return this.fail(n, 'Server methods require direct calls with positional arguments.');
-		const { fields } = this.server.of;
-		const index = fields.findIndex((f) => f.json === method);
-		const fn = fields[index]?.rt;
-		if (fn?.k !== 'fn') return this.fail(n, 'Only declared Server methods can be called.');
-		const args = n.arguments.map((argument, i) =>
-			this.argument(argument, fn.params[i]?.rt ?? { k: 'json' }),
-		);
-		return this.temporary(this.serverCall(this.types.fieldIdents(fields)[index], args), fn.returns);
+	/** The props struct of another file, by its id. */
+	propsOf(id: string, contract: Contract = emptyContract): Struct {
+		return structOf(this.types.model.contractType(contract, pascal(id)))!;
+	}
+
+	/** The type of what shared server code returns, from its contract. */
+	private sharedType({ contract, tag }: SharedServer): RT {
+		const of = this.types.model.contractType(contract, pascal(tag));
+		return of.k === 'struct' ? { k: 'local', name: 'Server', of } : of;
 	}
 
 	private call(n: ts.CallExpression): E {
@@ -532,13 +522,19 @@ export abstract class TypedExpressions<
 					: this.typed(list).code);
 			return this.temporary(this.slotString(name, args), STRING);
 		}
-		const callee = n.expression;
-		if (
-			ts.isPropertyAccessExpression(callee) &&
-			ts.isIdentifier(callee.expression) &&
-			callee.expression.text === 'server'
-		)
-			return this.serverMethod(n, callee);
+		const method = this.serverMethod(n);
+		if (method) {
+			const { name, shared } = method;
+			const { fields } = structOf(shared ? this.sharedType(shared) : this.server)!;
+			const index = fields.findIndex((f) => f.json === name);
+			const fn = fields[index]?.rt;
+			if (fn?.k !== 'fn') return this.fail(n, NOT_A_METHOD);
+			const args = n.arguments.map((argument, i) =>
+				this.argument(argument, fn.params[i]?.rt ?? { k: 'json' }),
+			);
+			const ident = this.types.fieldIdents(fields)[index];
+			return this.temporary(this.serverCall(shared?.name ?? 'server', ident, args), fn.returns);
+		}
 		const evaluate = this.buildTimeCalls.get(n);
 		if (!evaluate) return this.unsupported(n);
 		evaluate();
@@ -550,6 +546,11 @@ export abstract class TypedExpressions<
 	}
 
 	private identifier(n: ts.Identifier): E {
+		const shared = this.sharedBinding(n);
+		if (shared) {
+			const whole = this.variable(shared.name, this.sharedType(shared));
+			return shared.key ? this.member(whole, shared.key, n) : whole;
+		}
 		const declaration = this.checker.declaration(this.bindingSymbol(n));
 		if (declaration && ts.isParameterDeclaration(declaration)) {
 			const name = this.parameterName(declaration);

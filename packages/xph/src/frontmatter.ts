@@ -21,7 +21,8 @@ import {
 import { contractResolver } from './resolved-contracts.js';
 import { literalValue, serializable } from './literal.js';
 import { addInputs, type CompileContext } from './context.js';
-import type { Expressions } from './expressions.js';
+import { isShared } from './components.js';
+import { sharedCallback, type Expressions } from './expressions.js';
 import { isCSSModule, isRemote, isStylesheet } from './bundle.js';
 import { readCSSModule } from './styles.js';
 import { ISLAND_FILE, islandName, islandPath, rendererFor, type Island } from './islands.js';
@@ -253,6 +254,9 @@ async function analyzeImport(
 			? `(${propsType} | (Omit<${propsType}, 'class'> & { class?: string; 'class:list': unknown })) & { 'class:list'?: unknown }`
 			: propsType;
 		fm.prefix += `declare function ${name}(props: (${directiveProps}) & { slot?: string }): JSX.Element;\n`;
+		// The callback of shared server code gets what its server block returns.
+		if (isShared(path))
+			fm.prefix += `declare function ${sharedCallback(name)}(callback: (server: ${target?.server ? typeScriptType(target.server) : 'any'}) => unknown): unknown;\n`;
 	} else if (path.endsWith('.svg')) {
 		const name = clause?.name?.text;
 		if (!name || clause?.namedBindings || typeOnly)

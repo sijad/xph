@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { phpLiteral } from '../contracts.js';
-import { createManifest, packManifest } from '../output.js';
+import { phpManifest, packManifest } from '../output.js';
 import { assetBaseOf } from '../paths.js';
 import type { Manifest, WriteInput } from '../target.js';
 
@@ -18,10 +18,7 @@ export async function writePHP({
 	outDir,
 	resolveAssets,
 }: WriteInput): Promise<Manifest> {
-	const manifest = createManifest({ components, id }, assetBaseOf(config), (key, file) => ({
-		file: `components/${key}.php`,
-		...(components.get(file)!.renderless ? { renderless: true } : {}),
-	}));
+	const manifest = phpManifest({ components, id }, assetBaseOf(config));
 	const stage = outDir + '.xph-' + randomUUID();
 	await mkdir(join(stage, 'components'), { recursive: true });
 	await mkdir(join(stage, 'assets'), { recursive: true });

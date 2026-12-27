@@ -53,6 +53,10 @@ const helperReferences = (() => {
 					case 'slot-callback':
 						visit(n.children);
 						break;
+					case 'shared':
+						for (const a of n.attributes) scan(a.code);
+						visit(n.children);
+						break;
 				}
 		};
 		visit(nodes);
@@ -170,7 +174,9 @@ export function emitPHP(
 
 	append(
 		`/** @param ${phpDoc(result.props)} $props */\n` +
-			`return static function (array $props, callable|array|null $slot = null): string {\n` +
+			(result.shared
+				? 'return static function (array $props): array {\n'
+				: 'return static function (array $props, callable|array|null $slot = null): string {\n') +
 			`/** @var ${phpDoc(result.props)} $props */\n`,
 	);
 	const baseLine = lineCount();
@@ -213,6 +219,11 @@ export function emitPHP(
 			`\n};\n${debug ? `$__xph_location = ${blockLocation};\n` : ''}$server = $run($props);\n`,
 		);
 	} else append('$server = [];\n');
+	if (result.shared) {
+		// Its file returns the server block, which components call.
+		append('return $server;\n' + catchCode() + '};\n');
+		return php;
+	}
 	append(`/** @var ${phpDoc(result.server)} $server */\n`);
 	append('ob_start();\n');
 
@@ -348,6 +359,13 @@ export function emitPHP(
 				}
 				case 'statement':
 					append(n.code + '\n', n);
+					break;
+				case 'shared':
+					append(
+						`$${n.binding} = \\Xph\\shared(${phpLiteral(n.component)}, ${attributeProps(n.attributes)});\n`,
+						n,
+					);
+					emit(n.children, [...activeVars, n.binding]);
 					break;
 				case 'element':
 					if (n.fragment) {

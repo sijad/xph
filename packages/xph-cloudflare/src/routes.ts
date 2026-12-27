@@ -5,7 +5,7 @@
  */
 import { readdir } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import { pathFrom } from 'xph';
+import { isShared, pathFrom } from 'xph';
 
 export interface RoutePart {
 	content: string;
@@ -175,8 +175,8 @@ function collision(a: Route, b: Route): boolean {
 /**
  * The routes of the files in `pagesDir`, in the order they are tried: `.xph` files are pages, and
  * those with an extension in `endpoints`, such as `.ts`, are endpoints. Names starting with `_` or
- * `.` are skipped, with everything in such directories, except for `.well-known`. `srcDir` gives
- * component ids.
+ * `.` are skipped, with everything in such directories, except for `.well-known`, and so is shared
+ * server code (`.server.xph`). `srcDir` gives component ids.
  */
 export async function scanRoutes(
 	pagesDir: string,
@@ -197,7 +197,7 @@ export async function scanRoutes(
 			const extension = isDir ? '' : extname(entry.name);
 			const isPage = extension === '.xph';
 			if (!isDir && !(entry.isFile() && (isPage || endpoints.includes(extension)))) continue;
-			if (entry.name.endsWith('.d.ts')) continue;
+			if (entry.name.endsWith('.d.ts') || isShared(entry.name)) continue;
 			const name = extension ? entry.name.slice(0, -extension.length) : entry.name;
 			if (name.startsWith('_') || (entry.name.startsWith('.') && entry.name !== '.well-known'))
 				continue;

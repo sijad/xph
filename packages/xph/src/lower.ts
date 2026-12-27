@@ -13,6 +13,8 @@ import {
 import {
 	arrowResult,
 	ReportedError,
+	sharedCallback,
+	unwrapCallback,
 	type ExpressionInput,
 	type Expressions,
 } from './expressions.js';
@@ -20,6 +22,8 @@ import { isFragment, type Frontmatter } from './frontmatter.js';
 import { expressionLength, jsxName, knownExpressionLength, type ServerBlock } from './source.js';
 import type { Assets } from './styles.js';
 import type { CompileContext } from './context.js';
+import { isShared } from './components.js';
+import { emptyContract } from './contracts.js';
 import type { IR } from './types.js';
 import { slotProp, type Island } from './islands.js';
 import { literalValue } from './literal.js';
@@ -49,6 +53,8 @@ interface ElementInput<T> {
 	location: Range;
 	attributes: AttributeInput<T>[];
 	children: () => IR[];
+	/** The child, if it is a single expression. */
+	onlyChild: () => ts.Expression | undefined;
 	/** The tag-name expression of a dynamic element such as `<Tag>` or `<item.tag>`. */
 	tag: () => ts.Expression;
 }
@@ -90,6 +96,26 @@ const REACT_ATTRIBUTES = new Map([
 ]);
 const WHITESPACE_SENSITIVE = ['pre', 'textarea', 'script', 'style', 'listing', 'xmp', 'plaintext'];
 
+/** The callbacks of shared server code in the markup of an expression. */
+function nestedCallbacks(text: string, isShared: (name: string) => boolean) {
+	const wraps: NonNullable<ExpressionInput['wraps']> = [];
+	if (![...text.matchAll(/<([A-Za-z_$][\w$]*)/g)].some(([, name]) => isShared(name))) return wraps;
+	const file = ts.parse('/expression.tsx', `(${text})`);
+	const visit = (n: ts.Node) => {
+		if (ts.isJsxElement(n) && isShared(n.openingElement.tagName.getText(file)))
+			for (const child of n.children)
+				if (ts.isJsxExpression(child) && child.expression && !child.dotDotDotToken)
+					wraps.push({
+						start: child.expression.getStart(file) - 1,
+						end: child.expression.end - 1,
+						wrap: sharedCallback(n.openingElement.tagName.getText(file)),
+					});
+		ts.forEachChild(n, visit);
+	};
+	visit(file);
+	return wraps;
+}
+
 /**
  * Collect every template expression, attribute expression and dynamic tag name so they can be
  * type-checked together in one virtual TypeScript file. `refs` maps each template node to its
@@ -99,14 +125,15 @@ export function gatherExpressions(
 	source: string,
 	ast: TemplateNode,
 	isDynamicTag: (name: string) => boolean,
+	isShared: (name: string) => boolean,
 ) {
 	const inputs: ExpressionInput[] = [];
 	const refs = new Map<TemplateKey, number>();
-	const input = (text: string, start: number, key?: TemplateKey) => {
+	const input = (text: string, start: number, key?: TemplateKey, wrap?: string) => {
 		if (key) refs.set(key, inputs.length);
-		inputs.push({ text, start });
+		inputs.push({ text, start, wrap, wraps: nestedCallbacks(text, isShared) });
 	};
-	function gather(n: TemplateNode) {
+	function gather(n: TemplateNode, wrap?: string) {
 		if (n.type === 'frontmatter') return;
 		if (n.type === 'expression') {
 			const start = source.indexOf('{', n.start) + 1;
@@ -117,7 +144,7 @@ export function gatherExpressions(
 				known !== undefined && start + known < n.end
 					? known
 					: (expressionLength(source.slice(start, n.end)) ?? 0);
-			input(source.slice(start, start + length), start, n);
+			input(source.slice(start, start + length), start, n, wrap);
 			return;
 		}
 		if (!isTemplateElement(n)) {
@@ -153,7 +180,9 @@ export function gatherExpressions(
 				n.start,
 			);
 		}
-		for (const c of n.children) gather(c);
+		const callback =
+			n.type === 'component' && isShared(n.name) ? sharedCallback(n.name) : undefined;
+		for (const c of n.children) gather(c, callback);
 	}
 	gather(ast);
 	return { inputs, refs };
@@ -335,6 +364,15 @@ export abstract class Lowering {
 				location: span(n),
 				attributes,
 				children: () => n.children.flatMap((c) => this.lower(c)),
+				onlyChild: () => {
+					const [child, ...rest] = n.children.filter(
+						(c) =>
+							c.type !== 'comment' &&
+							c.type !== 'empty-expression' &&
+							!(c.type === 'text' && !c.value.trim()),
+					);
+					return child?.type === 'expression' && !rest.length ? this.node(child) : undefined;
+				},
 				tag: () => this.node(n),
 			},
 			// Template diagnostics are recoverable: report and keep lowering.
@@ -396,6 +434,14 @@ export abstract class Lowering {
 				location: expressions.range(n),
 				attributes,
 				children: () => children.flatMap((c) => this.jsxChild(c)),
+				onlyChild: () => {
+					const [child, ...rest] = children.filter((c) =>
+						ts.isJsxText(c) ? c.text.trim() : !ts.isJsxExpression(c) || c.expression,
+					);
+					return child && ts.isJsxExpression(child) && child.expression && !rest.length
+						? unwrapCallback(child.expression)
+						: undefined;
+				},
 				tag: () => n.tagName as ts.Expression,
 			},
 			// A JSX value is lowered as a whole: the first diagnostic aborts it.
@@ -458,6 +504,17 @@ export abstract class Lowering {
 				report(`Components take props: put \`${a.name}\` on an element.`, a.at);
 			else attributes.push({ name: a.name, code, start: a.start, end: a.end });
 		}
+		if (component && isShared(this.ctx.result.imports[n.name] ?? ''))
+			return this.sharedElement(n, attributes, report);
+		const callback = component ? n.onlyChild() : undefined;
+		if (
+			callback &&
+			ts.isArrowFunction(callback) &&
+			callback.parameters.some((p) => ts.isObjectBindingPattern(p.name))
+		) {
+			report(`${n.name} is a component, so it doesn't share its server data.`, n.at);
+			return { kind: 'text', value: '', ...n.location };
+		}
 		const children = n.children();
 		if (n.name === 'slot') {
 			if (attributes.some((a) => a.name !== 'name'))
@@ -511,6 +568,77 @@ export abstract class Lowering {
 			children: text !== undefined ? [{ kind: 'expression', code: text, ...n.location }] : children,
 			html,
 			component: this.componentId(n.name),
+			...n.location,
+		};
+	}
+
+	/**
+	 * Shared server code: its server block runs, then the callback's markup renders in place. It
+	 * is part of this component, so unlike slot content it can use functions and all around it.
+	 */
+	private sharedElement<T>(
+		n: ElementInput<T>,
+		attributes: Attribute[],
+		report: (message: string, at: T) => void,
+	): IR {
+		const { expressions } = this;
+		const nothing: IR = { kind: 'text', value: '', ...n.location };
+		const callback = n.onlyChild();
+		if (!callback) {
+			report(
+				`${n.name} is shared server code, without markup of its own: pass a callback that uses it.`,
+				n.at,
+			);
+			return nothing;
+		}
+		const body = ts.isArrowFunction(callback) ? arrowResult(callback) : undefined;
+		const parameter = ts.isArrowFunction(callback) ? callback.parameters[0] : undefined;
+		const names =
+			parameter && ts.isObjectBindingPattern(parameter.name) ? parameter.name.elements : [];
+		if (
+			!ts.isArrowFunction(callback) ||
+			!body ||
+			callback.parameters.length !== 1 ||
+			callback.modifiers?.length ||
+			callback.typeParameters?.length ||
+			parameter!.initializer ||
+			parameter!.dotDotDotToken ||
+			names.some(
+				(e) =>
+					!e.name ||
+					!ts.isIdentifier(e.name) ||
+					(e.propertyName && !ts.isIdentifier(e.propertyName)) ||
+					e.initializer ||
+					e.dotDotDotToken,
+			)
+		)
+			return expressions.fail(
+				callback,
+				'The callback of shared server code must only return markup, and have one parameter: a name, or names in braces without defaults.',
+			);
+		const binding = expressions.parameterName(parameter!);
+		expressions.shared.set(parameter!, {
+			name: binding,
+			tag: n.name,
+			contract: this.ctx.options.components?.[n.name]?.server ?? emptyContract,
+		});
+		const shared: IR = {
+			kind: 'shared',
+			component: this.componentId(n.name)!,
+			name: n.name,
+			binding,
+			attributes: attributes.filter((a) => a.name !== 'slot'),
+			children: this.expressionIR(body),
+			...n.location,
+		};
+		const slot = attributes.filter((a) => a.name === 'slot');
+		if (!slot.length) return shared;
+		return {
+			kind: 'element',
+			name: 'Fragment',
+			fragment: true,
+			attributes: slot,
+			children: [shared],
 			...n.location,
 		};
 	}
@@ -1025,7 +1153,7 @@ export function validateSlots(
 		} else if (node.kind === 'branch') {
 			validateSlots(node.yes, error, false, false, custom);
 			validateSlots(node.no, error, false, false, custom);
-		} else if (node.kind === 'loop' || node.kind === 'slot')
+		} else if (node.kind === 'loop' || node.kind === 'slot' || node.kind === 'shared')
 			validateSlots(node.children, error, false, false, custom);
 	}
 }

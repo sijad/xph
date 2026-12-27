@@ -8,7 +8,7 @@ import { compile, finish, prepare, type Prepared } from './compiler.js';
 import { SharedExpressionPrograms } from './typescript-host.js';
 import { cssPlugin, errorInputs, isFile, loadPostCSS } from './bundle.js';
 import { hash as contentHash, isDependency } from './context.js';
-import { componentImports, type ComponentBinding } from './components.js';
+import { bindingOf, componentImports, type ComponentBinding } from './components.js';
 import { devOutput, islandPlugins, type Revisions } from './islands.js';
 import { explainAll } from './explain.js';
 import { importedElsewhere } from './importers.js';
@@ -271,7 +271,7 @@ async function compileComponents(
 	for (const file of order) {
 		const bindings: Record<string, ComponentBinding> = {};
 		for (const { name, file: child } of componentImports(file, firsts.get(file)!))
-			bindings[name] = { id: id(child), props: firsts.get(child)!.props };
+			bindings[name] = bindingOf(child, id(child), firsts.get(child)!);
 		const previous = cache?.get(file);
 		if (reusable(file) && previous?.typeBindings === signatureOf(bindings)) continue;
 		prepared.set(
@@ -288,8 +288,11 @@ async function compileComponents(
 		const previous = cache?.get(file);
 		const bindings: Record<string, ComponentBinding> = {};
 		for (const { name, file: child } of componentImports(file, firsts.get(file)!)) {
-			const { props, renderless } = entries.get(child)!.result;
-			bindings[name] = { id: id(child), props, renderless };
+			const { result } = entries.get(child)!;
+			bindings[name] = {
+				...bindingOf(child, id(child), result),
+				renderless: result.renderless,
+			};
 		}
 		const signature = signatureOf(bindings);
 		const ready = prepared.get(file);
@@ -306,7 +309,10 @@ async function compileComponents(
 			bindings: signature,
 			typeBindings: signatureOf(
 				Object.fromEntries(
-					Object.entries(bindings).map(([name, b]) => [name, { id: b.id, props: b.props }]),
+					Object.entries(bindings).map(([name, binding]) => [
+						name,
+						{ ...binding, renderless: undefined },
+					]),
 				),
 			),
 			result,

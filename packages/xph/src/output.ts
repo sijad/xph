@@ -9,7 +9,7 @@ type AssetURL = { type: string; url: string };
 export function createManifest(
 	{ components, id }: Pick<WriteInput, 'components' | 'id'>,
 	base: string,
-	describe: (id: string, file: string) => Pick<Manifest[string], 'file' | 'renderless'>,
+	describe: (id: string, file: string) => Pick<Manifest[string], 'file' | 'renderless' | 'shared'>,
 ): Manifest {
 	const manifest: Manifest = {};
 	for (const [file, result] of components) {
@@ -28,6 +28,17 @@ export function createManifest(
 	}
 	return manifest;
 }
+
+/** The manifest of components written as PHP. */
+export const phpManifest = (input: Pick<WriteInput, 'components' | 'id'>, base: string) =>
+	createManifest(input, base, (key, file) => {
+		const { renderless, shared } = input.components.get(file)!;
+		return {
+			file: `components/${key}.php`,
+			...(renderless ? { renderless: true } : {}),
+			...(shared ? { shared: true } : {}),
+		};
+	});
 
 /**
  * Each component's assets in load order. Each root resolves independently: shared dependencies

@@ -39,6 +39,7 @@ function link(
 	modulePath: (id: string) => string,
 ): { code: string; map?: string } {
 	const { filename, render, server, uses } = result.js!;
+	const factory = result.shared ? 'shared' : 'component';
 	const path = modulePath(id);
 	const code = server?.code.replace(RELATIVE_SPECIFIER, (_, _quote, target: string) =>
 		JSON.stringify(specifier(path, resolve(dirname(filename), target))),
@@ -46,16 +47,20 @@ function link(
 	const name = path.slice(path.lastIndexOf(sep) + 1);
 	const module = [
 		...(code ? [code.trimEnd()] : []),
-		`import { component as __xph_component } from ${JSON.stringify(specifier(path, join(outDir, 'xph.js')))};`,
+		`import { ${factory} as __xph_component } from ${JSON.stringify(specifier(path, join(outDir, 'xph.js')))};`,
 		...uses.map(
 			(use, i) => `import __xph_use_${i} from ${JSON.stringify(specifier(path, modulePath(use)))};`,
 		),
 		'export default __xph_component({',
 		`id: ${JSON.stringify(id)},`,
-		`assets: ${JSON.stringify(assets)},`,
-		`uses: [${uses.map((_, i) => `__xph_use_${i}`).join(', ')}],`,
+		...(result.shared
+			? []
+			: [
+					`assets: ${JSON.stringify(assets)},`,
+					`uses: [${uses.map((_, i) => `__xph_use_${i}`).join(', ')}],`,
+				]),
 		...(server ? [`server: ${SERVER_FUNCTION},`] : []),
-		`render: ${render},`,
+		...(result.shared ? [] : [`render: ${render},`]),
 		'});',
 		...(server ? [`//# sourceMappingURL=${encodeURIComponent(name)}.map`] : []),
 		'',
@@ -137,9 +142,11 @@ export async function writeJS({
 		const props = typeScriptType(result.props);
 		modules.set(
 			path.replace(/js$/, 'd.ts'),
-			`import type { Component } from ${JSON.stringify(specifier(path, join(outDir, 'xph.js')))};\n` +
-				`export type Props = ${props === '{}' ? 'Record<string, never>' : props};\n` +
-				'declare const component: Component<Props>;\nexport default component;\n',
+			result.shared
+				? '// Shared server code, which components use.\nexport {};\n'
+				: `import type { Component } from ${JSON.stringify(specifier(path, join(outDir, 'xph.js')))};\n` +
+						`export type Props = ${props === '{}' ? 'Record<string, never>' : props};\n` +
+						'declare const component: Component<Props>;\nexport default component;\n',
 		);
 	}
 	await writeChanged(join(outDir, 'xph.js'), await runtimeModule());

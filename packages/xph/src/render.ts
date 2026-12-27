@@ -115,8 +115,15 @@ export async function renderComponent(
 	const path = idOf(resolve(component));
 	const id =
 		component.endsWith('.xph') && components.has(path) ? path : component.replace(/\.xph$/, '');
-	const names = [...components.keys()].sort().join(', ') || 'none';
+	const names =
+		[...components]
+			.filter(([, { shared }]) => !shared)
+			.map(([name]) => name)
+			.sort()
+			.join(', ') || 'none';
 	if (!components.has(id)) return failed(`Unknown component "${id}". Components: ${names}.`);
+	if (components.get(id)!.shared)
+		return failed(`${id} is shared server code, which renders nothing. Components: ${names}.`);
 
 	const errors = contractErrors(props, components.get(id)!.props, 'props');
 	for (const [name, data] of Object.entries(server))
