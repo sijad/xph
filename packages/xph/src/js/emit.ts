@@ -100,8 +100,9 @@ function emitServer(ctx: CompileContext, block: ServerBlock): { code: string; ma
 		if (/^\.\.?(?:\/|$)/.test(specifier)) return RELATIVE + specifier;
 		const path = moduleAlias(specifier, directory);
 		if (path !== undefined) return RELATIVE + path;
-		// The module is not in the component's package, where Node would look for its dependencies.
-		const file = ownDependency(specifier, directory, ctx.options.root ?? process.cwd());
+		// The module is not in the component's package, where the runtime would look for its dependencies.
+		const { root = process.cwd(), conditions } = ctx.options;
+		const file = ownDependency(specifier, directory, root, conditions);
 		return file ? RELATIVE + importPath(resolve(directory), file) : specifier;
 	});
 	const at = position(source, block.contentStart);

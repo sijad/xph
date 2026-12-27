@@ -251,12 +251,13 @@ async function analyzeImport(
 	// Where the alias says, if the file is missing.
 	const missing = aliasTargets(path, directory)[0];
 	// Also while the package is missing: installing it is what fixes the import.
-	if (clause && !typeOnly && isBare(path)) watchPackages(ctx);
+	if (clause && (!typeOnly || path.endsWith('.xph')) && isBare(path)) watchPackages(ctx);
 	const packaged =
-		typeOnly || (clause && !clause.name)
+		clause && !clause.name
 			? undefined
 			: packageComponent(path, directory, root, missing !== undefined);
 	if (packaged || path.endsWith('.xph')) {
+		if (packaged) watchPackages(ctx);
 		const name = clause?.name?.text;
 		if (!name || clause?.namedBindings)
 			throw new Error('Component imports require a default binding.');
@@ -265,6 +266,10 @@ async function analyzeImport(
 		const component = packaged ?? (real === file ? (missing ?? path) : real);
 		const signature = bindComponent(ctx, fm, n, sf, name, component);
 		fm.prefix += `declare function ${name}${signature}\n`;
+		if (typeOnly && tagMembers(ctx, fm, name).length)
+			throw new Error(
+				`<${name}> cannot be rendered because it was imported using 'import type'. Remove "type".`,
+			);
 	} else if (path.endsWith('.svg')) {
 		const name = clause?.name?.text;
 		if (!name || clause?.namedBindings || typeOnly)
@@ -368,23 +373,23 @@ function analyzeIndex(
 	];
 	const namespace =
 		namedBindings && ts.isNamespaceImport(namedBindings) ? namedBindings.name.text : undefined;
-	// Only capitalized names can be tags.
-	const isTag = (name: string) => /^[A-Z]/.test(name);
-	if (![namespace ?? '', ...bindings.map(({ name }) => name)].some(isTag)) return false;
+	// Only capitalized names can be tags, and any with a member: `<ui.Button>`.
+	const isTag = (name: string, member = '') => !!member || /^[A-Z]/.test(name);
+	const names = [...(namespace ? [namespace] : []), ...bindings.map(({ name }) => name)];
+	if (!names.some((name) => isTag(name) || tagMembers(ctx, fm, name).some(Boolean))) return false;
 	const index = resolveModule(specifier, dirname(ctx.filename), root).file;
 	if (!index) return false;
 	const read = new Set<string>();
 	const find = (path: string[]) => exportedComponent(index, path, root, read);
 	const components = new Map<string, string>();
 	for (const { name, exported } of bindings) {
-		const members = isTag(name) ? tagMembers(ctx, fm, name) : [];
 		// One that no tag uses yet is still no value.
-		for (const member of new Set(['', ...members])) {
-			const file = isTag(name) && find([exported, ...member.split('.').slice(1)]);
+		for (const member of new Set(['', ...tagMembers(ctx, fm, name)])) {
+			const file = isTag(name, member) && find([exported, ...member.split('.').slice(1)]);
 			if (file) components.set(name + member, file);
 		}
 	}
-	if (namespace && isTag(namespace))
+	if (namespace)
 		for (const member of tagMembers(ctx, fm, namespace)) {
 			const file = member && find(member.split('.').slice(1));
 			if (file) components.set(namespace + member, file);

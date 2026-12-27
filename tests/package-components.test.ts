@@ -1,6 +1,15 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+	chmod,
+	mkdir,
+	mkdtemp,
+	readFile,
+	realpath,
+	rm,
+	symlink,
+	writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -12,7 +21,9 @@ import {
 	renderComponent,
 } from '../packages/xph/src/index.js';
 import type { Target } from '../packages/xph/src/index.js';
+import { build as buildWorker } from '../packages/xph-cloudflare/src/build.js';
 import { LanguageServer } from '../packages/language-server/src/index.js';
+import { GoClient } from '../packages/language-server/src/go.js';
 
 const roots: string[] = [];
 afterAll(async () => {
@@ -71,6 +82,12 @@ describe('components from packages', () => {
 		['an export', `import Button from '@acme/ui/button';`, '<Button label="a" />', button],
 		['a name', `import { Button as B } from '@acme/ui';`, '<B label="a" />', button],
 		['a namespace', `import * as UI from '@acme/ui';`, '<UI.Button label="a" />', button],
+		[
+			'a lowercase namespace',
+			`import * as ui from '@acme/ui';\nimport { Form as form } from '@acme/ui';`,
+			'<ui.Button label="a" /><form.Input />',
+			`${button}<input>`,
+		],
 		[
 			'nested index files',
 			`import { Card, Form } from '@acme/ui';`,
@@ -467,6 +484,179 @@ import Other from '~/Other.xph';
 			expect.stringContaining('Cannot find the component "@acme/ui/src/Input.txt.xph"'),
 			expect.stringContaining('Cannot find the component "none/Y.xph"'),
 		]);
+	});
+
+	it('cannot be used in the browser, as in Astro', async () => {
+		const root = await project({
+			'src/Card.xph': '<b></b>',
+			'src/s.ts': `import C from './Card.xph';\ndocument.title = String(C);`,
+			'src/Page.xph': `<script>import './s.ts';</script>`,
+		});
+		const script = async (dev: boolean) => {
+			const { components, diagnostics } = await build(js(root), { write: false, dev });
+			expect(diagnostics).toEqual([]);
+			const { assets } = components.get(join(root, 'src/Page.xph'))!;
+			return assets.find((asset) => asset.type === 'js')!.content;
+		};
+		expect(await script(true)).toContain('xph components cannot be used in the browser.');
+		const document = { title: '' };
+		new Function('document', await script(false))(document);
+		expect(document.title).toBe('[object Object]');
+	});
+
+	it.each([
+		['a constant', 'export const Star = 5;'],
+		['a destructured constant', 'export const { a: [Star] } = { a: [5] };'],
+		['a list', 'const five = 5;\nexport { five as Star };'],
+	])('are hidden by an export of the index file itself: %s', async (_, own) => {
+		const root = await project({
+			'src/ui/index.ts': `${own}\nexport * from './star';`,
+			'src/ui/star.ts': `export { default as Star } from './Star.xph';`,
+			'src/ui/Star.xph': '<i>star</i>',
+			...page(`import { Star } from './ui';`, '<b>{Star}</b>'),
+		});
+		expect(await render(root)).toBe('<b>5</b>');
+	});
+
+	it('are not hidden by a type of the index file', async () => {
+		const root = await project({
+			'src/ui/index.ts': `type Star = 5;\nexport type { Star };\nexport * from './star';`,
+			'src/ui/star.ts': `export { default as Star } from './Star.xph';`,
+			'src/ui/Star.xph': '<i>star</i>',
+			...page(`import { Star } from './ui';`, '<Star />'),
+		});
+		expect(await render(root)).toBe('<i>star</i>');
+	});
+
+	it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+		'are checked in projects with directories that cannot be read',
+		async () => {
+			const root = await project({
+				'data/a.ts': '',
+				'secret.ts': '',
+				...page('', '<b></b>'),
+			});
+			await chmod(join(root, 'data'), 0);
+			await chmod(join(root, 'secret.ts'), 0);
+			try {
+				expect(await check(js(root))).toEqual([]);
+			} finally {
+				await chmod(join(root, 'data'), 0o755);
+			}
+		},
+	);
+
+	it.each(['@acme/ui/Button.xph', '@acme/ui/button'])(
+		'can be imported for their types only: %s',
+		async (specifier) => {
+			const front = `import type Button from '${specifier}';\ntype Button2 = typeof Button;`;
+			const root = await project({
+				...inside('node_modules/@acme/ui', ui),
+				...page(front, '<b></b>'),
+			});
+			expect(await render(root)).toBe('<b></b>');
+			await write(root, page(front, '<Button label="a" />'));
+			const { diagnostics } = await build(js(root), { write: false });
+			expect(diagnostics.map((d) => d.message)).toEqual([
+				`<Button> cannot be rendered because it was imported using 'import type'. Remove "type".`,
+			]);
+		},
+	);
+
+	it('are not type checked with the options of the project', async () => {
+		const block = (code: string) => `<script is:server>\n${code}\n</script><b></b>`;
+		const unchecked = block(`const items = ['a'];\nitems[0].toUpperCase();`);
+		const root = await project({
+			'tsconfig.json': '{"compilerOptions":{"strict":true,"noUncheckedIndexedAccess":true}}',
+			...inside('node_modules/ui', { 'package.json': '{"name":"ui"}', 'T.xph': unchecked }),
+			...page(`import T from 'ui/T.xph';`, '<T />'),
+		});
+		const errors = async () =>
+			(await build(js(root), { write: false })).diagnostics.map((d) => d.filename);
+		expect(await errors()).toEqual([]);
+		await write(root, { 'src/Own.xph': unchecked });
+		expect(await errors()).toEqual([join(root, 'src/Own.xph')]);
+		// Code that cannot run is still an error.
+		await rm(join(root, 'src/Own.xph'));
+		await write(root, { 'node_modules/ui/T.xph': block('const = 1;') });
+		expect(await errors()).toContain(join(root, 'node_modules/ui/T.xph'));
+	});
+
+	it('use the build of their dependencies for the runtime', async () => {
+		const root = await project({
+			...inside('node_modules/ui', {
+				'package.json': '{"name":"ui"}',
+				'T.xph': `<script is:server>\nimport { x } from 'dep';\nx();\n</script><b></b>`,
+			}),
+			...inside('node_modules/ui/node_modules/dep', {
+				'package.json': JSON.stringify({
+					name: 'dep',
+					type: 'module',
+					exports: { types: './n.d.ts', workerd: './w.js', node: './n.js' },
+				}),
+				'w.js': 'export const x = () => {};',
+				'n.js': 'export const x = () => {};',
+				'n.d.ts': 'export declare const x: () => void;',
+			}),
+			'src/pages/index.xph': `---\nimport T from 'ui/T.xph';\n---\n<T />`,
+		});
+		const config = { ...js(root), outDir: 'dist/server' };
+		const output = async (run: typeof build | typeof buildWorker) => {
+			expect((await run(config)).diagnostics).toEqual([]);
+			return readFile(join(root, 'dist/server/components/npm/ui/T.js'), 'utf8');
+		};
+		expect(await output(build)).toContain('/node_modules/ui/node_modules/dep/n.js"');
+		expect(await output(buildWorker)).toContain('/node_modules/ui/node_modules/dep/w.js"');
+	});
+
+	it('have the path of their source in debug builds for PHP', async () => {
+		const root = await project({
+			...inside('node_modules/@acme/ui', ui),
+			...page(`import { Card } from '@acme/ui';`, '<Card />'),
+		});
+		const sources = async (debug: boolean) => {
+			const { manifest } = await build({ root, target: 'php', outDir: 'out', debug });
+			return Object.entries(manifest).flatMap(([id, { source }]) => (source ? [[id, source]] : []));
+		};
+		expect(await sources(false)).toEqual([]);
+		expect(await sources(true)).toEqual([
+			['npm/@acme/ui/src/Button', '../node_modules/@acme/ui/src/Button.xph'],
+			['npm/@acme/ui/src/Card', '../node_modules/@acme/ui/src/Card.xph'],
+		]);
+		expect(await readFile(join(root, 'out/manifest.php'), 'utf8')).toContain(
+			'../node_modules/@acme/ui/src/Card.xph',
+		);
+	});
+
+	it('have the same Go files in the editor as in a build', async () => {
+		const block =
+			'---\nexport interface Server { a: string }\n---\n<script is:server>\nreturn Server{A: "a"}\n</script><b>{server.a}</b>';
+		const root = await project({
+			...inside('node_modules/ui', { 'package.json': '{"name":"ui"}', 'Text.xph': block }),
+			...page(`import Text from 'ui/Text.xph';`, '<Text />'),
+		});
+		const config = { root, target: 'go' as Target, outDir: 'views' };
+		const { components, diagnostics } = await build(config);
+		expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+		class Client extends GoClient {
+			files = () =>
+				this.generated.link(
+					pathToFileURL(join(root, 'src/Page.xph')).href,
+					components.get(join(root, 'src/Page.xph'))!,
+				);
+		}
+		const client = new Client(
+			config,
+			{ command: 'gopls' },
+			undefined,
+			() => {},
+			() => {},
+		);
+		const text = [...(await client.files())!].find(([, code]) => code.includes('//line '))!;
+		expect(text[1]).toContain('//line ../node_modules/ui/Text.xph:');
+		expect(await readFile(join(root, 'views', text[0]), 'utf8')).toContain(
+			'//line ../node_modules/ui/Text.xph:',
+		);
 	});
 
 	it('must not share an id', async () => {

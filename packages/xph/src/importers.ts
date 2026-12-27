@@ -10,19 +10,23 @@ const IMPORT = /\b(?:from|import|require)\s*\(?\s*(?:'([^'\n]+)'|"([^"\n]+)")/g;
 /** What an import may call a file: without its extension, and a folder for its index file. */
 const moduleName = (path: string) => path.replace(SCRIPT, '').replace(/[/\\]index$/, '');
 
-/** Visit the project's scripts, without tests, dependencies and what `ignore` picks. */
+/**
+ * Visit the project's scripts, without tests, dependencies and what `ignore` picks. Directories and
+ * files that cannot be read, such as a database's, are skipped.
+ */
 export async function eachScript(
 	directory: string,
 	ignore: (path: string) => boolean,
 	visit: (file: string, code: string) => void,
 ): Promise<void> {
 	await Promise.all(
-		(await readdir(directory, { withFileTypes: true })).map(async (entry) => {
+		(await readdir(directory, { withFileTypes: true }).catch(() => [])).map(async (entry) => {
 			const file = join(directory, entry.name);
 			if (entry.name === 'node_modules' || entry.name.startsWith('.') || ignore(file)) return;
 			if (entry.isDirectory()) return eachScript(file, ignore, visit);
 			if (!entry.isFile() || !SCRIPT.test(file) || TEST.test(file)) return;
-			visit(file, await readFile(file, 'utf8'));
+			const code = await readFile(file, 'utf8').catch(() => undefined);
+			if (code !== undefined) visit(file, code);
 		}),
 	);
 }

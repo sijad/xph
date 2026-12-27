@@ -1,7 +1,7 @@
 import type { CompileResult, Config, LanguageServerOptions, Mapping } from 'xph';
 import { offsetAt as offset } from 'xph';
 import type { Range } from './edits.js';
-import { GeneratedProject, projectRoot } from './project.js';
+import { GeneratedProject, projectRoot, type GeneratedComponent } from './project.js';
 import { ProxyClient } from './proxy.js';
 import type { CheckedComponent } from './server-language.js';
 
@@ -37,9 +37,7 @@ export abstract class GeneratedClient extends ProxyClient {
 	/** The code of a component; undefined when it has errors that leave none. */
 	protected abstract codeOf(result: CompileResult): string | undefined;
 	/** The generated files of the project, by name. */
-	protected abstract linkFiles(
-		components: { id: string; result: CompileResult }[],
-	): Map<string, string>;
+	protected abstract linkFiles(components: GeneratedComponent[]): Map<string, string>;
 
 	/** Remember whether `code` equals the file as `saved` up to `end`, where the block's code starts. */
 	protected compareSaved(file: string, code: string, saved: string | undefined, end: number) {

@@ -163,6 +163,8 @@ export interface CompileOptions {
 	target: Target;
 	/** Internal: compile with this backend instead of the target's own. */
 	backend?: TargetBackend;
+	/** Internal: the export conditions of the runtime that the server code is for, if not Node. */
+	conditions?: string[];
 	/** Rust target options. */
 	rust?: RustOptions;
 	/** Go target options. */

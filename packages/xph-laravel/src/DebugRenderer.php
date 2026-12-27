@@ -20,13 +20,13 @@ class DebugRenderer extends LaravelRenderer {
       $location = $frame['origin'] ?? $frame['location'] ?? [];
       $line = $location['line'] ?? null;
       if (!is_string($component) || !is_int($line) || $line < 1) continue;
+      // The build says where the components of npm packages are, which can be outside the application.
+      $package = $GLOBALS['xph_manifest'][preg_replace('/\.xph$/', '', $component)]['source'] ?? null;
       $sourcePath = config('xph.source_path', $this->basePath . '/resources');
-      $path = realpath($sourcePath . '/' . $component);
-      // Only expose existing component sources inside the application.
-      if (
-        $path === false || !str_starts_with($path, realpath($this->basePath) . DIRECTORY_SEPARATOR)
-        || !str_ends_with($path, '.xph') || !is_file($path)
-      ) continue;
+      $path = realpath($package === null ? $sourcePath . '/' . $component : $GLOBALS['xph_directory'] . '/' . $package);
+      // Only expose existing component sources, and the project's own only inside the application.
+      if ($path === false || !str_ends_with($path, '.xph') || !is_file($path)) continue;
+      if ($package === null && !str_starts_with($path, realpath($this->basePath) . DIRECTORY_SEPARATOR)) continue;
       $sources[] = ['file' => $path, 'line' => $line];
     }
     if (!$sources) return parent::render($request, $throwable);

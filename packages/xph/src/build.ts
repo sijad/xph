@@ -37,6 +37,11 @@ export interface BuildOptions {
 	dev?: boolean;
 	/** Internal: what earlier development builds of the page's scripts were; updated by the build. */
 	revisions?: Revisions;
+	/**
+	 * Internal: the export conditions of the runtime that the server code is for, such as `workerd`,
+	 * if not Node.
+	 */
+	conditions?: string[];
 	/** Internal: compile with this backend instead of the target's own; nothing is written. */
 	backend?: TargetBackend;
 }
@@ -258,6 +263,7 @@ async function compileComponents(
 		filename: file,
 		target: config.target,
 		backend: options.backend,
+		conditions: options.conditions,
 		rust: config.rust,
 		go: config.go,
 		renderers: config.renderers,
@@ -378,7 +384,7 @@ async function bundleScripts(
 			platform: 'browser',
 			logLevel: 'silent',
 			plugins: [
-				componentStubs(),
+				componentStubs({ dev: options.dev ?? !!options.client }),
 				aliasPlugin(browserInputs, (importer) =>
 					importer.startsWith('\0') ? entries.get(importer.slice(1))?.file : undefined,
 				),
