@@ -92,7 +92,7 @@ With `debug: true` in the config, the original exception is thrown instead. Afte
 ### Laravel and WordPress
 
 `npx xph init --template=laravel` adds xph to a Laravel application with the
-[xph/laravel](https://github.com/sijad/xph-laravel) package, which renders components from
+[xph/laravel](https://github.com/sijad/xph/tree/main/packages/xph-laravel) package, which renders components from
 Blade. The `wordpress-theme` and `wordpress-blocks` templates use
 [xph-wordpress](https://www.npmjs.com/package/xph-wordpress).
 

@@ -47,7 +47,7 @@ Commands for agents:
 
 - [WordPress](https://raw.githubusercontent.com/sijad/xph/main/packages/xph-wordpress/README.md): WordPress integration.
 - [Cloudflare Workers](https://raw.githubusercontent.com/sijad/xph/main/packages/xph-cloudflare/README.md): File-based routing on Cloudflare Workers, in JavaScript or Rust.
-- [Laravel](https://github.com/sijad/xph-laravel): Laravel integration repository.
+- [Laravel](https://raw.githubusercontent.com/sijad/xph/main/packages/xph-laravel/README.md): Laravel integration.
 - [Rust crate](https://github.com/sijad/xph/tree/main/packages/xph-rust): The `xph` runtime crate for the Rust target.
 - [Go module](https://github.com/sijad/xph/tree/main/packages/xph-go): The `xph` runtime package for the Go target.
 - [VS Code](https://raw.githubusercontent.com/sijad/xph/main/packages/vscode/README.md): Syntax highlighting, diagnostics, completion, navigation, and formatting. Install with `code --install-extension xph.xph-vscode`.
