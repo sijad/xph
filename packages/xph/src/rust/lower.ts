@@ -24,7 +24,10 @@ export class RustLowering extends TypedLowering<Emitted, RustExpressions> {
 			data.kind === 'value'
 				? this.data(this.typed.typed(data.node).code)
 				: `::xph::public_object([${data.entries
-						.map((entry) => `(${rustString(entry.key)}, ${value(entry.value)}, ${entry.omit})`)
+						.map(
+							(entry) =>
+								`(${rustString(entry.key)}, ${value(entry.value)}, ${entry.optional || !entry.nullable})`,
+						)
 						.join(', ')}])`;
 		return `::xph::json(&${value(data)})`;
 	}

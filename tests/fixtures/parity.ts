@@ -66,6 +66,7 @@ const TAGS = ['x', 'y'];
 <p f={JSON.stringify(props.list.map((i) => i.note ?? null))} g={JSON.stringify(props.list.map((i) => (i.kind === 'a' ? 'first' : 'other')))} h={JSON.stringify(props.list.map((i) => i.id > 1 ? { k: 'a', v: i.id } : { k: 'b', w: i.name }))} />
 <List items={[]} icons={props.list.map((i) => <u><Name name={i.name} /></u>)} />
 <b>{props.list.map((i) => i.tags.map((t) => t + '?')).length}{props.list.map((i) => i.name)[0] ?? 'none'}</b>
+<p>{props.list.map((i) => i.id > 1 ? { a: i.id } : { b: i.name }).map((o) => <i title={o.b}>{o.a}{o.b}{o.b ?? 'no b'}</i>)}{[{ a: 1 }, { b: 'x' }].map((o) => <b>{o.b}</b>)}{props.list.map((i) => i.id > 1 ? { v: i.id } : { w: i.name }).map((o) => <u>{o.v ? o.v + 1 : o.w}</u>)}</p>
 <ul class:list={['l', props.list.map((i) => i.kind)]}>{props.list.map((i) => ({ up: i.name, ids: [i.id, 2] })).map((o, x) => <li>{x}{o.up}{o.ids.map((d) => d * 2).map((d) => <i>{d}</i>)}</li>)}</ul>
 <List items={props.list.map((i, n) => ({ id: n, kind: i.kind, note: i.note }))} names={props.list.map((i) => i.name)} icons={props.list.map((i) => <u>{i.name}<slot /></u>)} />
 <List items={props.on ? props.list.map((i) => ({ id: i.id, kind: 'a' })) : []} />
@@ -102,7 +103,10 @@ const Custom = 'x-tag';
 <x-tag title={false} hidden={true} disabled={false} download={false} popover={false}></x-tag>
 <input disabled required="" checked="checked" hidden="until-found" />
 <x-tag disabled required="" popover></x-tag>
-<Tag hidden inert=""></Tag>
+<Tag hidden inert></Tag>
+<Custom hidden="" disabled="" title=""></Custom>
+<Custom hidden disabled title></Custom>
+<Tag hidden="" title=""></Tag>
 `,
 	'Libraries.xph': `
 ---
@@ -532,20 +536,18 @@ export const cases: [string, Record<string, unknown>][] = [
 	[
 		'Islands',
 		{
-			// Undeclared fields never reach the browser.
 			user: {
 				name: 'Ann </script> "é" \\ / \n\u0001\u007f\u2028 😀',
 				age: 1e21,
 				email: null,
-				hash: 'SECRET',
 			},
 			rows: [
-				{ label: 'a', value: 0.1, hash: 'SECRET' },
+				{ label: 'a', value: 0.1 },
 				{ label: 'b', value: -1e-7 },
 			],
 			scores: {},
 			meta: { title: 'T', extra: 'declared by the index signature' },
-			item: { kind: 'text', body: 'B', hash: 'SECRET' },
+			item: { kind: 'text', body: 'B' },
 			id: 1.5,
 			size: 'small',
 			note: null,
@@ -619,7 +621,7 @@ export const cases: [string, Record<string, unknown>][] = [
 			text: '"<&',
 			list: on
 				? [
-						{ id: 1, name: 'A<', tags: ['p', 'q'], kind: 'a', note: 'n' },
+						{ id: 1, name: 'A<', note: 'n', tags: ['p', 'q'], kind: 'a' },
 						{ id: 2, name: 'B', tags: [], kind: 'b' },
 					]
 				: [],

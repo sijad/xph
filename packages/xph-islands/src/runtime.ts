@@ -118,6 +118,8 @@ class XphIsland extends HTMLElement {
 	private slots?: Record<string, string>;
 	/** Set while the island is on the page; stops waiting, loading or running. */
 	private stop?: () => void;
+	/** A mount that was not done when the island stopped, and the HTML to put back after it. */
+	private late?: { html: string };
 
 	connectedCallback() {
 		// Moving an island within the page keeps it running.
@@ -158,6 +160,11 @@ class XphIsland extends HTMLElement {
 	}
 
 	start() {
+		if (this.late) {
+			// It would replace what this start mounts. It starts the island again once it is done.
+			this.late.html = this.innerHTML;
+			return;
+		}
 		const name = this.getAttribute('name')!;
 		if (!XphIsland.known.has(name)) {
 			XphIsland.waiting.add(this);
@@ -169,10 +176,12 @@ class XphIsland extends HTMLElement {
 		let cancel: (() => void) | undefined;
 		let current: { component: any; mount: IslandMount } | undefined;
 		let loading: Promise<void> | undefined;
+		let mounting: { html: string } | undefined;
 		this.stop = () => {
 			stopped = true;
 			cancel?.();
 			unmount?.();
+			this.late = mounting;
 		};
 		const load = async () => {
 			try {
@@ -194,11 +203,18 @@ class XphIsland extends HTMLElement {
 				this.html ??= this.innerHTML;
 				this.slots ??= slotsOf(this);
 				this.setAttribute('mounted', '');
+				mounting = { html: this.html };
 				unmount = await mount(this, component, propsOf(this), this.slots);
 				if (stopped) unmount();
 			} catch (error) {
 				this.fail(error);
 			}
+			const late = stopped && mounting;
+			mounting = undefined;
+			if (!late) return;
+			this.late = undefined;
+			this.innerHTML = late.html;
+			if (this.isConnected) this.start();
 		};
 		this.refresh = () => {
 			loading = loading?.then(load);

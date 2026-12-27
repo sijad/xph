@@ -829,9 +829,7 @@ custom element or an island there. A `<script is:inline>` in a slot never runs.
 ### Island data
 
 `publicClientData` holds the component's props, as JSON data. **Everyone who can
-open the page can read this data.** Only fields that the TypeScript type declares
-are sent. A type such as `Record<string, string>` declares every key, so all of
-them are sent.
+open the page can read this data.**
 
 ```astro
 ---
@@ -966,8 +964,7 @@ export interface Server {
 Templates support a fixed set of expressions, not arbitrary JavaScript.
 Method calls other than `.map()` and `JSON.stringify()`, such as `.toUpperCase()`,
 `.filter()`, or `.join()`, are rejected. Compute such values in the
-server block, or declare a `Server` method and call it. `JSON.stringify()` writes
-only the fields that the value's type declares.
+server block, or declare a `Server` method and call it.
 
 ```astro js
 ---

@@ -41,12 +41,9 @@ it('renders every parity case like PHP', async () => {
 			encoding: 'utf8',
 		}),
 	);
-	// Unlike the targets, the preview reports undeclared fields.
-	const declared = (props: unknown) =>
-		JSON.parse(JSON.stringify(props, (key, value) => (key === 'hash' ? undefined : value)));
 	for (const [i, [id, props]] of cases.entries()) {
 		const { html, diagnostics } = await renderComponent(config, id, {
-			props: declared(props),
+			props,
 			server: id === 'Server' ? { Server: { upper: 'BOB', double: 42, label: 'bob#2' } } : {},
 		});
 		expect(html ?? null, `${id} ${i}: ${diagnostics.map((d) => d.message).join()}`).toBe(php[i]);

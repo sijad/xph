@@ -336,6 +336,7 @@ export abstract class TypedExpressions<
 					this.entry(`${base.code}.${extra.ident}`, this.text(name)),
 					option(extra.rt),
 				);
+			if (index < 0 && struct.literal) return this.literal(undefined);
 			if (index < 0) return this.fail(n, `Unknown property ${name}.`);
 			const field = struct.fields[index];
 			return this.part(
@@ -367,7 +368,7 @@ export abstract class TypedExpressions<
 			}
 			const payload = this.payload(value, variant);
 			const struct = structOf(variant.rt);
-			if (struct?.fields.some((f) => f.json === name) || struct?.extra)
+			if (struct?.fields.some((f) => f.json === name) || struct?.extra || struct?.literal)
 				arms.push({ variant, result: this.member(payload, name, n) });
 			else if (variant.rt.k === 'vec' && name === 'length')
 				arms.push({ variant, result: this.temporary(this.payloadLength(payload), NUMBER) });

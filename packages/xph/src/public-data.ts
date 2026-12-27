@@ -3,16 +3,18 @@ import type { Expressions } from './expressions.js';
 import { typeModel, type RT } from './value-types.js';
 
 /**
- * Data that a template sends to the browser as JSON. Every target writes the same JSON, holding
- * only what the types declare: a target that doesn't check values at request time, such as PHP,
- * drops or rejects the rest, so an undeclared field never becomes public.
+ * Data that a template sends to the browser as JSON. The types are only checked when compiling:
+ * JavaScript and PHP write a value as it is, with any fields that its type does not declare.
  */
 export type PublicData =
-	/** An object literal in the template; `omit` leaves out an entry whose value is missing. */
+	/**
+	 * An object literal in the template. A missing value is left out if `optional`, or if it can only
+	 * be undefined as its type has no null, such as `list[0]?.name`.
+	 */
 	| {
 			kind: 'object';
 			node: ts.Expression;
-			entries: { key: string; value: PublicData; omit: boolean }[];
+			entries: { key: string; value: PublicData; optional: boolean; nullable: boolean }[];
 	  }
 	| { kind: 'value'; node: ts.Expression; rt: RT };
 
@@ -49,11 +51,12 @@ export function publicData(
 				)
 					return expressions.fail(property, 'Only explicit object properties are supported.');
 				const value = shorthand ? property.name : property.initializer;
-				const type = checker.getTypeAtLocation(value);
+				const types = ts.members(checker.getTypeAtLocation(value));
 				return {
 					key: (property.name as ts.Identifier).text,
 					value: publicData(expressions, value, writer),
-					omit: ts.members(type).some((t) => !!(t.flags & ts.TypeFlags.Undefined)),
+					optional: types.some((t) => !!(t.flags & ts.TypeFlags.Undefined)),
+					nullable: types.some((t) => !!(t.flags & ts.TypeFlags.Null)),
 				};
 			}),
 		};
@@ -96,65 +99,81 @@ function unsupported(rt: RT, writer: Writer): string | undefined {
 }
 
 /**
- * A type as data, for targets that check values as they write them. The runtimes of JavaScript
- * and PHP read it; see `publicJSON` in `js/runtime.ts`.
+ * Where data has objects that PHP cannot tell from lists, as both are arrays: an empty one, and one
+ * whose keys are numbers. `publicJson` in `runtime.php` reads it.
  */
-export type Shape =
-	/** A string, number, boolean, any of those, null, or a `Date`. */
-	| 's'
-	| 'n'
-	| 'b'
-	| 'v'
-	| 'z'
-	| 'd'
-	/** One of these strings. */
-	| ['e', string[]]
-	/** A value or null, a list, and a dictionary, which may be a `Map`. */
-	| ['o' | 'a' | 'm', Shape]
-	/** An object's fields, whether each is left out when missing, and the type of other keys. */
-	| ['r', [key: string, shape: Shape, omit: boolean][], Shape | null]
-	/** Alternatives, with the property and values that tell them apart, if any. */
-	| ['u', string | null, [tag: string | null, shape: Shape][]];
+export type Objects =
+	/** A list of values that have them. */
+	| ['a', Objects]
+	/**
+	 * An object's fields and its other keys that have them, and whether it may look like a list
+	 * itself. A field without any is null if other keys have some.
+	 */
+	| ['r', Record<string, Objects | null>, Objects | null, boolean]
+	/** Objects that a property tells apart. */
+	| ['u', string, Record<string, Objects>];
 
-export function shapeOf(data: PublicData): Shape {
-	if (data.kind === 'object')
-		return ['r', data.entries.map((entry) => [entry.key, shapeOf(entry.value), entry.omit]), null];
-	return typeShape(data.rt);
-}
-
-function typeShape(rt: RT): Shape {
-	switch (rt.k) {
-		case 'string':
-			return 's';
-		case 'number':
-			return 'n';
-		case 'bool':
-			return 'b';
-		case 'scalar':
-			return 'v';
-		case 'unit':
-			return 'z';
-		case 'date':
-			return 'd';
-		case 'enum':
-			return ['e', rt.values];
-		case 'option':
-			return ['o', typeShape(rt.of)];
-		case 'vec':
-			return ['a', typeShape(rt.of)];
-		case 'map':
-			return ['m', typeShape(rt.of)];
-		case 'struct':
-			return [
-				'r',
-				rt.fields.map((field) => [field.json, typeShape(field.rt), field.optional]),
-				rt.extra ? typeShape(rt.extra) : null,
-			];
-		case 'union':
-			return ['u', rt.tag ?? null, rt.variants.map((v) => [v.tag ?? null, typeShape(v.rt)])];
-		default:
-			throw new Error('Unsupported island data: ' + rt.k);
-	}
+export function objectsOf(data: PublicData): Objects | undefined {
+	const record = (
+		fields: { key: string; of?: Objects; required: boolean }[],
+		extra?: Objects,
+	): Objects | undefined => {
+		const listed = fields.filter(({ of }) => of || extra).map(({ key, of }) => [key, of ?? null]);
+		const listLike = !fields.some(({ key, required }) => required && !/^\d+$/.test(key));
+		if (listed.length || extra || listLike)
+			return ['r', Object.fromEntries(listed), extra ?? null, listLike];
+	};
+	const visit = (rt: RT, tag?: string): Objects | undefined => {
+		switch (rt.k) {
+			case 'option':
+				return visit(rt.of);
+			case 'vec': {
+				const of = visit(rt.of);
+				return of && ['a', of];
+			}
+			case 'map':
+				return ['r', {}, visit(rt.of) ?? null, true];
+			case 'struct':
+				return record(
+					[
+						...rt.fields.map((field) => ({
+							key: field.json,
+							of: visit(field.rt),
+							required: !field.optional,
+						})),
+						// The variant's own fields leave out the tag.
+						...(tag === undefined ? [] : [{ key: tag, required: true }]),
+					],
+					rt.extra && visit(rt.extra),
+				);
+			case 'union': {
+				const { tag } = rt;
+				const variants = rt.variants.map((variant) => ({
+					tag: variant.tag,
+					of: visit(variant.rt, tag),
+				}));
+				if (tag !== undefined) {
+					const found = variants.flatMap(({ tag, of }) => (of ? [[tag!, of]] : []));
+					return found.length ? ['u', tag, Object.fromEntries(found)] : undefined;
+				}
+				// Nothing tells these apart when rendering, so take what any of them has. An array
+				// that looks like a list is one if the type has a list.
+				const records = variants.flatMap(({ of }) => (of?.[0] === 'r' ? [of] : []));
+				if (!records.length) return variants.find(({ of }) => of)?.of;
+				return [
+					'r',
+					Object.assign({}, ...records.map(([, fields]) => fields).reverse()),
+					records.find(([, , extra]) => extra)?.[2] ?? null,
+					!rt.variants.some((variant) => variant.rt.k === 'vec') &&
+						records.some(([, , , listLike]) => listLike),
+				];
+			}
+		}
+	};
+	if (data.kind === 'value') return visit(data.rt);
+	return record(
+		data.entries.map(({ key, value }) => ({ key, of: objectsOf(value), required: true })),
+	);
 }
 
 /**

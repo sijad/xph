@@ -158,120 +158,41 @@ function numberText(int|float $value): string {
 }
 
 /**
- * @internal How many fields of a value its shape declares, at any depth, or -1 when the value does
- * not have the shape. A union takes the alternative that declares the most, so that no field is
- * lost to a smaller one.
+ * The JSON text of data for the browser. `$objects` says which arrays are objects where the value
+ * alone does not; see `Objects` in public-data.ts.
  */
-function fitShape(string|array $shape, mixed $value): int {
-  if ($value === Undefined::value()) $value = null;
-  $object = is_array($value) && ($value === [] || !array_is_list($value));
-  $total = 0;
-  switch (is_string($shape) ? $shape : $shape[0]) {
-    case 's': return is_string($value) ? 0 : -1;
-    case 'n': return is_int($value) || is_float($value) ? 0 : -1;
-    case 'b': return is_bool($value) ? 0 : -1;
-    case 'v': return is_scalar($value) ? 0 : -1;
-    case 'z': return $value === null ? 0 : -1;
-    case 'd': return is_string($value) || $value instanceof \DateTimeInterface ? 0 : -1;
-    case 'e': return in_array($value, $shape[1], true) ? 0 : -1;
-    case 'o': return $value === null ? 0 : fitShape($shape[1], $value);
-    case 'a':
-    case 'm':
-      if ($shape[0] === 'a' ? !is_array($value) || !array_is_list($value) : !$object) return -1;
-      foreach ($value as $item) {
-        $count = fitShape($shape[1], $item);
-        if ($count < 0) return -1;
-        $total += $count + ($shape[0] === 'm' ? 1 : 0);
-      }
-      return $total;
-    case 'r':
-      if (!$object) return -1;
-      foreach ($shape[1] as [$key, $of, $omit]) {
-        $has = array_key_exists($key, $value);
-        $item = $value[$key] ?? null;
-        unset($value[$key]);
-        if ($omit && ($item === null || $item === Undefined::value())) continue;
-        $count = fitShape($of, $item);
-        if ($count < 0) return -1;
-        $total += $count + ($has ? 1 : 0);
-      }
-      if ($shape[2] !== null) foreach ($value as $item) {
-        $count = fitShape($shape[2], $item);
-        if ($count < 0) return -1;
-        $total += $count + 1;
-      }
-      return $total;
-    case 'u':
-      $most = -1;
-      foreach ($shape[2] as [$tag, $of]) {
-        if ($tag === null || ($object && ($value[$shape[1]] ?? null) === $tag)) $most = max($most, fitShape($of, $value));
-      }
-      return $most;
-  }
-  return -1;
-}
-
-/**
- * The JSON text of an island's data, holding only what its shape declares: nothing else may
- * reach the browser.
- */
-function publicJson(string|array $shape, mixed $value): string {
+function publicJson(mixed $value, ?array $objects = null): string {
   if ($value === null || $value === Undefined::value()) return 'null';
-  $kind = is_string($shape) ? $shape : $shape[0];
-  $mismatch = 'JSON data does not match its type';
-  $text = static fn (string $text): string => json_encode(
-    $text,
-    JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS | JSON_INVALID_UTF8_SUBSTITUTE,
-  );
-  if ($kind === 'd' && $value instanceof \DateTimeInterface) {
+  if (is_float($value) && !is_finite($value)) {
+    // JavaScript reads `1e999` as Infinity, which JSON has no name for.
+    return is_nan($value) ? 'null' : ($value > 0 ? '1e999' : '-1e999');
+  }
+  if (is_int($value) || is_float($value)) return numberText($value);
+  if ($value instanceof \DateTimeInterface) {
     $date = \DateTimeImmutable::createFromInterface($value)->setTimezone(new \DateTimeZone('UTC'));
     $year = (int) $date->format('Y');
     // JavaScript reads other years only with a sign and six digits.
     $year = $year < 0 || $year > 9999 ? sprintf('%s%06d', $year < 0 ? '-' : '+', abs($year)) : sprintf('%04d', $year);
-    return $text($year . $date->format('-m-d\TH:i:s.v\Z'));
+    $value = $year . $date->format('-m-d\TH:i:s.v\Z');
   }
-  if (is_string($shape) || $kind === 'e') {
-    if (is_string($value)) return $text($value);
-    if (is_bool($value)) return $value ? 'true' : 'false';
-    // JavaScript reads `1e999` as Infinity, which JSON has no name for.
-    if (is_float($value) && is_infinite($value)) return $value > 0 ? '1e999' : '-1e999';
-    if (is_int($value) || is_float($value)) return is_nan($value) ? 'null' : numberText($value);
-    throw new \InvalidArgumentException($mismatch);
-  }
-  if ($kind === 'o') return publicJson($shape[1], $value);
+  $flags = JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS | JSON_INVALID_UTF8_SUBSTITUTE;
+  if (!is_array($value)) return json_encode($value, $flags);
+  $kind = $objects[0] ?? null;
   if ($kind === 'u') {
-    $best = null;
-    $most = -1;
-    foreach ($shape[2] as [$tag, $of]) {
-      if ($tag === null) {
-        $count = fitShape($of, $value);
-        if ($count > $most) [$best, $most] = [$of, $count];
-      } elseif (is_array($value) && ($value[$shape[1]] ?? null) === $tag) {
-        $fields = substr(publicJson($of, $value), 1);
-        return '{' . $text($shape[1]) . ':' . $text($tag) . ($fields === '}' ? '' : ',') . $fields;
-      }
-    }
-    if ($best !== null) return publicJson($best, $value);
-    throw new \InvalidArgumentException($mismatch);
+    $tag = $value[$objects[1]] ?? null;
+    $objects = is_string($tag) ? $objects[2][$tag] ?? null : null;
+    $kind = $objects[0] ?? null;
   }
-  if (!is_array($value)) throw new \InvalidArgumentException($mismatch);
   $items = [];
-  if ($kind === 'a') {
-    foreach ($value as $item) $items[] = publicJson($shape[1], $item);
+  if (array_is_list($value) && !($kind === 'r' && $objects[3])) {
+    $of = $kind === 'a' ? $objects[1] : null;
+    foreach ($value as $item) $items[] = publicJson($item, $of);
     return '[' . implode(',', $items) . ']';
   }
-  $extra = $shape[1];
-  if ($kind === 'r') {
-    foreach ($shape[1] as [$key, $of, $omit]) {
-      $item = $value[$key] ?? null;
-      unset($value[$key]);
-      if ($omit && ($item === null || $item === Undefined::value())) continue;
-      $items[] = $text((string) $key) . ':' . publicJson($of, $item);
-    }
-    $extra = $shape[2];
-  }
-  if ($extra !== null) {
-    foreach ($value as $key => $item) $items[] = $text((string) $key) . ':' . publicJson($extra, $item);
+  foreach ($value as $key => $item) {
+    if ($item === Undefined::value()) continue;
+    $of = $kind !== 'r' ? null : (array_key_exists($key, $objects[1]) ? $objects[1][$key] : $objects[2]);
+    $items[] = json_encode((string) $key, $flags) . ':' . publicJson($item, $of);
   }
   return '{' . implode(',', $items) . '}';
 }

@@ -25,6 +25,16 @@ it.each(targets)('writes known data when compiling: %s', async (target) => {
 	expect(code).not.toMatch(/public_?(?:json|object)/i);
 });
 
+it.each(targets)('writes all of a constant: %s', async (target) => {
+	const { code, messages } = await compiled(
+		'<p x-data={JSON.stringify(pub)} />',
+		target,
+		'const full = { open: false, more: 1 }; const pub: { open: boolean } = full;',
+	);
+	expect(messages).toEqual([]);
+	expect(code).toContain('{&quot;open&quot;:false,&quot;more&quot;:1}');
+});
+
 it.each(targets)('rejects what it cannot write: %s', async (target) => {
 	for (const [value, message] of [
 		['raw', 'JSON.stringify needs data of a declared type, not `any` or `unknown`.'],

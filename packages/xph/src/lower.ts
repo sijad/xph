@@ -455,6 +455,7 @@ export abstract class Lowering {
 		const island = this.fm.islands.get(n.name);
 		if (island) return this.islandElement(n, island, report);
 		const component = this.isComponent(n.name);
+		const dynamic = !component && (/^[A-Z]/.test(n.name) || n.name.includes('.'));
 		const attributes: Attribute[] = [];
 		let html: string | undefined;
 		let text: string | undefined;
@@ -489,8 +490,9 @@ export abstract class Lowering {
 			const code =
 				a.kind === 'static'
 					? this.constantCode(
-							// As written, `disabled` and `disabled=""` are both true, and other names have an empty value.
-							component || (a.value !== true && a.value !== '')
+							// As written, `disabled` and `disabled=""` are both true, and other names have an empty
+							// value. A dynamic element may be a custom one, which gets the empty text, as in Astro.
+							component || (a.value !== true && (a.value !== '' || dynamic))
 								? a.value
 								: isBooleanAttribute(a.name, n.name) || '',
 						)
@@ -556,10 +558,7 @@ export abstract class Lowering {
 			if (this.assets.hasCSS) this.scopeAttributes(element.attributes);
 			return element;
 		}
-		const tag =
-			!component && (/^[A-Z]/.test(n.name) || n.name.includes('.'))
-				? this.dynamicName(n.tag())
-				: undefined;
+		const tag = dynamic ? this.dynamicName(n.tag()) : undefined;
 		if ((html !== undefined || text !== undefined) && children.length)
 			report((text !== undefined ? 'set:text' : 'set:html') + ' cannot have children.', n.at);
 		if (this.assets.hasCSS) this.scopeAttributes(attributes);
@@ -855,7 +854,7 @@ export abstract class Lowering {
 		return [...new Set(ts.members(type).flatMap(missingIn))];
 	}
 
-	/** The JSON text of an island's data, holding only what its type declares, and what it lost. */
+	/** The JSON text of an island's data, and what it lost. */
 	private publicData(node: ts.Expression): { name: string; code: string }[] {
 		const data = publicData(this.expressions, node);
 		const top = data.kind === 'value' ? data.rt : undefined;
