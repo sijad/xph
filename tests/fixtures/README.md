@@ -11,24 +11,10 @@ the sibling compiler, run this from the repository root (Node is needed only for
 this maintenance step):
 
 ```sh
-node --input-type=module <<'JS'
-import { build } from '../xph/packages/xph/dist/index.js';
-import { copyFile, unlink } from 'node:fs/promises';
-import { resolve } from 'node:path';
-for (const debug of [false, true]) {
-  const outDir = resolve('tests/fixtures', debug ? 'debug' : 'production');
-  const result = await build({
-    root: resolve('tests/fixtures/source'),
-    target: 'php', srcDir: '.', outDir, assetBase: '/xph/', debug,
-  });
-  if (result.diagnostics.some(d => d.severity === 'error')) {
-    throw new Error(JSON.stringify(result.diagnostics));
-  }
-  await copyFile(`${outDir}/runtime.php`, 'tests/fixtures/runtime.php');
-  await unlink(`${outDir}/runtime.php`);
-}
-JS
+node tests/fixtures/build.mjs
 ```
+
+Pass the path to another xph's `dist/index.js` to use that instead.
 
 Review generated changes, update the upstream commit above, and run `composer test`.
 `XPH_RUNTIME_PATH` can override the runtime for all PHP test classes. PHP functions

@@ -1,0 +1,45 @@
+name: Compatibility with the latest xph
+
+on:
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compatibility:
+    name: ${{ matrix.version }} xph/laravel
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [main, released]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: opcache
+          coverage: none
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Use the source of the latest release
+        if: matrix.version == 'released'
+        run: |
+          tag=$(git tag --list 'v*' --sort=-version:refname | head -n 1)
+          echo "Testing $tag"
+          git checkout "$tag" -- src config composer.json
+      - run: composer update --no-interaction --prefer-dist
+      - name: Build the fixtures with the latest xph
+        run: |
+          npm install --prefix "$RUNNER_TEMP/xph" xph@latest
+          node tests/fixtures/build.mjs "$RUNNER_TEMP/xph/node_modules/xph/dist/index.js"
+      - run: php tests/compatibility.php
+      # The tests belong to the source on main, so they need not pass with that of a release.
+      - if: matrix.version == 'main'
+        run: composer test

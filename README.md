@@ -243,3 +243,12 @@ XPH_RUNTIME_PATH=../xph/packages/xph/runtime/runtime.php composer test
 ```
 
 Application components still use the Node-based xph compiler described above.
+
+A daily workflow also builds the fixtures with the latest xph from npm, and renders them with
+both `main` and the latest release of this package.
+
+## Releases
+
+Add a `## x.y.z` section to the top of `CHANGELOG.md`. Once it is on `main` and the tests pass,
+CI tags that version and publishes a GitHub release with the section as its notes. Preview it with
+`.github/release.sh --dry-run`.
