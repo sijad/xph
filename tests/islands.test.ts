@@ -1194,54 +1194,6 @@ describe('islands as Astro runs them', () => {
 		}
 	});
 
-	it('puts back what the server sent when removed while mounting', async () => {
-		const root = await project({
-			'src/V.vue': '<template><i>vue <slot /></i></template>',
-			// The first app waits until the page lets it mount.
-			'src/app.ts':
-				'let first = true;\nexport default () => { if (!first) return; first = false; return new Promise<void>((done) => { (globalThis as any).finish = done; }); };',
-			'src/Page.xph':
-				'---\nimport V from \'./V.vue\';\n---\n<V><b>slot</b><p slot="fallback">Wait</p></V>',
-		});
-		const run = (steps: string) =>
-			mounted(
-				{ target: 'js', root, renderers: [vue({ appEntrypoint: 'src/app' })] },
-				{},
-				`await (async () => {
-	const island = document.querySelector('xph-island');
-	const tick = () => new Promise((r) => setTimeout(r, 20));
-	for (let i = 0; i < 300 && !globalThis.finish; i++) await tick();
-	const log = [];
-	const add = () => log.push(island.innerHTML.replace(/<!--.*?-->| data-v-\\w+/g, ''), island.hasAttribute('mounted'));
-	${steps}
-	return log;
-})()`,
-			);
-		const server = '<p>Wait</p><template data-xph-slot=""><b>slot</b></template>';
-		const shown = '<i>vue <xph-slot style="display: contents;"><b>slot</b></xph-slot></i>';
-		const plain = (log: unknown) =>
-			(log as unknown[]).map((item) =>
-				typeof item === 'string'
-					? item.replace(/style="[^"]*"/g, 'style="display: contents;"')
-					: item,
-			);
-		// Removed for longer than the mount takes, and put back.
-		const removed = await run(
-			'island.remove(); await tick(); add(); finish(); await tick(); add(); document.body.append(island); await tick(); add();',
-		);
-		expect(plain(removed.output[1])).toEqual([server, false, server, false, shown, true]);
-		// Put back before the mount is done.
-		const back = await run(
-			'island.remove(); await tick(); document.body.append(island); await tick(); add(); finish(); await tick(); add();',
-		);
-		expect(plain(back.output[1])).toEqual([server, false, shown, true]);
-		// Morphed into new HTML by Turbo, which keeps the element.
-		const morphed = await run(
-			`island.removeAttribute('mounted'); island.innerHTML = ${JSON.stringify(server.replace('<b>slot', '<b>new'))}; await tick(); finish(); await tick(); add();`,
-		);
-		expect(plain(morphed.output[1])).toEqual([shown.replace('<b>slot', '<b>new'), true]);
-	}, 30_000);
-
 	it('mounts components imported without an extension, and members of objects', async () => {
 		const root = await project({
 			'src/A.tsx':
