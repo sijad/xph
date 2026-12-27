@@ -1,6 +1,14 @@
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { offsetAt, targetOf, type CompileResult, type Config, type Diagnostic } from 'xph';
+import {
+	fullSource,
+	located,
+	offsetAt,
+	targetOf,
+	type CompileResult,
+	type Config,
+	type Diagnostic,
+} from 'xph';
 import { projectRoot } from './project.js';
 import { serverLanguage, type CheckedComponent } from './server-language.js';
 
@@ -19,7 +27,8 @@ export async function checkServerBlocks(
 	const checked = new Map<string, CheckedComponent>();
 	for (const [file, result] of components)
 		checked.set(file, {
-			source: await readFile(file, 'utf8'),
+			// Its server code may be in a file beside it.
+			source: fullSource(await readFile(file, 'utf8'), result),
 			result,
 			// Without generated code, the component has errors that the build reports.
 			wanted: !!result.hasServerBlock && !!target.output(result) && (!files || files.has(file)),
@@ -51,19 +60,24 @@ export async function checkServerBlocks(
 	try {
 		const diagnostics: Diagnostic[] = [];
 		for (const [filename, items] of await client.diagnose(checked)) {
-			const { source } = checked.get(filename)!;
+			const { source, result } = checked.get(filename)!;
 			for (const { range, severity = 1, message, code } of items)
 				// The others are information and hints, such as an unused variable to fade out.
 				if (severity <= 2)
-					diagnostics.push({
-						source: target.name as Diagnostic['source'],
-						severity: severity === 1 ? 'error' : 'warning',
-						message,
-						...(code === undefined ? {} : { code: String(code) }),
-						filename,
-						start: offsetAt(source, range.start),
-						end: offsetAt(source, range.end),
-					});
+					diagnostics.push(
+						located(
+							{
+								source: target.name as Diagnostic['source'],
+								severity: severity === 1 ? 'error' : 'warning',
+								message,
+								...(code === undefined ? {} : { code: String(code) }),
+								start: offsetAt(source, range.start),
+								end: offsetAt(source, range.end),
+							},
+							result,
+							filename,
+						),
+					);
 		}
 		return diagnostics;
 	} catch (error) {

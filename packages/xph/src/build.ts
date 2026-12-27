@@ -13,7 +13,9 @@ import { devOutput, islandPlugins, type Revisions } from './islands.js';
 import { explainAll } from './explain.js';
 import { importedElsewhere } from './importers.js';
 import { resolveAssets } from './output.js';
-import { idFromPath, isInside, projectPaths } from './paths.js';
+import { componentStubs, forgetPackages } from './packages.js';
+import { idFromPath, isInside, isPackageFile, projectPaths } from './paths.js';
+import { located, readServerFile } from './server-file.js';
 import type { Manifest, TargetBackend } from './target.js';
 import { targetOf } from './targets.js';
 import type { Asset, CompileResult, Config, Diagnostic, Target } from './types.js';
@@ -116,6 +118,8 @@ export async function build(config: Config, options: BuildOptions = {}): Promise
 
 interface CachedComponent {
 	source: string;
+	/** The code of the file beside the component that holds its server code. */
+	serverCode?: string;
 	bindings: string;
 	/** `bindings` without `renderless`: what the component's virtual TypeScript file reads. */
 	typeBindings: string;
@@ -193,10 +197,14 @@ async function compileComponents(
 	const changed = new Set(options.changed);
 	const discovered = new Set(sources);
 	const sourceText = new Map<string, string>();
+	const serverText = new Map<string, string | undefined>();
+	/** The files of components by id: a package's could have that of another. */
+	const ids = new Map<string, string>();
 	const unchangedOf = (file: string) => {
 		const previous = cache?.get(file);
 		return (
 			previous?.source === sourceText.get(file) &&
+			previous!.serverCode === serverText.get(file) &&
 			!previous!.result.inputs?.some((input) => changed.has(input))
 		);
 	};
@@ -207,13 +215,21 @@ async function compileComponents(
 	async function visit(file: string): Promise<void> {
 		if (active.has(file)) throw new Error('Circular component dependency: ' + file);
 		if (firsts.has(file)) return;
-		if (!discovered.has(file) || !isInside(realSource, await realpath(file)))
+		const own = discovered.has(file) && isInside(realSource, await realpath(file));
+		if (!own && !isPackageFile(root, srcDir, file))
 			throw new Error(
 				'Components must be .xph files inside srcDir and outside excluded directories: ' + file,
 			);
+		const other = ids.get(id(file));
+		if (other)
+			throw new Error(
+				`Two components have the id ${id(file)}: ${other} and ${file}. Use one version of the package, or rename the component.`,
+			);
+		ids.set(id(file), file);
 		active.add(file);
 		const source = await readFile(file, 'utf8');
 		sourceText.set(file, source);
+		serverText.set(file, readServerFile(file, source, target.serverFile, () => {})?.code);
 		// First pass discovers imports and contracts; component checking runs after dependencies resolve.
 		const first = unchangedOf(file)
 			? cache!.get(file)!.result
@@ -306,6 +322,7 @@ async function compileComponents(
 		if (result !== previous?.result) compiled++;
 		entries.set(file, {
 			source,
+			serverCode: serverText.get(file),
 			bindings: signature,
 			typeBindings: signatureOf(
 				Object.fromEntries(
@@ -366,6 +383,7 @@ async function bundleScripts(
 			platform: 'browser',
 			logLevel: 'silent',
 			plugins: [
+				componentStubs(),
 				aliasPlugin(browserInputs, (importer) =>
 					importer.startsWith('\0') ? entries.get(importer.slice(1))?.file : undefined,
 				),
@@ -486,7 +504,7 @@ async function checkComponents(
 		const checked = entry.checked ?? checkedFiles.get(file)!;
 		// Retry failed checks: an executable or other external condition may recover.
 		if (!checked.length) entry.checked = checked;
-		return checked.map((d) => ({ ...d, filename: file }));
+		return checked.map((d) => located(d, components.get(file)!, file));
 	});
 }
 
@@ -499,6 +517,7 @@ async function buildProject(
 	const paths = await checkedPaths(config);
 	const { root, srcDir, outDir, realRoot } = paths;
 	const sources = await findSources(paths);
+	forgetPackages();
 	const { compiled, entries } = await compileComponents(
 		config,
 		options,
@@ -513,9 +532,12 @@ async function buildProject(
 	}
 	const components = new Map([...entries].map(([file, { result }]) => [file, result]));
 	const found: Diagnostic[] = [...components].flatMap(([file, result]) =>
-		result.diagnostics.map((d) => ({ ...d, filename: file })),
+		result.diagnostics.map((d) => located(d, result, file)),
 	);
-	const inputs = [...components.values()].flatMap((result) => result.inputs ?? []);
+	const inputs = [...components].flatMap(([file, result]) => [
+		...(isInside(srcDir, file) ? [] : [file]),
+		...(result.inputs ?? []),
+	]);
 	const browserInputs = new Set<string>();
 	const digest = new Map<string, string>();
 	if (options.bundle !== false && !hasErrors(found))
@@ -541,11 +563,15 @@ async function buildProject(
 			(path) => isInside(resolve(realRoot, relative(root, outDir)), path),
 		))
 			browserInputs.delete(file);
-	const diagnostics = explainAll(found, (d) =>
-		d.filename ? entries.get(d.filename)?.source : undefined,
+	const sourceOf = new Map(
+		[...entries].flatMap(([file, { source, result }]) => [
+			[file, source] as const,
+			...(result.serverFile ? [[result.serverFile.path, result.serverFile.code] as const] : []),
+		]),
 	);
+	const diagnostics = explainAll(found, (d) => d.filename && sourceOf.get(d.filename));
 	const failed = hasErrors(diagnostics);
-	const fingerprint = failed ? undefined : outputFingerprint(root, config, components, digest);
+	const fingerprint = failed ? undefined : outputFingerprint(srcDir, config, components, digest);
 	const client = options.client && `${options.client}?build=${fingerprint}`;
 	const manifest =
 		options.write === false || failed
@@ -578,7 +604,7 @@ const hasErrors = (diagnostics: Diagnostic[]) => diagnostics.some((d) => d.sever
  * script that compile the same sources get the same fingerprint.
  */
 function outputFingerprint(
-	root: string,
+	srcDir: string,
 	config: Config,
 	components: Map<string, CompileResult>,
 	/** The code in development scripts, whose names and content depend on earlier builds. */
@@ -590,7 +616,7 @@ function outputFingerprint(
 	);
 	for (const file of [...components.keys()].sort()) {
 		const component = components.get(file)!;
-		hash.update(`\0${relative(root, file)}\0${output(component)}`);
+		hash.update(`\0${idFromPath(srcDir, file)}\0${output(component)}`);
 		for (const asset of component.assets)
 			if (!digest.size || asset.type === 'css')
 				hash.update(`\0${asset.type}\0${asset.filename}\0`).update(asset.content);

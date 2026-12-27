@@ -13,6 +13,7 @@ export const previewBackend = (
 	name: target.name,
 	guide: target.guide,
 	serverBlock: target.serverBlock,
+	serverFile: target.serverFile,
 	defaultOutDir: target.defaultOutDir,
 	runner: target.runner,
 	createExpressions: (...args) => new PreviewExpressions(...args),

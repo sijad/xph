@@ -25,7 +25,7 @@ try {
   process.stdout.write(html, () => process.exit(0));
 } catch (error) {
   // The first place in a component's server block, through its source map.
-  const place = /[^\\s(]+\\.xph:\\d+:\\d+/.exec(error?.cause?.stack ?? '')?.[0];
+  const place = /[^\\s(]+\\.xph(?:\\.[jt]s)?:\\d+:\\d+/.exec(error?.cause?.stack ?? '')?.[0];
   const text = typeof error?.details === 'function' ? error.details() : String(error?.stack ?? error);
   process.stderr.write('\\0' + text + (place ? '\\nat ' + place : ''), () => process.exit(1));
 }

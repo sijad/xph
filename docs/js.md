@@ -130,6 +130,9 @@ export interface Server {
 
 ### Type checking
 
+If you keep server code in `.xph.ts` files, exclude `**/*.xph.ts` in `tsconfig.json`: `tsc` would
+check them as modules of their own. `xph check` checks them with their component.
+
 `xph build`, `xph check` and the editor type-check server blocks: the props they read, the
 modules they import and the data they return. They use the compiler options of the nearest
 `tsconfig.json`. Without one, checks are strict but allow values without a type, so plain

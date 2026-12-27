@@ -19,13 +19,15 @@ class DebugRenderer extends LaravelRenderer {
       $component = $frame['component'] ?? '';
       $location = $frame['origin'] ?? $frame['location'] ?? [];
       $line = $location['line'] ?? null;
+      // Server code can be in a file beside the component.
+      $component = $location['file'] ?? $component;
       if (!is_string($component) || !is_int($line) || $line < 1) continue;
       $sourcePath = config('xph.source_path', $this->basePath . '/resources');
       $path = realpath($sourcePath . '/' . $component);
       // Only expose existing component sources inside the application.
       if (
         $path === false || !str_starts_with($path, realpath($this->basePath) . DIRECTORY_SEPARATOR)
-        || !str_ends_with($path, '.xph') || !is_file($path)
+        || !preg_match('/\.xph(\.php)?$/', $path) || !is_file($path)
       ) continue;
       $sources[] = ['file' => $path, 'line' => $line];
     }

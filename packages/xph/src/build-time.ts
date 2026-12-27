@@ -5,6 +5,7 @@ import { build as bundle } from 'rolldown';
 import { aliasPlugin } from './aliases.js';
 import { bundleInputs, errorInputs } from './bundle.js';
 import { addInputs, type CompileContext } from './context.js';
+import { componentStubs } from './packages.js';
 import { serializable } from './literal.js';
 import { unwrapCallback, type Expressions } from './expressions.js';
 import type { Frontmatter } from './frontmatter.js';
@@ -108,6 +109,7 @@ export async function evaluateBuildTime(
 			platform: 'node',
 			logLevel: 'silent',
 			plugins: [
+				componentStubs(),
 				aliasPlugin(configs, (importer) => (importer === entry ? ctx.filename : undefined)),
 				{
 					name: 'xph-frontmatter',

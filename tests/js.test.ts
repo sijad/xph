@@ -327,8 +327,8 @@ export interface Server { user: User; extra: Extra; greet(name: string): string;
 			'---\nexport interface Server { x: string }\n---\n<p>{server.x}</p>',
 			{ target: 'js', filename: 'A.xph' },
 		);
-		expect(errors(result)).toContain(
-			'A Server contract requires a <script is:server> block that returns it.',
+		expect(errors(result)).toContainEqual(
+			expect.stringContaining('A Server contract requires a <script is:server> block'),
 		);
 		expect(result.php).toBeUndefined();
 	});
@@ -338,8 +338,8 @@ export interface Server { user: User; extra: Extra; greet(name: string): string;
 			'---\nexport interface Server { [k: string]: string }\n---\n<p>{server.k}</p>',
 			{ target: 'js', filename: 'A.xph' },
 		);
-		expect(errors(result)).toContain(
-			'A Server contract requires a <script is:server> block that returns it.',
+		expect(errors(result)).toContainEqual(
+			expect.stringContaining('A Server contract requires a <script is:server> block'),
 		);
 	});
 

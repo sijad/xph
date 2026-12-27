@@ -17,6 +17,10 @@ export const php: TargetBackend<PhpExpressions, PhpLowering> = {
 		docs: 'php',
 	},
 	serverBlock: phpServerBlock,
+	serverFile: {
+		extensions: ['.php'],
+		read: (code) => ({ start: /^\uFEFF?\s*<\?php(?=\s|$)/i.exec(code)?.[0].length ?? 0 }),
+	},
 	defaultOutDir: 'dist',
 	createExpressions: (...args) => new PhpExpressions(...args),
 	createLowering: (...args) => new PhpLowering(...args),

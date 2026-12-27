@@ -31,12 +31,16 @@ import {
 	position,
 	offsetAt as sourceOffset,
 	extractServerScript,
+	forgetPackages,
+	located,
+	resolveModule,
 	findFrontmatter,
 	componentImports,
 	bindingOf,
 	type ComponentBinding,
 	type CompileResult,
 	type Config,
+	type Diagnostic,
 	type IR,
 	type Target,
 	explain,
@@ -54,11 +58,21 @@ type Document = {
 	result?: CompileResult;
 	timer?: ReturnType<typeof setTimeout>;
 	abort?: AbortController;
+	/** The URI of the file that holds its server code, while errors are shown there. */
+	serverFile?: string;
 	/** Diagnostics from the server-block language server. */
 	serverDiagnostics?: any[];
 	diagnostics?: any[];
 	analysis?: { text: string; result: Promise<CompileResult> };
 };
+
+const lspDiagnostic = (d: Diagnostic, text: string) => ({
+	range: { start: position(text, d.start), end: position(text, d.end) },
+	severity: d.severity === 'error' ? 1 : 2,
+	source: d.source,
+	...(d.code && d.code !== 'xph' ? { code: d.code } : {}),
+	message: d.hint ? `${d.message}\n${d.hint}` : d.message,
+});
 
 function moveDiagnostics(items: any[], before: string, after: string) {
 	let start = 0;
@@ -205,7 +219,10 @@ export class LanguageServer {
 					if (!abort.signal.aborted)
 						port.postMessage({
 							id: message.id,
-							result: { ...result, diagnostics: [...result.diagnostics, ...native] },
+							result: {
+								...result,
+								diagnostics: [...result.diagnostics, ...native.map((d) => located(d, result))],
+							},
 						});
 				} catch (error) {
 					if (!abort.signal.aborted) port.postMessage({ id: message.id, error: String(error) });
@@ -318,6 +335,8 @@ export class LanguageServer {
 		const root = projectRoot(this.config, this.rootUri);
 		const { renderers } = this.config;
 		const id = (file: string) => componentId(this.config, root, file);
+		// Packages may have been installed since.
+		forgetPackages();
 		const first = await compile(source, {
 			filename,
 			contractsOnly: true,
@@ -471,17 +490,33 @@ export class LanguageServer {
 		});
 		return result;
 	}
+	/** Show errors in the file that holds a component's server code there. */
+	private publishServerFile(doc: Document, result?: CompileResult) {
+		const file = result?.serverFile;
+		const uri = file && pathToFileURL(file.path).href;
+		const publish = (uri: string, diagnostics: unknown[]) =>
+			this.send({
+				jsonrpc: '2.0',
+				method: 'textDocument/publishDiagnostics',
+				params: { uri, diagnostics },
+			});
+		if (doc.serverFile && doc.serverFile !== uri) publish(doc.serverFile, []);
+		doc.serverFile = uri;
+		if (file)
+			publish(
+				uri!,
+				result.diagnostics
+					.filter((d) => d.filename === file.path)
+					.map((d) => lspDiagnostic(explain(d, file.code), file.code)),
+			);
+	}
 	private publish(uri: string, doc: Document, result: CompileResult) {
+		this.publishServerFile(doc, result);
 		this.publishDiagnostics(uri, doc, [
 			...result.diagnostics
+				.filter((d) => !d.filename)
 				.map((d) => explain(d, doc.text))
-				.map((d) => ({
-					range: { start: position(doc.text, d.start), end: position(doc.text, d.end) },
-					severity: d.severity === 'error' ? 1 : 2,
-					source: d.source,
-					...(d.code && d.code !== 'xph' ? { code: d.code } : {}),
-					message: d.hint ? `${d.message}\n${d.hint}` : d.message,
-				})),
+				.map((d) => lspDiagnostic(d, doc.text)),
 			...(doc.serverDiagnostics ?? []),
 		]);
 	}
@@ -520,15 +555,18 @@ export class LanguageServer {
 				doc.analysis = { text: doc.text, result: Promise.resolve(result) };
 				doc.result = result;
 				this.publish(uri, doc, result);
-				void this.languageClient()
-					?.sync(uri, doc.text, version, result)
-					.catch((error) => {
-						this.send({
-							jsonrpc: '2.0',
-							method: 'window/logMessage',
-							params: { type: 1, message: String(error) },
+				// Server code in its own file is that file's.
+				if (result.serverFile) this.serverClient?.close(uri);
+				else
+					void this.languageClient()
+						?.sync(uri, doc.text, version, result)
+						.catch((error) => {
+							this.send({
+								jsonrpc: '2.0',
+								method: 'window/logMessage',
+								params: { type: 1, message: String(error) },
+							});
 						});
-					});
 			} catch (e) {
 				if (!abort.signal.aborted)
 					this.send({
@@ -661,7 +699,7 @@ export class LanguageServer {
 					// diagnostics see (such as a regenerated acf.generated.php) all affect open documents.
 					if (
 						params.changes.some((change: { uri: string }) =>
-							/\.(?:xph|php|css|scss|sass|[cm]?[jt]sx?)$/.test(change.uri),
+							/\.(?:xph|php|rs|go|css|scss|sass|[cm]?[jt]sx?)$/.test(change.uri),
 						)
 					)
 						for (const uri of this.documents.keys()) this.schedule(uri);
@@ -671,6 +709,7 @@ export class LanguageServer {
 						d = this.documents.get(uri);
 					clearTimeout(d?.timer);
 					d?.abort?.abort();
+					if (d) this.publishServerFile(d);
 					this.serverClient?.close(uri);
 					this.documents.delete(uri);
 					this.stylesheets.close(uri);
@@ -1029,17 +1068,31 @@ export class LanguageServer {
 			const file = ts.parse('/frontmatter.ts', front.code);
 			for (const statement of file.statements) {
 				if (!ts.isImportDeclaration(statement)) continue;
-				const name = statement.importClause?.name;
-				if (
-					name &&
-					result.imports[name.text] &&
-					(contains(start + name.getStart(file), start + name.end) ||
-						contains(
-							start + statement.moduleSpecifier.getStart(file),
-							start + statement.moduleSpecifier.end,
-						))
-				)
+				const { name, namedBindings } = statement.importClause ?? {};
+				const at = (node: ts.Node) => contains(start + node.getStart(file), start + node.end);
+				const inPath = at(statement.moduleSpecifier);
+				if (name && result.imports[name.text] && (at(name) || inPath))
 					return this.componentLocation(query, name.text);
+				if (!namedBindings) continue;
+				const names = ts.isNamespaceImport(namedBindings) ? [] : [...namedBindings.elements];
+				const named = names.find((binding) => result.imports[binding.name.text] && at(binding));
+				if (named) return this.componentLocation(query, named.name.text);
+				// The index file of components.
+				const local = ts.isNamespaceImport(namedBindings)
+					? [namedBindings.name.text]
+					: names.map((binding) => binding.name.text);
+				if (
+					(inPath || (ts.isNamespaceImport(namedBindings) && at(namedBindings))) &&
+					Object.keys(result.imports).some((tag) => local.includes(tag.split('.')[0]))
+				) {
+					const { file: index } = resolveModule(
+						(statement.moduleSpecifier as ts.StringLiteral).text,
+						dirname(fileURLToPath(uri)),
+						projectRoot(this.config, this.rootUri),
+					);
+					const top = { line: 0, character: 0 };
+					if (index) return [{ uri: pathToFileURL(index).href, range: { start: top, end: top } }];
+				}
 			}
 		}
 		// Imports that the virtual file has, such as those of helpers and types, are TypeScript's.

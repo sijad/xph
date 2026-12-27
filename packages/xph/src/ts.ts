@@ -3,8 +3,8 @@
  * something goes through this module: a question costs a round trip, so the answers about a file
  * are fetched together and kept.
  */
-import { existsSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { basename, dirname, resolve } from 'node:path';
 import {
 	isExpression,
 	isExternalModule,
@@ -176,6 +176,34 @@ function librariesOf({ lib, target }: CompilerOptions): Snapshot {
 }
 
 /**
+ * The package.json of each package in `node_modules` that has one of `files`, without its `type`:
+ * TypeScript's API cannot answer about a file that it holds in memory in an ES module package.
+ */
+function untypedPackages(files: Iterable<string>): Map<string, string> {
+	const packages = new Map<string, string>();
+	const seen = new Set<string>();
+	for (const file of files) {
+		if (!file.includes('/node_modules/')) continue;
+		for (
+			let at = dirname(file);
+			!seen.has(at) && basename(at) !== 'node_modules';
+			at = dirname(at)
+		) {
+			seen.add(at);
+			const path = `${at}/package.json`;
+			try {
+				const { type, ...rest } = JSON.parse(readFileSync(path, 'utf8'));
+				if (type !== undefined) packages.set(path, JSON.stringify(rest));
+				break;
+			} catch {
+				// None here, or not a readable one.
+			}
+		}
+	}
+	return packages;
+}
+
+/**
  * A program of `files`, by name, and what they import from disk. It never derives from another
  * program of the project, so it sees every change on disk.
  */
@@ -194,7 +222,7 @@ export function createProgram(
 	} = {},
 ): Program {
 	const snapshot = librariesOf(compilerOptions).update({
-		fileSystem: createFileSystemLayer([...unsaved, ...files]),
+		fileSystem: createFileSystemLayer([...untypedPackages(files.keys()), ...unsaved, ...files]),
 		createPrograms: [{ rootFiles: [...files.keys(), ...roots], compilerOptions, options }],
 	});
 	return new Program(snapshot, files);

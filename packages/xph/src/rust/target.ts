@@ -23,6 +23,7 @@ export const rust: TargetBackend<RustExpressions, RustLowering> = {
 		output: "cargo's `OUT_DIR` (written by `build.rs`)",
 	},
 	serverBlock: rustServerBlock,
+	serverFile: { extensions: ['.rs'] },
 	defaultOutDir: 'src/views',
 	createExpressions: (...args) => new RustExpressions(...args),
 	createLowering: (...args) => new RustLowering(...args),

@@ -1,0 +1,290 @@
+import { afterAll, describe, expect, it } from 'vitest';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import {
+	build,
+	createBuilder,
+	inspectComponents,
+	renderComponent,
+} from '../packages/xph/src/index.js';
+import type { Target } from '../packages/xph/src/index.js';
+import { LanguageServer } from '../packages/language-server/src/index.js';
+
+const roots: string[] = [];
+afterAll(async () => {
+	for (const root of roots) await rm(root, { recursive: true, force: true });
+});
+async function write(root: string, files: Record<string, string>) {
+	for (const [name, content] of Object.entries(files)) {
+		await mkdir(dirname(join(root, name)), { recursive: true });
+		await writeFile(join(root, name), content);
+	}
+}
+async function project(files: Record<string, string>) {
+	const root = await mkdtemp(join(tmpdir(), 'xph-packages-'));
+	roots.push(root);
+	await write(root, files);
+	return root;
+}
+const inside = (directory: string, files: Record<string, string>) =>
+	Object.fromEntries(Object.entries(files).map(([name, text]) => [`${directory}/${name}`, text]));
+
+/** A package as Astro's docs describe one: components, an index file, and `exports`. */
+const ui = {
+	'package.json': JSON.stringify({
+		name: '@acme/ui',
+		type: 'module',
+		exports: { '.': './index.ts', './button': './src/Button.xph', './*.xph': './src/*.xph' },
+	}),
+	'index.ts': `export { default as Button } from './src/Button.xph';
+import Text from './src/Text.server.xph';
+export { Text };
+export * from './more.js';
+export * as Form from './form.js';
+export const version = '1.2';
+`,
+	'more.ts': `export { default as Card } from './src/Card.xph';\nexport type Size = 's' | 'm';\n`,
+	'form.js': `export { default as Input } from './src/Input.xph';\n`,
+	'src/types.ts': `export interface Props { label: string; class?: string }\n`,
+	'src/Button.xph': `---\nimport type { Props as Shared } from './types';\nexport type Props = Shared;\n---\n<button>{props.label}</button><style>button { color: red }</style>`,
+	'src/Card.xph': `---\nimport Button from './Button.xph';\n---\n<section><Button label="in card" /><slot /></section>`,
+	'src/Input.xph': `<input>`,
+	'src/Text.server.xph': `---\nexport interface Server { upper(text: string): string }\n---\n<script is:server>\nreturn { upper: (text) => text.toUpperCase() };\n</script>`,
+};
+const js = (root: string) => ({ root, target: 'js' as Target });
+const render = async (root: string, name = 'Page') => {
+	const { html, diagnostics } = await renderComponent(js(root), name, {});
+	expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+	return html!.replace(/ data-xph-\w+(="")?/g, '');
+};
+const page = (front: string, body: string) => ({ 'src/Page.xph': `---\n${front}\n---\n${body}` });
+const button = '<button>a</button>';
+
+describe('components from packages', () => {
+	it.each([
+		['a path', `import Button from '@acme/ui/Button.xph';`, '<Button label="a" />', button],
+		['an export', `import Button from '@acme/ui/button';`, '<Button label="a" />', button],
+		['a name', `import { Button as B } from '@acme/ui';`, '<B label="a" />', button],
+		['a namespace', `import * as UI from '@acme/ui';`, '<UI.Button label="a" />', button],
+		[
+			'nested index files',
+			`import { Card, Form } from '@acme/ui';`,
+			'<Card><Form.Input /></Card>',
+			'<section><button>in card</button><input></section>',
+		],
+		[
+			'shared server code',
+			`import { Text } from '@acme/ui';\nimport * as UI from '@acme/ui';`,
+			`<Text>{({ upper }) => <b>{upper('a')}</b>}</Text><UI.Text>{(text) => <i>{text.upper('b')}</i>}</UI.Text>`,
+			'<b>A</b><i>B</i>',
+		],
+		[
+			'an index file with other values and types',
+			`import { Button, version, type Size } from '@acme/ui';\nconst size: Size = 'm';`,
+			'<Button label={version + size} />',
+			'<button>1.2m</button>',
+		],
+		[
+			'a namespace in markup of an expression',
+			`import * as UI from '@acme/ui';`,
+			`{[1, 2].map((n) => <UI.Button label={n > 0 ? 'a' : 'b'} />)}`,
+			button + button,
+		],
+	])('are imported by %s', async (_, front, body, html) => {
+		const root = await project({
+			...inside('node_modules/@acme/ui', ui),
+			...page(front, body),
+		});
+		expect(await render(root)).toBe(html);
+	});
+
+	it('are type checked', async () => {
+		const root = await project({
+			...inside('node_modules/@acme/ui', ui),
+			...page(
+				`import * as UI from '@acme/ui';\nimport { Button } from '@acme/ui';`,
+				`<UI.Button /><Button label={1} /><UI.Missing />`,
+			),
+		});
+		const { diagnostics } = await build(js(root), { write: false });
+		expect(diagnostics.map((d) => d.message)).toEqual([
+			expect.stringContaining("Type '{}' is not assignable to type"),
+			expect.stringContaining("Type 'number' is not assignable to type 'string'"),
+			expect.stringContaining("Property 'Missing' does not exist"),
+		]);
+	});
+
+	it('come from index files of the project too', async () => {
+		const root = await project({
+			'tsconfig.json': '{"compilerOptions":{"paths":{"~/*":["./src/*"]}}}',
+			'src/ui/index.ts': `export { default as Tag } from './Tag.xph';`,
+			'src/ui/Tag.xph': '<i>tag</i>',
+			...page(`import { Tag } from './ui';\nimport * as UI from '~/ui';`, '<Tag /><UI.Tag />'),
+		});
+		expect(await render(root)).toBe('<i>tag</i><i>tag</i>');
+		const { components } = await build(js(root), { write: false });
+		expect(components.size).toBe(2);
+		expect(components.get(join(root, 'src/Page.xph'))!.inputs).toContain(
+			join(root, 'src/ui/index.ts'),
+		);
+	});
+
+	it('have ids that do not depend on the install path', async () => {
+		const front = `import { Card } from '@acme/ui';`;
+		const npm = await project({
+			...inside('node_modules/@acme/ui', ui),
+			...page(front, '<Card />'),
+		});
+		const store = 'node_modules/.pnpm/@acme+ui@1.0.0/node_modules/@acme/ui';
+		const pnpm = await project({ ...inside(store, ui), ...page(front, '<Card />') });
+		await mkdir(join(pnpm, 'node_modules/@acme'), { recursive: true });
+		await symlink(join(pnpm, store), join(pnpm, 'node_modules/@acme/ui'), 'junction');
+		const workspace = await project({
+			...inside('packages/ui', ui),
+			...inside('app', page(front, '<Card />')),
+			'app/package.json': '{"name":"app"}',
+		});
+		await mkdir(join(workspace, 'app/node_modules/@acme'), { recursive: true });
+		await symlink(
+			join(workspace, 'packages/ui'),
+			join(workspace, 'app/node_modules/@acme/ui'),
+			'junction',
+		);
+		const results = await Promise.all(
+			[npm, pnpm, join(workspace, 'app')].map((root) => build(js(root))),
+		);
+		for (const { diagnostics, manifest, build } of results) {
+			expect(diagnostics).toEqual([]);
+			expect(Object.keys(manifest).sort()).toEqual([
+				'Page',
+				'npm/@acme/ui/src/Button',
+				'npm/@acme/ui/src/Card',
+			]);
+			expect(build).toBe(results[0].build);
+		}
+	});
+
+	it('compile on every target', async () => {
+		const root = await project({
+			...inside('node_modules/@acme/ui', {
+				...ui,
+				'src/Text.server.xph': ui['src/Text.server.xph'].replace(/<script[^]*/, ''),
+				'src/Text.server.xph.php': '<?php\nreturn [];',
+				'src/Text.server.xph.go': '//go:build ignore\n\nreturn Server{}',
+				'src/Text.server.xph.rs': 'todo!()',
+				'src/Text.server.xph.js': 'return { upper: (text) => text };',
+			}),
+			...page(
+				`import * as UI from '@acme/ui';`,
+				`<UI.Card /><UI.Text>{({ upper }) => <b>{upper('a')}</b>}</UI.Text>`,
+			),
+		});
+		for (const target of ['js', 'php', 'go', 'rust'] as const) {
+			const outDir = `out-${target}`;
+			const { diagnostics } = await build({ root, target, outDir });
+			expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+		}
+	});
+
+	it('are rebuilt when the package changes', async () => {
+		const root = await project({
+			...inside('node_modules/@acme/ui', ui),
+			'node_modules/.package-lock.json': '{}',
+			...page(`import { Card } from '@acme/ui';`, '<Card />'),
+		});
+		const rebuild = createBuilder(js(root));
+		// Components with styles are otherwise compiled again.
+		const options = { write: false, sourceOnly: true } as const;
+		const { inputs } = await rebuild(options);
+		const file = join(root, 'node_modules/@acme/ui/src/Button.xph');
+		const state = join(root, 'node_modules/.package-lock.json');
+		expect(inputs).toEqual(expect.arrayContaining([file, state]));
+		expect((await rebuild(options)).compiled).toBe(0);
+		await writeFile(file, '<b>new</b>');
+		await writeFile(
+			join(root, 'node_modules/@acme/ui/src/Card.xph'),
+			`---\nimport Button from './Button.xph';\n---\n<Button />`,
+		);
+		expect((await rebuild({ ...options, changed: [file] })).compiled).toBeGreaterThan(0);
+		// An update can move the component, which only the package's index file tells.
+		await writeFile(
+			join(root, 'node_modules/@acme/ui/more.ts'),
+			`export { default as Card } from './src/Input.xph';`,
+		);
+		const { components } = await rebuild({ ...options, changed: [state] });
+		expect([...components.keys()]).toEqual([
+			join(root, 'node_modules/@acme/ui/src/Input.xph'),
+			join(root, 'src/Page.xph'),
+		]);
+	});
+
+	it('are listed with the names they render by', async () => {
+		const root = await project({
+			...inside('node_modules/@acme/ui', ui),
+			...page(`import Button from '@acme/ui/button';`, '<Button label="a" />'),
+		});
+		const { components } = await inspectComponents(js(root));
+		expect(components.map(({ name, imports }) => [name, imports])).toEqual([
+			['npm/@acme/ui/src/Button', []],
+			['Page', ['npm/@acme/ui/src/Button']],
+		]);
+	});
+
+	it('explain what is wrong with an import', async () => {
+		const root = await project({
+			...inside('node_modules/@acme/ui', ui),
+			...page(`import X from '@acme/ui/src/Input.txt.xph';\nimport Y from 'none/Y.xph';`, ''),
+		});
+		const { diagnostics } = await build(js(root), { write: false });
+		expect(diagnostics.map((d) => d.message)).toEqual([
+			expect.stringContaining('Cannot find the component "@acme/ui/src/Input.txt.xph"'),
+			expect.stringContaining('Cannot find the component "none/Y.xph"'),
+		]);
+	});
+
+	it('must not share an id', async () => {
+		const root = await project({
+			...inside('node_modules/@acme/ui', ui),
+			...inside('node_modules/other/node_modules/@acme/ui', ui),
+			'node_modules/other/package.json': '{"name":"other"}',
+			'node_modules/other/Other.xph': `---\nimport B from '@acme/ui/button';\n---\n<B label="b" />`,
+			...page(
+				`import B from '@acme/ui/button';\nimport Other from 'other/Other.xph';`,
+				'<B label="a" /><Other />',
+			),
+		});
+		await expect(build(js(root), { write: false })).rejects.toThrow(
+			'Two components have the id npm/@acme/ui/src/Button',
+		);
+	});
+});
+
+it('goes to the definition of a component of a package', async () => {
+	const source = `---
+import { Button } from '@acme/ui';
+import * as UI from '@acme/ui';
+---
+<Button label="a" /><UI.Card />`;
+	const root = await project({
+		...inside('node_modules/@acme/ui', ui),
+		'src/Page.xph': source,
+	});
+	const server = new LanguageServer(() => {}, { root, target: 'js' });
+	const uri = pathToFileURL(join(root, 'src/Page.xph')).href;
+	server.documents.set(uri, { text: source, version: 1 });
+	const definition = async (at: string) => {
+		const before = source.slice(0, source.indexOf(at) + 1).split('\n');
+		const found = (await server.query('textDocument/definition', {
+			textDocument: { uri },
+			position: { line: before.length - 1, character: before.at(-1)!.length },
+		})) as any;
+		return [found].flat()[0]?.uri;
+	};
+	const file = (name: string) => pathToFileURL(join(root, 'node_modules/@acme/ui', name)).href;
+	expect(await definition('Button }')).toBe(file('src/Button.xph'));
+	expect(await definition('Button label')).toBe(file('src/Button.xph'));
+	expect(await definition('UI.Card')).toBe(file('src/Card.xph'));
+	expect(await definition(`'@acme`)).toBe(file('index.ts'));
+});

@@ -603,3 +603,19 @@ it('watches files a build reads outside its paths until a successful build stops
 	await server.settled();
 	expect(builds).toHaveLength(count);
 });
+
+it('watches the components of packages that a build names', async () => {
+	const root = await project();
+	const file = join(root, 'node_modules/ui/Button.xph');
+	const other = join(root, 'node_modules/ui/index.js');
+	await mkdir(join(root, 'node_modules/ui'), { recursive: true });
+	await writeFile(file, '<b>1</b>');
+	await writeFile(other, '');
+	const { server, builds } = await start(root, async ({ watch }) => watch([file, other]));
+	await new Promise((resolve) => setTimeout(resolve, 300));
+	await writeFile(other, '1');
+	await writeFile(file, '<b>2</b>');
+	await until(() => builds.length > 1);
+	await server.settled();
+	expect(builds.slice(1).flatMap(({ changed }) => changed)).toEqual([file]);
+});

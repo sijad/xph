@@ -1,0 +1,181 @@
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative } from 'node:path';
+import { ResolverFactory } from 'rolldown/experimental';
+import { aliasesOf, aliasTargets } from './aliases.js';
+import { isInside } from './paths.js';
+import * as ts from './ts.js';
+
+/*
+ * Components of npm packages, and those that index files export by name. Imports lead to the same
+ * files as in Vite, and so in Astro.
+ */
+
+const resolver = new ResolverFactory({
+	conditionNames: ['module', 'node', 'import', 'default'],
+	mainFields: ['module', 'main'],
+	extensions: ['.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json'],
+	// TypeScript code names its files as they are once compiled.
+	extensionAlias: { '.js': ['.js', '.ts', '.tsx'], '.mjs': ['.mjs', '.mts'] },
+});
+
+/** Look for files again: a package may be installed or updated since. */
+export const forgetPackages = () => resolver.clearCache();
+
+/** Whether a specifier is a package's, not a path. */
+const isBare = (specifier: string) => !/^\.\.?(?:\/|$)/.test(specifier) && !isAbsolute(specifier);
+
+/** A real path as one in `root`, which may itself be named through a symlink. */
+function inRoot(path: string, root: string): string {
+	let real: string;
+	try {
+		real = realpathSync(root);
+	} catch {
+		return path;
+	}
+	return isInside(real, path) ? join(root, relative(real, path)) : path;
+}
+
+/** The file that an import leads to, through aliases and packages, or why there is none. */
+export function resolveModule(
+	specifier: string,
+	directory: string,
+	root: string,
+): { file?: string; error?: string } {
+	for (const target of aliasTargets(specifier, directory)) {
+		const { path } = resolver.sync(directory, target);
+		if (path) return { file: inRoot(path, root) };
+	}
+	const { path, error } = resolver.sync(directory, specifier);
+	return path ? { file: inRoot(path, root) } : { error };
+}
+
+/** The component that a package's specifier, such as `ui/button`, names. */
+export function packageComponent(
+	specifier: string,
+	directory: string,
+	root: string,
+): string | undefined {
+	if (!isBare(specifier)) return;
+	const { file, error } = resolveModule(specifier, directory, root);
+	if (file?.endsWith('.xph')) return file;
+	if (specifier.endsWith('.xph'))
+		throw new Error(`Cannot find the component "${specifier}"${error ? `: ${error}` : '.'}`);
+}
+
+/** What a module exports from others: by name, and with `export *`. */
+interface Reexports {
+	/** `name` is the export of the other module, or `*` for all of them as an object. */
+	named: Map<string, { from: string; name: string }>;
+	all: string[];
+}
+const parsed = new Map<string, { code: string; reexports: Reexports }>();
+
+function reexportsOf(file: string): Reexports {
+	const code = readFileSync(file, 'utf8');
+	const known = parsed.get(file);
+	if (known?.code === code) return known.reexports;
+	const named: Reexports['named'] = new Map();
+	const all: string[] = [];
+	const imported: Reexports['named'] = new Map();
+	const locals: [exported: string, local: string][] = [];
+	for (const n of /\bfrom\b/.test(code) ? ts.parse(file, code).statements : []) {
+		if (ts.isImportDeclaration(n)) {
+			const from = (n.moduleSpecifier as ts.StringLiteral).text;
+			const { name, namedBindings } = n.importClause ?? {};
+			if (name) imported.set(name.text, { from, name: 'default' });
+			if (namedBindings && ts.isNamespaceImport(namedBindings))
+				imported.set(namedBindings.name.text, { from, name: '*' });
+			else if (namedBindings)
+				for (const binding of (namedBindings as ts.NamedImports).elements)
+					imported.set(binding.name.text, {
+						from,
+						name: (binding.propertyName ?? binding.name).text,
+					});
+		} else if (ts.isExportDeclaration(n)) {
+			const from = n.moduleSpecifier && (n.moduleSpecifier as ts.StringLiteral).text;
+			const clause = n.exportClause;
+			if (!clause) {
+				if (from) all.push(from);
+			} else if (ts.isNamespaceExport(clause)) {
+				if (from) named.set(clause.name.text, { from, name: '*' });
+			} else
+				for (const binding of clause.elements) {
+					const name = (binding.propertyName ?? binding.name).text;
+					if (from) named.set(binding.name.text, { from, name });
+					else locals.push([binding.name.text, name]);
+				}
+		} else if (ts.isExportAssignment(n) && ts.isIdentifier(n.expression))
+			locals.push(['default', n.expression.text]);
+	}
+	for (const [exported, local] of locals) {
+		const source = imported.get(local);
+		if (source) named.set(exported, source);
+	}
+	const reexports = { named, all };
+	parsed.set(file, { code, reexports });
+	if (parsed.size > 2000) parsed.delete(parsed.keys().next().value!);
+	return reexports;
+}
+
+/**
+ * The component that a module exports as `path`, such as `['Button']`, or `['Form', 'Input']` for
+ * one in a namespace. The files read on the way are added to `read`.
+ */
+export function exportedComponent(
+	file: string,
+	path: string[],
+	root: string,
+	read: Set<string>,
+	seen = new Set<string>(),
+): string | undefined {
+	const key = `${file}\0${path.join('.')}`;
+	if (!path.length || seen.has(key) || !/\.[cm]?[jt]sx?$/.test(file)) return;
+	seen.add(key);
+	let reexports: Reexports;
+	try {
+		reexports = reexportsOf(file);
+	} catch {
+		return;
+	}
+	read.add(file);
+	const [first, ...rest] = path;
+	const follow = (from: string, names: string[]) => {
+		const target = resolveModule(from, dirname(file), root).file;
+		if (!target) return;
+		if (target.endsWith('.xph'))
+			return names.length === 1 && names[0] === 'default' ? target : undefined;
+		return exportedComponent(target, names, root, read, seen);
+	};
+	const named = reexports.named.get(first);
+	if (named) return follow(named.from, named.name === '*' ? rest : [named.name, ...rest]);
+	// `export *` leaves out the default export.
+	if (first !== 'default')
+		for (const from of reexports.all) {
+			const found = follow(from, path);
+			if (found) return found;
+		}
+}
+
+/** What package managers write on every install, so that it tells when packages change. */
+const INSTALL_STATE = [
+	'node_modules/.package-lock.json',
+	'node_modules/.modules.yaml',
+	'node_modules/.yarn-state.yml',
+	'node_modules/.yarn-integrity',
+	'bun.lock',
+];
+
+/** The files to watch for a component that `importer` imports from a package. */
+export function packageInputs(importer: string): string[] {
+	for (let directory = dirname(importer); ; directory = dirname(directory)) {
+		const found = INSTALL_STATE.map((name) => join(directory, name)).filter((f) => existsSync(f));
+		if (found.length) return [...found, ...aliasesOf(dirname(importer)).files];
+		if (dirname(directory) === directory) return [];
+	}
+}
+
+/** Rolldown plugin: index files can export components, which scripts and build-time code ignore. */
+export const componentStubs = () => ({
+	name: 'xph-components',
+	load: (id: string) => (id.endsWith('.xph') ? 'export default undefined;' : undefined),
+});

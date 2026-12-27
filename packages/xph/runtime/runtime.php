@@ -77,10 +77,10 @@ function formatRuntimeError(\Throwable $error): string {
   foreach (runtimeDiagnostics($error) as $frame) {
     $text .= "\nComponent: " . $frame['component'];
     if (isset($frame['location']['line'], $frame['location']['column'])) {
-      $text .= "\nLocation: " . $frame['location']['line'] . ':' . $frame['location']['column'];
+      $text .= "\nLocation: " . (isset($frame['location']['file']) ? $frame['location']['file'] . ':' : '') . $frame['location']['line'] . ':' . $frame['location']['column'];
     }
     if (isset($frame['origin'])) {
-      $text .= "\nPHP origin: " . $frame['origin']['line'] . ':' . $frame['origin']['column'];
+      $text .= "\nPHP origin: " . (isset($frame['origin']['file']) ? $frame['origin']['file'] . ':' : '') . $frame['origin']['line'] . ':' . $frame['origin']['column'];
     }
   }
   return $text;
@@ -96,12 +96,12 @@ function recordRuntimeError(\Throwable $error, string $component, array $locatio
   if (!runtimeDiagnosticsEnabled()) return;
   $errors = runtimeErrors();
   $frames = $errors[$error] ?? [];
-  $expand = static fn(array $range): array => count($range) === 4 ? [
+  $expand = static fn(array $range): array => count($range) >= 4 ? [
     'start' => $range[0],
     'end' => $range[1],
     'line' => $range[2],
     'column' => $range[3]
-  ] : [];
+  ] + (isset($range[4]) ? ['file' => $range[4]] : []) : [];
   $frame = ['component' => $component, 'location' => $expand($location)];
   if ($origin !== null) $frame['origin'] = $expand($origin);
   $frames[] = $frame;

@@ -351,14 +351,13 @@ it.each([
 });
 
 it('needs a contract and a server block', async () => {
-	const message =
-		'Shared server code needs a Server contract and a <script is:server> block that returns it.';
+	const message = 'Shared server code needs a Server contract, and a <script is:server> block or ';
 	const root = await project({
 		'src/A.server.xph': stamp,
 		'src/B.server.xph': '<script is:server>return {};</script>',
 	});
 	const { diagnostics } = await build({ root, target: 'js' }, { write: false });
-	expect(diagnostics.filter((d) => d.message === message)).toHaveLength(2);
+	expect(diagnostics.filter((d) => d.message.startsWith(message))).toHaveLength(2);
 });
 
 it('keeps names of the frontmatter apart from those of the callback', async () => {

@@ -36,7 +36,7 @@ export interface SharedServer {
 }
 
 /** The function that types the callback of shared server code, in the virtual TypeScript file. */
-export const sharedCallback = (name: string) => `__xph_shared_${name}`;
+export const sharedCallback = (name: string) => `__xph_shared_${name.replaceAll('.', '$')}`;
 
 /** The callback in a call of that function, or the expression itself. */
 export const unwrapCallback = (n: ts.Expression): ts.Expression =>

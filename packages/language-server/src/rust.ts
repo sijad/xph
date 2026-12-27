@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
 	extractServerScript,
+	serverBlockOf,
 	linkRust,
 	outDirOf,
 	rustFieldName,
@@ -77,7 +78,7 @@ export class RustClient extends GeneratedClient {
 		source: string,
 		result: CompileResult,
 	): Promise<VirtualDocument | undefined> {
-		const block = extractServerScript(source, targetOf('rust').serverBlock).blocks[0];
+		const block = serverBlockOf(source, result, targetOf('rust').serverBlock);
 		if (!block || !uri.startsWith('file:')) return;
 		const name = rustModuleName(this.generated.id(uri));
 		const module = name + '.rs';

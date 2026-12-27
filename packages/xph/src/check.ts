@@ -15,6 +15,8 @@ export interface CheckOptions {
 export async function check(config: Config, options: CheckOptions = {}): Promise<Diagnostic[]> {
 	const files = options.files && new Set(options.files);
 	const { diagnostics, components } = await build(config, { write: false });
+	for (const [file, { serverFile }] of components)
+		if (serverFile && files?.has(file)) files.add(serverFile.path);
 	if (options.lsp && [...components.values()].some((result) => result.hasServerBlock)) {
 		const { checkServerBlocks } = await import('./lsp.js');
 		// A syntax error is reported already, and makes the server report more that are not there.
