@@ -309,7 +309,7 @@ async function serve(root: string, code: string) {
 	await new Promise<void>((done) => probe.listen(0, '127.0.0.1', done));
 	const { port } = probe.address() as AddressInfo;
 	await new Promise((done) => probe.close(done));
-	const settings = ['enable=1', 'revalidate_freq=60', 'file_update_protection=0'];
+	const settings = ['enable=1', 'validate_timestamps=0', 'file_update_protection=0'];
 	const server = spawn(
 		'php',
 		[
@@ -364,21 +364,52 @@ it('serves a development build of a theme at once, though OPcache has the one be
 	try {
 		const before = await server.get();
 		expect(before).toContain('<h1>one</h1>');
-		expect(before).toContain(`xph/live-reload ${client}?build=${first}`);
+		expect(before).toContain(`xph/live-reload ${client}?build=${first}\n`);
 		const second = await write('two');
 		expect(second).not.toBe(first);
 		const after = await server.get();
 		expect(after).toContain('<h1>two</h1>');
 		expect(after).toContain('Native two');
-		expect(after).toContain(`xph/live-reload ${client}?build=${second}`);
-		expect(JSON.parse(await readFile(join(f.out, 'dev.json'), 'utf8')).revision).toBe(second);
+		expect(after).toContain(`xph/live-reload ${client}?build=${second}\n`);
+		// Again within the same second.
+		const third = await write('three');
+		const last = await server.get();
+		expect(last).toContain('Native three');
+		expect(last).toContain(`?build=${third}\n`);
+		expect(JSON.parse(await readFile(join(f.out, 'dev.json'), 'utf8')).revision).toBe(third);
 	} finally {
 		server.stop();
 	}
 	// Deployed builds leave this to OPcache.
 	expect((await themeBuild(config)).revision).toBeUndefined();
-	expect(await readFile(join(f.out, 'register.php'), 'utf8')).not.toContain('opcache');
+	await expect(access(join(f.out, '.xph-dev'))).rejects.toThrow();
+	expect(await readFile(join(f.out, 'register.php'), 'utf8')).not.toContain('_revision');
 	expect(await readFile(join(f.out, 'manifest.php'), 'utf8')).not.toContain('?build=');
+});
+
+it('switches from a deployed theme to a development build despite OPcache', async () => {
+	const f = await fixture();
+	const config = { root: f.root, outDir: 'theme' };
+	expect(errors(await themeBuild(config))).toEqual([]);
+	const out = JSON.stringify(f.out);
+	const server = await serve(
+		f.root,
+		`${wordpress} require ${out} . '/functions.php'; require ${out} . '/index.php'; run('wp_enqueue_scripts');`,
+	);
+	try {
+		expect(await server.get()).not.toContain('live-reload');
+		const { revision } = await themeBuild(config, { dev: true, client });
+		// The deployed functions.php and register.php still run once.
+		const during = await server.get();
+		expect(during).toContain('xph/live-reload');
+		expect(during).not.toContain(`?build=${revision}\n`);
+		expect(await server.get()).toContain(`?build=${revision}\n`);
+		expect(errors(await themeBuild(config))).toEqual([]);
+		await server.get();
+		expect(await server.get()).not.toContain('live-reload');
+	} finally {
+		server.stop();
+	}
 });
 
 it('serves a development build of blocks at once, though OPcache has the one before it', async () => {
@@ -400,17 +431,14 @@ it('serves a development build of blocks at once, though OPcache has the one bef
 	const out = JSON.stringify(f.out);
 	const server = await serve(
 		f.root,
-		`${wordpress} require ${out} . '/register.php'; run('wp_head'); $attributes = []; require ${out} . '/blocks/theme/notice/render.php';`,
+		`${wordpress} $file = 'mine'; require ${out} . '/register.php'; echo "file: $file\n"; run('wp_head'); $attributes = []; require ${out} . '/blocks/theme/notice/render.php';`,
 	);
 	try {
 		const before = await server.get();
 		expect(before).toContain('one</p>');
+		expect(before).toContain('file: mine');
 		expect(before).toContain(`${client}?build=${first}`);
 		const second = await write('two');
-		// The page's tag is in register.php, which can replace itself only for the next request: until
-		// then the page has the tag of the earlier build, and the client asks again.
-		const during = await server.get();
-		expect(during).toContain(`${client}?build=${first}`);
 		const after = await server.get();
 		expect(after).toContain('two</p>');
 		expect(after).toContain(`${client}?build=${second}`);

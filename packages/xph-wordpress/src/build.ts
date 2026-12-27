@@ -311,6 +311,8 @@ async function buildProject(
 	result.revision = revision;
 	const client = revision && options.client && `${options.client}?build=${revision}`;
 	const files = new Map<string, string | Uint8Array>();
+	// Tells the runtime not to rely on OPcache. First, to be there before any other file changes.
+	if (revision) files.set('.xph-dev', '');
 	const manifest = phpManifest({ components: result.components, id }, 'assets/');
 	// Block pages load assets through WordPress's own block registration.
 	if (!theme) for (const entry of Object.values(manifest)) entry.assets = [];
@@ -373,7 +375,9 @@ async function buildProject(
 		error('No blocks found. Export const block = defineBlock(...) from an XPH component.');
 	files.set(
 		'register.php',
-		`<?php\nrequire_once __DIR__ . '/runtime.php';\n\\${namespace}\\configure(__DIR__);\n` +
+		'<?php\n' +
+			(revision && theme ? `$GLOBALS['${namespace}_revision'] = ${phpValue(revision)};\n` : '') +
+			`require_once __DIR__ . '/runtime.php';\n\\${namespace}\\configure(__DIR__);\n` +
 			// WordPress registers blocks on init.
 			(acf === undefined ? '' : `require_once __DIR__ . ${phpValue('/' + acfFilename)};\n`) +
 			(blocks ? `add_action('init', static function () {\n${blocks}});\n` : '') +
@@ -403,9 +407,16 @@ async function buildProject(
 				phpValue(asset),
 				'get_theme_file_uri(' + phpValue('/' + asset) + ')',
 			);
-		await themeFiles(src, files, namespace, result, error);
+		// functions.php and register.php run before the runtime can drop them from OPcache. If either
+		// is of an earlier build, so is the page, and its tag must not be the one of this build.
+		if (client)
+			manifestPHP = manifestPHP.replaceAll(
+				phpValue(client),
+				() =>
+					`${phpValue(options.client + '?build=')} . implode('.', array_unique([${namespace}_bootstrapped, $GLOBALS['${namespace}_revision'] ?? '', ${phpValue(revision)}]))`,
+			);
+		await themeFiles(src, files, namespace, result, error, revision);
 	}
-	files.set('manifest.php', `<?php return ${manifestPHP};\n`);
 	files.set(
 		'runtime.php',
 		(
@@ -418,18 +429,12 @@ async function buildProject(
 			.replaceAll("'xph_", "'" + namespace + '_'),
 	);
 	if (revision) {
+		// WordPress loads most files itself, so the runtime has to drop them from OPcache.
 		const php = [...files.keys()].filter((path) => path.endsWith('.php'));
-		// WordPress loads most files itself, and OPcache may run those of an earlier build for a few
-		// seconds. This runs before it loads any but functions.php. Hosts can restrict the function,
-		// which then warns.
-		files.set(
-			'register.php',
-			String(files.get('register.php')).replace(
-				'<?php\n',
-				() =>
-					`<?php\nif (function_exists('opcache_invalidate')) foreach (${phpValue(php)} as $file) @opcache_invalidate(__DIR__ . '/' . $file);\n`,
-			),
-		);
+		manifestPHP = manifestPHP.replace('[', () => `['dev' => ${phpValue(php)},`);
+	}
+	files.set('manifest.php', `<?php return ${manifestPHP};\n`);
+	if (revision) {
 		// Published last: pages with the new revision must not run the files of an earlier one.
 		const tagged = theme ? 'manifest.php' : 'register.php';
 		const content = files.get(tagged)!;

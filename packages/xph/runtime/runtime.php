@@ -35,9 +35,15 @@ final class Undefined implements \ArrayAccess {
 function configure(string $directory, bool $diagnostics = false): void {
   $path = $directory . '/manifest.php';
   if (!is_file($path)) throw new \RuntimeException('Unable to read xph manifest: ' . $path);
-  $manifest = require $path;
-  $dev = $manifest['dev'] ?? false;
-  if ($dev) $manifest = fresh($path);
+  // Development builds add this file, as OPcache may still have the manifest of a deployed one.
+  $manifest = is_file($directory . '/.xph-dev') ? fresh($path) : require $path;
+  $dev = isset($manifest['dev']);
+  if ($dev) {
+    // Files that are loaded by others than this runtime.
+    foreach ($manifest['dev'] as $file) invalidate($directory . '/' . $file);
+    // OPcache may also have the manifest of a development build after a deployed one.
+    $manifest = fresh($path);
+  }
   $data = $manifest['components'];
   $assets = $manifest['assets'];
   if (isset($manifest['assetTable'])) {
@@ -53,10 +59,15 @@ function configure(string $directory, bool $diagnostics = false): void {
   $GLOBALS['xph_assets'] = $assets;
 }
 
-/** @internal Load a file as it is now: OPcache may run the one of an earlier build for a few seconds. */
-function fresh(string $path): mixed {
-  // Hosts can restrict this function, which then warns.
+/** @internal Drop a file from OPcache, which may run the one of an earlier build for a few seconds. */
+function invalidate(string $path): void {
+  // Hosts can restrict this function, which then warns. Forced, as OPcache compares times in seconds.
   if (function_exists('opcache_invalidate')) @opcache_invalidate($path, true);
+}
+
+/** @internal Load a file as it is now. */
+function fresh(string $path): mixed {
+  invalidate($path);
   return require $path;
 }
 

@@ -90,7 +90,7 @@ it('serves a development build at once, though OPcache still has the one before 
 	await new Promise<void>((done) => probe.listen(0, '127.0.0.1', done));
 	const { port } = probe.address() as AddressInfo;
 	await new Promise((done) => probe.close(done));
-	const settings = ['enable=1', 'revalidate_freq=60', 'file_update_protection=0'];
+	const settings = ['enable=1', 'validate_timestamps=0', 'file_update_protection=0'];
 	const server = spawn(
 		'php',
 		[...settings.flatMap((s) => ['-d', `opcache.${s}`]), '-S', `127.0.0.1:${port}`, '-t', root],
@@ -111,7 +111,11 @@ it('serves a development build at once, though OPcache still has the one before 
 		);
 		const get = async () => (await fetch(`http://127.0.0.1:${port}/`)).text();
 		const client = 'http://127.0.0.1:1/client.js';
+		// A deployed build, which OPcache keeps.
+		await write('zero');
+		await expect.poll(() => get().catch(() => ''), { timeout: 5000 }).toContain('zero');
 		await write('one', client);
+		expect(await get()).toContain('build=');
 		await expect.poll(() => get().catch(() => ''), { timeout: 5000 }).toContain('one');
 		const before = await get();
 		await write('two', client);
@@ -122,6 +126,10 @@ it('serves a development build at once, though OPcache still has the one before 
 		// Deployed builds leave this to OPcache.
 		await write('three');
 		expect(await readFile(join(root, 'dist/manifest.php'), 'utf8')).not.toContain("'dev'");
+		expect(await readdir(join(root, 'dist'))).not.toContain('.xph-dev');
+		const deployed = await get();
+		expect(deployed).toContain('three');
+		expect(deployed).not.toContain('build=');
 	} finally {
 		server.kill();
 		await rm(root, { recursive: true, force: true });

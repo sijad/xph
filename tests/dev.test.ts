@@ -320,16 +320,29 @@ it.each([
 	{
 		name: 'reloads a page that missed an update',
 		shown: 'b1',
-		renders: 'b2',
+		renders: ['b2'],
 		ok: true,
 		reloads: 1,
 	},
-	{ name: 'leaves a page of the current build', shown: 'b2', renders: 'b2', ok: true, reloads: 0 },
-	// It would reload forever.
 	{
-		name: 'leaves a page still of an old build',
+		name: 'reloads a 404 page that the old build still renders at first',
 		shown: 'b1',
-		renders: 'b1',
+		renders: ['b1', 'b2'],
+		ok: false,
+		reloads: 1,
+	},
+	{
+		name: 'leaves a page of the current build',
+		shown: 'b2',
+		renders: ['b2'],
+		ok: true,
+		reloads: 0,
+	},
+	// It could reload forever.
+	{
+		name: 'leaves a page that fails without the client until the next update',
+		shown: 'b1',
+		renders: [''],
 		ok: false,
 		reloads: 0,
 	},
@@ -346,13 +359,13 @@ it.each([
 			}
 		},
 		fetch: async () => {
-			fetches++;
-			return { ok, status: ok ? 200 : 500, text: async () => renders };
+			const build = renders[Math.min(fetches++, renders.length - 1)];
+			return { ok, status: ok ? 200 : 404, text: async () => build };
 		},
 		DOMParser: class {
 			parseFromString(build: string) {
 				const src = `http://127.0.0.1:1/client.js?build=${build}`;
-				return { querySelectorAll: () => [{ getAttribute: () => src }] };
+				return { querySelectorAll: () => (build ? [{ getAttribute: () => src }] : []) };
 			}
 		},
 	};
@@ -363,9 +376,13 @@ it.each([
 			client.replace('import.meta.url', `'http://127.0.0.1:1/client.js?build=${shown}'`),
 		)();
 		listeners.current({ data: JSON.stringify('b2') });
-		await new Promise((resolve) => setTimeout(resolve, 100));
-		expect(fetches).toBe(shown === 'b2' ? 0 : 1);
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(fetches).toBe(shown === 'b2' ? 0 : renders.length);
 		expect(reloaded).toBe(reloads);
+		if (shown === 'b2' || reloads) return;
+		// The page still has the markup of the old build, which an update in place would keep.
+		listeners.styles({ data: JSON.stringify('b3') });
+		await until(() => reloaded === 1);
 	} finally {
 		for (const [key, value] of saved)
 			if (value === undefined) Reflect.deleteProperty(globalThis, key);
@@ -397,6 +414,52 @@ it('tells new connections the last build that succeeded', async () => {
 	const late = await listen(server);
 	await until(() => late.length > 1);
 	expect(late).toEqual([
+		{ event: 'current', data: 'b2' },
+		{ event: 'failed', data: 'Broken build' },
+	]);
+});
+
+it('tells pages that connect during a build the current one only after it', async () => {
+	const root = await project();
+	let tag = 'b1';
+	let running = false;
+	let finish = () => {};
+	const server = await dev({
+		root,
+		logger: silent,
+		async build({ changed }) {
+			if (changed.length) {
+				running = true;
+				await new Promise<void>((done) => (finish = done));
+				running = false;
+			}
+			if (tag === 'broken') throw new Error('Broken build');
+			return { update: 'styles', build: tag };
+		},
+	});
+	cleanup.unshift(() => server.close());
+	const first = await listen(server);
+	await until(() => first.length === 1);
+	tag = 'b2';
+	await writeFile(join(root, 'src/A.xph'), '<p>A</p>');
+	await until(() => running);
+	const second = await listen(server);
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	expect(second).toEqual([]);
+	finish();
+	await until(() => second.length > 1 && first.length > 1);
+	expect(first.at(-1)).toEqual({ event: 'styles', data: 'b2' });
+	expect(second).toEqual([
+		{ event: 'ok', data: null },
+		{ event: 'current', data: 'b2' },
+	]);
+	tag = 'broken';
+	await writeFile(join(root, 'src/A.xph'), '<p>');
+	await until(() => running);
+	const third = await listen(server);
+	finish();
+	await until(() => third.length > 1);
+	expect(third).toEqual([
 		{ event: 'current', data: 'b2' },
 		{ event: 'failed', data: 'Broken build' },
 	]);

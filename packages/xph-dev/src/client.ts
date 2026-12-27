@@ -36,11 +36,11 @@ async function rendered(build) {
     if (latest !== build) return;
     try {
       const page = await fetchPage();
-      const { status, ok } = page.response;
+      const { status } = page.response;
       const current = buildOf(page.next);
       // A restarting server or a proxy in front of it may answer 502 to 504. A page without the
-      // client, such as an error page or a redirect, is reloaded as it is.
-      if (![502, 503, 504].includes(status) && (!ok || current === undefined || current === build))
+      // client, such as a server's own error page, is reloaded as it is.
+      if (![502, 503, 504].includes(status) && (current === undefined || current === build))
         return page;
     } catch {
       // Not listening yet.
@@ -50,9 +50,9 @@ async function rendered(build) {
     wait = Math.min(wait * 1.2, 250);
   }
 }
-// Set once a reload is under way. A newer build cancels its wait but must still reload the page,
-// even when that build changed only styles: the server compared it with the build being waited for,
-// not with the one this page shows.
+// Set once this page needs a reload, even if none came of it yet. A newer build cancels its wait but
+// must still reload the page, even when that build changed only styles: the server compared it with
+// the build being waited for, not with the one this page shows.
 let reloading = false;
 async function reload(build) {
   reloading = true;
@@ -65,8 +65,8 @@ async function catchUp(build) {
   reloading = true;
   const page = await rendered(build);
   if (!page) return;
+  // Otherwise the page is still behind, so the next update reloads it.
   if (page.next && buildOf(page.next) === build) location.reload();
-  else reloading = false;
 }
 // Hashed stylesheet URLs change with their content, so take the new set from a fresh render of this page.
 // Same-origin stylesheets whose URL is unchanged may still be stale, so they are fetched again too.

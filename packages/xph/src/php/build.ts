@@ -37,7 +37,7 @@ export async function writePHP({
 		);
 		await writeFile(
 			join(stage, 'manifest.php'),
-			`<?php\nreturn ${phpLiteral({ ...(dev ? { dev } : {}), ...packManifest(manifest, resolveAssets(manifest)) })};\n`,
+			`<?php\nreturn ${phpLiteral({ ...(dev ? { dev: [] } : {}), ...packManifest(manifest, resolveAssets(manifest)) })};\n`,
 		);
 		await writeFile(
 			join(stage, 'xph.php'),
@@ -66,10 +66,15 @@ export async function writePHP({
 				else await publishFile(from, to);
 			}
 		}
+		// Tells the runtime not to rely on OPcache: there from before the first development file is
+		// published until after the last deployed one is.
+		const marker = join(outDir, '.xph-dev');
+		if (dev) await writeFile(marker, '');
 		for (const name of ['components', 'assets'])
 			await publishDirectory(join(stage, name), join(outDir, name));
 		for (const name of ['runtime.php', 'manifest.php', 'xph.php'])
 			await publishFile(join(stage, name), join(outDir, name));
+		if (!dev) await rm(marker, { force: true });
 		await rm(join(outDir, 'manifest.json'), { force: true });
 	} finally {
 		await rm(stage, { recursive: true, force: true });

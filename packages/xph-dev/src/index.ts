@@ -78,9 +78,28 @@ export async function dev(options: DevOptions): Promise<DevServer> {
 	let failure: string | undefined;
 	/** The tag of the last successful build, if it has one. */
 	let current: string | null = null;
-	const send = (event: string, data: unknown = null) => {
+	let building = false;
+	/**
+	 * Pages that connected during a build. They may show that build already, or miss an earlier one,
+	 * so they are told the current build after it instead of its update.
+	 */
+	const late = new Set<ServerResponse>();
+	const write = (response: ServerResponse, event: string, data: unknown = null) =>
+		response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+	const send = (event: string, data?: unknown) => {
+		for (const response of clients) write(response, event, data);
+	};
+	/** Send an update to the pages that were connected before its build. */
+	const sendUpdate = (update: Update, build: string | null) => {
 		for (const response of clients)
-			response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+			if (build === null || !late.has(response)) write(response, update, build);
+			else write(response, 'ok');
+	};
+	/** Tell the pages that connected during a build which one is current. */
+	const settle = () => {
+		building = false;
+		if (current !== null) for (const response of late) write(response, 'current', current);
+		late.clear();
 	};
 	const server = createServer((request, response) => {
 		const path = new URL(request.url ?? '/', 'http://localhost').pathname;
@@ -100,11 +119,14 @@ export async function dev(options: DevOptions): Promise<DevServer> {
 			});
 			response.write(': connected\n\n');
 			// A page rendered just before a build may connect only after its update was sent.
-			if (current !== null) response.write(`event: current\ndata: ${JSON.stringify(current)}\n\n`);
-			if (failure !== undefined)
-				response.write(`event: failed\ndata: ${JSON.stringify(failure)}\n\n`);
+			if (building) late.add(response);
+			else if (current !== null) write(response, 'current', current);
+			if (failure !== undefined) write(response, 'failed', failure);
 			clients.add(response);
-			request.once('close', () => clients.delete(response));
+			request.once('close', () => {
+				clients.delete(response);
+				late.delete(response);
+			});
 		} else {
 			response.writeHead(404).end();
 		}
@@ -161,6 +183,7 @@ export async function dev(options: DevOptions): Promise<DevServer> {
 		if (closed) return;
 		const changed = [...new Set([...unbuilt, ...batch])];
 		started = Date.now();
+		building = true;
 		const sourceOnly = changed.length > 0 && changed.every((file) => file.endsWith('.xph'));
 		const read = new Set<string>();
 		const watch = (files: Iterable<string>) => {
@@ -187,19 +210,21 @@ export async function dev(options: DevOptions): Promise<DevServer> {
 			unbuilt.clear();
 			// Stylesheets and islands swap in place; anything else may change the page itself.
 			if (!reload && changed.length > 0 && update !== 'reload') {
-				send(update, build);
+				sendUpdate(update, build);
 				logger.info(
 					`${logger.bold(update === 'styles' ? 'css update' : 'island update')} ${names(changed)}`,
 				);
 			} else {
 				send('ok');
-				send('reload', build);
+				sendUpdate('reload', build);
 				if (changed.length) logger.info(`${logger.bold('page reload')} ${names(changed)}`);
 			}
+			settle();
 		} catch (e) {
 			track(read, false);
 			for (const file of batch) unbuilt.add(file);
 			failure = (e as Error).message;
+			settle();
 			send('failed', failure);
 			logger.error(failure);
 			await options.onError?.(failure);
