@@ -15,7 +15,11 @@ const inline = (text) =>
 		.join('');
 
 // Groups and topics that only the Markdown reference shows.
-const hidden = new Set(['alpine-hotwire-and-livewire', 'differences-from-astro']);
+const hidden = new Set([
+	'alpine-hotwire-and-livewire',
+	'components-from-packages',
+	'differences-from-astro',
+]);
 
 export function renderReference(markdown) {
 	let groups = [];

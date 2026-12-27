@@ -422,12 +422,9 @@ import Card from './Card.xph';
 
 ### Components from packages
 
-Import components of npm packages by path, or by name if the package has an index file. This also
-works with index files of your own.
-
-A package publishes its `.xph` files as they are. Its index file exports them with
-`export { default as Button } from './Button.xph';`. To render one from your application, use its
-name with the package's: `npm/ui/Button`.
+Import components of npm packages by path, or by name from an index file, which can also be your
+own. It exports them with `export { default as Button } from './Button.xph';`. Packages publish
+their `.xph` files without a build.
 
 ```astro
 ---

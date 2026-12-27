@@ -8,6 +8,7 @@ it('renders the reference for the website', async () => {
 	expect(html).toContain('<h3 id="islands">Islands</h3>');
 	expect(html).not.toContain('differences-from-astro');
 	expect(html).not.toContain('Livewire');
+	expect(html).not.toContain('components-from-packages');
 	expect(html).toContain('<strong>Everyone who can open the page can read this data.</strong>');
 });
 
