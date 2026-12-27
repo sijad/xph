@@ -358,10 +358,9 @@ whitespace-sensitive content such as `<pre>` are preserved. Set
 
 ### HTML attributes
 
-Use native names such as `class` and `for`. Boolean HTML
-attributes use presence; ordinary false/nullish values omit the attribute. ARIA
-and data booleans become `"true"` or `"false"`. Empty
-strings and zero are preserved.
+Use native names such as `class` and `for`. `false` leaves out HTML's boolean attributes, such
+as `disabled`, but is written as `"false"` in others. Use `undefined` to leave those out:
+`title={props.busy ? 'Saving' : undefined}`.
 
 `style` accepts a CSS string or an object.
 
@@ -721,6 +720,32 @@ import '~/styles/site.css';
 </script>
 ```
 
+### Alpine, Hotwire and Livewire
+
+Write the attributes of Alpine, Turbo, Stimulus and Livewire as their docs show them.
+
+```astro
+---
+export interface Props { id: number; open: boolean }
+---
+<div x-data={JSON.stringify({ open: props.open })}>
+	<button @click="open = !open">Toggle</button>
+	<a x-show="open" href={`/items/${props.id}`} data-turbo={false}>Open</a>
+</div>
+<script>
+	import Alpine from 'alpinejs';
+	import '@hotwired/turbo';
+	Alpine.start();
+</script>
+```
+
+Scripts don't run again when a library changes the page: use a custom element, or an event such
+as `turbo:load`. When you send only a part of a page, the page must already include the styles
+and scripts of its components.
+
+[Islands](#islands) start over when a library morphs the page. To keep their state, put them in
+an element with `wire:ignore`, or with `data-turbo-permanent` and an `id`.
+
 ### Passing data to the browser
 
 Browser scripts cannot access `props`, `server`, or
@@ -939,9 +964,10 @@ export interface Server {
 ### Template expressions
 
 Templates support a fixed set of expressions, not arbitrary JavaScript.
-Method calls other than `.map()`, such as `.toUpperCase()`, `.filter()`, or
-`.join()`, are rejected. Compute such values in the
-server block, or declare a `Server` method and call it.
+Method calls other than `.map()` and `JSON.stringify()`, such as `.toUpperCase()`,
+`.filter()`, or `.join()`, are rejected. Compute such values in the
+server block, or declare a `Server` method and call it. `JSON.stringify()` writes
+only the fields that the value's type declares.
 
 ```astro js
 ---

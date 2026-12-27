@@ -237,19 +237,18 @@ export function emitGo(
 		} else raw('<' + n.name);
 		const element = tag ?? goString(n.name);
 		const dynamic = mergedAttributes(n.attributes, staticValues);
-		if (dynamic) {
-			raw(dynamic.slot);
+		if (dynamic) raw(dynamic.slot);
+		for (const a of dynamic ? [] : n.attributes) {
+			if (staticAttributes.has(a)) raw(staticAttributes.get(a)!);
+			else if (!attributeKinds.has(a))
+				line(`out.Attribute(${goString(a.name!)}, ${element}, ${code(a.code)})`);
+			else
+				line(
+					`out.${stringValues.has(a.code!) ? 'AttrString' : 'Attr'}(${goString(a.name!)}, ${attributeKinds.get(a)}, ${element}, ${code(a.code)})`,
+				);
+		}
+		if (dynamic)
 			line(`out.Attributes(${code(lowering.attributeProps(dynamic.merged))}, ${element})`);
-		} else
-			for (const a of n.attributes) {
-				if (staticAttributes.has(a)) raw(staticAttributes.get(a)!);
-				else if (tag || !attributeKinds.has(a))
-					line(`out.Attribute(${goString(a.name!)}, ${element}, ${code(a.code)})`);
-				else
-					line(
-						`out.${stringValues.has(a.code!) ? 'AttrString' : 'Attr'}(${goString(a.name!)}, ${attributeKinds.get(a)}, ${element}, ${code(a.code)})`,
-					);
-			}
 		raw('>');
 		if (n.html) line(`out.HTML(${code(n.html)})`);
 		else emit(n.children);

@@ -218,7 +218,7 @@ function fitShape(string|array $shape, mixed $value): int {
 function publicJson(string|array $shape, mixed $value): string {
   if ($value === null || $value === Undefined::value()) return 'null';
   $kind = is_string($shape) ? $shape : $shape[0];
-  $mismatch = 'Data for an island does not match its type';
+  $mismatch = 'JSON data does not match its type';
   $text = static fn (string $text): string => json_encode(
     $text,
     JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS | JSON_INVALID_UTF8_SUBSTITUTE,
@@ -304,24 +304,23 @@ function attribute(string $name, mixed $value, string $tag = ''): string {
   if (!preg_match(ATTRIBUTE_NAME, $name) || str_starts_with($lower, 'on') || $lower === 'srcdoc') {
     throw new \InvalidArgumentException('Unsupported HTML attribute: ' . $name);
   }
-  return attributeValue($name, $value, attributeKind($lower), $tag);
+  return attributeValue($name, $value, attributeKind($lower, $tag), $tag);
 }
 
 /** @internal Attribute serialization modes, mirrored by AttributeKind in static-html.ts. */
 const ATTRIBUTE_TEXT = 0;
 const ATTRIBUTE_BOOLEAN = 1;
-const ATTRIBUTE_ARIA_DATA = 2;
+const ATTRIBUTE_OPTIONAL = 2;
 const ATTRIBUTE_URL = 3;
 const ATTRIBUTE_URL_LIST = 4;
 const ATTRIBUTE_STYLE = 5;
 const ATTRIBUTE_ANIMATION = 6;
-const ATTRIBUTE_OPTIONAL = 7;
 
 /** @internal Names as written in HTML, including Alpine's, such as `@click.prevent`. */
 const ATTRIBUTE_NAME = '/^[a-zA-Z_@:][\w:.@%-]*$/D';
 
 /** @internal Classify a validated, lowercase attribute name. */
-function attributeKind(string $lower): int {
+function attributeKind(string $lower, string $tag): int {
   return match (true) {
     $lower === 'style' => ATTRIBUTE_STYLE,
     in_array($lower, [
@@ -341,10 +340,9 @@ function attributeKind(string $lower): int {
     ], true) => ATTRIBUTE_URL,
     in_array($lower, ['srcset', 'imagesrcset', 'ping', 'archive'], true) => ATTRIBUTE_URL_LIST,
     in_array($lower, ['to', 'from', 'by', 'values'], true) => ATTRIBUTE_ANIMATION,
-    str_starts_with($lower, 'aria-') || str_starts_with($lower, 'data-') || str_starts_with($lower, 'x-') ||
-      $lower[0] === '@' || $lower[0] === ':' ||
-      in_array($lower, ['contenteditable', 'draggable', 'spellcheck'], true) => ATTRIBUTE_ARIA_DATA,
-    $lower === 'download' => ATTRIBUTE_OPTIONAL,
+    // Custom elements define what their attributes mean, except for the browser's own `popover`.
+    str_contains($tag, '-') && $lower !== 'popover' => ATTRIBUTE_TEXT,
+    in_array($lower, ['hidden', 'download', 'popover'], true) => ATTRIBUTE_OPTIONAL,
     in_array($lower, [
       'allowfullscreen',
       'async',
@@ -355,8 +353,9 @@ function attributeKind(string $lower): int {
       'default',
       'defer',
       'disabled',
+      'disablepictureinpicture',
+      'disableremoteplayback',
       'formnovalidate',
-      'hidden',
       'inert',
       'ismap',
       'itemscope',
@@ -370,6 +369,8 @@ function attributeKind(string $lower): int {
       'readonly',
       'required',
       'reversed',
+      'scoped',
+      'seamless',
       'selected'
     ], true) => ATTRIBUTE_BOOLEAN,
     default => ATTRIBUTE_TEXT
@@ -398,7 +399,7 @@ function attributeValue(string $name, mixed $value, int $kind, string $tag = '',
     (str_contains('/#?.', $value[0]) || strncasecmp($value, 'https://', 8) === 0 || strncasecmp($value, 'http://', 7) === 0)
   ) return ' ' . $name . '="' . htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
   if ($kind === ATTRIBUTE_STYLE && is_array($value)) $value = styleString($value);
-  if (($kind === ATTRIBUTE_TEXT || $kind === ATTRIBUTE_ARIA_DATA) && is_string($value)) {
+  if (($kind === ATTRIBUTE_TEXT || $kind === ATTRIBUTE_OPTIONAL) && is_string($value)) {
     return ' ' . $name . '="' . htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
   }
   if ($value === null || $value === Undefined::value()) return '';
@@ -414,12 +415,11 @@ function attributeValue(string $name, mixed $value, int $kind, string $tag = '',
     // These set another attribute, which may be a URL.
     foreach (explode(';', (string) $value) as $url) safeUrl($url, strtolower($name), strtolower($tag));
   }
-  if ($kind === ATTRIBUTE_ARIA_DATA) {
-    if (is_bool($value)) $value = $value ? 'true' : 'false';
-  } elseif ($kind === ATTRIBUTE_BOOLEAN) {
-    return $value === false ? '' : ' ' . $name;
-  } elseif ($value === false) return '';
-  if ($value === true) $value = $kind === ATTRIBUTE_OPTIONAL ? '' : 'true';
+  if ($kind === ATTRIBUTE_BOOLEAN) return truthy($value) ? ' ' . $name : '';
+  if (is_bool($value)) {
+    if ($kind === ATTRIBUTE_OPTIONAL) return $value ? ' ' . $name : '';
+    $value = $value ? 'true' : 'false';
+  }
   return ' ' . $name . '="' . escape($value) . '"';
 }
 
@@ -637,9 +637,13 @@ function classList(mixed $value, bool $object = false): string {
 }
 
 /** Merge ordinary props normally and combine class with the class:list directive. */
+function classText(mixed $value): mixed {
+  return is_bool($value) ? ($value ? 'true' : 'false') : $value;
+}
+
 function classProps(array ...$groups): array {
   $props = mergeProps(...$groups);
-  $classes = classList([$props['class'] ?? null, $props['class:list'] ?? null]);
+  $classes = classList([classText($props['class'] ?? null), $props['class:list'] ?? null]);
   unset($props['class:list']);
   $props['class'] = $classes === '' ? null : $classes;
   return $props;
@@ -648,7 +652,7 @@ function classProps(array ...$groups): array {
 /** @internal Normalize class directives and append a scoped class in one merge. */
 function scopedClassProps(string $scope, array ...$groups): array {
   $props = mergeProps(...$groups);
-  $classes = classList([$props['class'] ?? null, $props['class:list'] ?? null, $scope]);
+  $classes = classList([classText($props['class'] ?? null), $props['class:list'] ?? null, $scope]);
   unset($props['class:list']);
   $props['class'] = $classes === '' ? null : $classes;
   return $props;
@@ -668,7 +672,7 @@ function attributes(array $props, string $tag = ''): string {
       }
       throw new \InvalidArgumentException('Unsupported HTML attribute: ' . $name);
     }
-    $out .= attributeValue($name, $value, attributeKind($lower), $tag, true);
+    $out .= attributeValue($name, $value, attributeKind($lower, $tag), $tag, true);
   }
   return $out;
 }

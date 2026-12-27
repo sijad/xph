@@ -106,6 +106,18 @@ export class JsExpressions extends Expressions {
 	private call(n: ts.CallExpression): string {
 		if (this.isSlotRender(n))
 			return `(await $.slot(slots, ${n.arguments.map((argument) => this.emit(argument)).join(', ')}))`;
+		const json = this.jsonText(n);
+		if (json) return json;
+		const map = this.mapCall(n);
+		if (map) {
+			const parameters = [map.item, ...(map.index ? [map.index] : [])];
+			const callback = `(${parameters.map((p) => this.parameterName(p)).join(', ')}) => ${this.emit(map.body)}`;
+			const list = `(${this.emit(map.list)})`;
+			// Markup and slots render asynchronously.
+			return callback.includes('await ')
+				? `(await Promise.all(${list}.map(async ${callback})))`
+				: `${list}.map(${callback})`;
+		}
 		const method = this.serverMethod(n);
 		if (method)
 			return this.serverCall(

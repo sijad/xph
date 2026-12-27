@@ -140,11 +140,10 @@ A render error displays only the outermost component, such as
 
 ### Futures and threads
 
-Components call each other directly, so a page's future is `Send`, as multithreaded servers
-such as axum need, when everything its server blocks hold across an `.await` is. On a
-single-threaded host such as Cloudflare Workers, server blocks can await futures that are not
-`Send`. One exception: a component that passes slot content to itself (`<xph.self>` with
-children) makes the page's future not `Send`.
+A page's future is `Send`, as multithreaded servers such as axum need, when everything its
+server blocks hold across an `.await` is. On a single-threaded host such as Cloudflare
+Workers, server blocks can await futures that are not `Send`. One exception: a component that
+passes slot content to itself (`<xph.self>` with children) makes the page's future not `Send`.
 
 ## Server blocks
 
@@ -244,8 +243,7 @@ values, and their structs omit the tag property. Other unions name variants afte
 named interfaces is named after them, such as `ImageOrText`.
 
 Templates use these types as TypeScript allows: `block.kind === 'image' ? block.src : block.body`
-reads `src` and `body` from the variants that have them. Reading a property that a variant
-lacks, which TypeScript's narrowing rules out, is a render error rather than a panic.
+reads `src` and `body` from the variants that have them.
 
 Tuples and recursive types are not supported.
 

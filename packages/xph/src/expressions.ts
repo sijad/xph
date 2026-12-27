@@ -1,5 +1,7 @@
 import * as ts from './ts.js';
-import { builtinOf } from './builtins.js';
+import { builtinOf, isStringify } from './builtins.js';
+import { serializable } from './literal.js';
+import { publicData, type PublicData } from './public-data.js';
 import { dirname, resolve } from 'node:path';
 import { expressionOptionsIn, type SharedExpressionPrograms } from './typescript-host.js';
 import type { Contract, Diagnostic, Mapping } from './types.js';
@@ -79,6 +81,8 @@ export abstract class Expressions {
 	cssModules: ReadonlyMap<string, boolean> = new Map();
 	foldConstants = false;
 	jsxValue?: (node: ts.JsxElement | ts.JsxSelfClosingElement | ts.JsxFragment) => string;
+	/** Target code for the JSON text of data. */
+	publicJSON?: (data: PublicData) => string;
 	staticValues = new Map<string, { value: unknown }>();
 	buildTimeValues = new Map<ts.CallExpression, { value: unknown }>();
 	staticValue(n: ts.Expression): { value: unknown } | undefined {
@@ -98,7 +102,7 @@ export abstract class Expressions {
 		if (n.kind === ts.SyntaxKind.TrueKeyword) return known(true);
 		if (n.kind === ts.SyntaxKind.FalseKeyword) return known(false);
 		if (n.kind === ts.SyntaxKind.NullKeyword) return known(null);
-		if (ts.isCallExpression(n)) return this.buildTimeValues.get(n);
+		if (ts.isCallExpression(n)) return this.buildTimeValues.get(n) ?? this.jsonConstant(n);
 		if (ts.isIdentifier(n)) {
 			const declaration = this.checker.declaration(this.bindingSymbol(n));
 			if (declaration && isLocal(declaration)) return;
@@ -534,6 +538,77 @@ export abstract class Expressions {
 				this.fail(element, 'Array spreads are unsupported.');
 		if (this.checker.isTupleType(this.checker.getTypeAtLocation(n)))
 			this.fail(n, 'Unsupported array literal.');
+	}
+
+	/** `list.map((item, index) => body)`, whose callback every target turns into a loop. */
+	mapCall(n: ts.Node):
+		| {
+				list: ts.Expression;
+				item: ts.ParameterDeclaration;
+				index?: ts.ParameterDeclaration;
+				body: ts.Expression;
+		  }
+		| undefined {
+		if (
+			!ts.isCallExpression(n) ||
+			!ts.isPropertyAccessExpression(n.expression) ||
+			n.expression.name.text !== 'map' ||
+			!this.checker.isArrayType(this.checker.getTypeAtLocation(n.expression.expression))
+		)
+			return;
+		const [callback] = n.arguments;
+		const body = callback && ts.isArrowFunction(callback) && arrowResult(callback);
+		if (
+			n.arguments.length !== 1 ||
+			!body ||
+			callback.parameters.length < 1 ||
+			callback.parameters.length > 2 ||
+			callback.parameters.some((p) => !ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken)
+		)
+			return this.fail(
+				n,
+				'map requires an arrow callback that only returns a value, with one or two identifier parameters.',
+			);
+		const [item, index] = callback.parameters;
+		return { list: n.expression.expression, item, index, body };
+	}
+
+	private jsonCalls = new Map<ts.CallExpression, PublicData>();
+	/** What `JSON.stringify(value)` writes, which is JavaScript's own and not a frontmatter `JSON`. */
+	private jsonData(n: ts.CallExpression): PublicData | undefined {
+		const known = this.jsonCalls.get(n);
+		if (known || !isStringify(this.checker, n)) return known;
+		const [value] = n.arguments;
+		if (n.arguments.length !== 1 || ts.isSpreadElement(value))
+			return this.fail(n, 'JSON.stringify takes one value in templates.');
+		const data = publicData(this, value, 'stringify');
+		this.jsonCalls.set(n, data);
+		return data;
+	}
+
+	/** The code of a `JSON.stringify` call. */
+	protected jsonText(n: ts.CallExpression): string | undefined {
+		const data = this.jsonData(n);
+		return data && this.publicJSON!(data);
+	}
+
+	/** The text of a `JSON.stringify` call whose value is known when compiling. */
+	private jsonConstant(n: ts.CallExpression): { value: unknown } | undefined {
+		const valueOf = (data: PublicData): unknown => {
+			if (data.kind === 'object')
+				return Object.fromEntries(data.entries.map(({ key, value }) => [key, valueOf(value)]));
+			const constant = this.staticValue(data.node);
+			// Also leaves out numbers that JSON lacks, which the runtimes write in their own way.
+			serializable(constant?.value);
+			return constant!.value;
+		};
+		const data = this.jsonData(n);
+		if (!data) return;
+		try {
+			return { value: JSON.stringify(valueOf(data)) };
+		} catch {
+			return;
+		}
 	}
 
 	/** `xph.slots.render(name, args?)` with the request-time `xph` and no spreads. */

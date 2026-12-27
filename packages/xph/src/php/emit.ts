@@ -78,7 +78,7 @@ export function emitPHP(
 ): string {
 	const { source, options, debug, result, error } = ctx;
 	const { staticValues, stringValues, numberValues } = expressions;
-	const textAttributeKinds = new Set<number>([AttributeKind.Text, AttributeKind.AriaData]);
+	const textAttributeKinds = new Set<number>([AttributeKind.Text, AttributeKind.Optional]);
 	// Unchecked props can still hold other values, so string-typed output keeps the helper as a fallback.
 	const escapeString = (code: string, wrap: (escaped: string) => string, fallback: string) =>
 		`(\\is_string($__xph_value = ${code}) ? ${wrap("\\htmlspecialchars($__xph_value, \\ENT_QUOTES | \\ENT_SUBSTITUTE, 'UTF-8')")} : ${fallback})`;
@@ -272,26 +272,25 @@ export function emitPHP(
 		} else markup('<' + n.name, n);
 		const element = tag ?? phpLiteral(n.name);
 		const dynamic = mergedAttributes(n.attributes, staticValues);
-		if (dynamic) {
-			markup(dynamic.slot, n);
+		if (dynamic) markup(dynamic.slot, n);
+		for (const a of dynamic ? [] : n.attributes) {
+			if (staticAttributes.has(a)) markup(staticAttributes.get(a)!, n);
+			else
+				append(
+					!attributeKinds.has(a)
+						? `echo \\Xph\\attribute(${phpLiteral(a.name!)}, ${a.code}, ${element});\n`
+						: stringValues.has(a.code!) && textAttributeKinds.has(attributeKinds.get(a)!)
+							? `echo ${escapeString(
+									a.code!,
+									(escaped) => `' ${a.name}="' . ${escaped} . '"'`,
+									`\\Xph\\attributeValue(${phpLiteral(a.name!)}, $__xph_value, ${attributeKinds.get(a)}, ${element})`,
+								)};\n`
+							: `echo \\Xph\\attributeValue(${phpLiteral(a.name!)}, ${a.code}, ${attributeKinds.get(a)}, ${element});\n`,
+					a.start !== undefined && a.end !== undefined ? { start: a.start, end: a.end } : n,
+				);
+		}
+		if (dynamic)
 			append(`echo \\Xph\\attributes(${attributeProps(dynamic.merged)}, ${element});\n`, n);
-		} else
-			for (const a of n.attributes) {
-				if (staticAttributes.has(a)) markup(staticAttributes.get(a)!, n);
-				else
-					append(
-						tag || !attributeKinds.has(a)
-							? `echo \\Xph\\attribute(${phpLiteral(a.name!)}, ${a.code}, ${element});\n`
-							: stringValues.has(a.code!) && textAttributeKinds.has(attributeKinds.get(a)!)
-								? `echo ${escapeString(
-										a.code!,
-										(escaped) => `' ${a.name}="' . ${escaped} . '"'`,
-										`\\Xph\\attributeValue(${phpLiteral(a.name!)}, $__xph_value, ${attributeKinds.get(a)}, ${element})`,
-									)};\n`
-								: `echo \\Xph\\attributeValue(${phpLiteral(a.name!)}, ${a.code}, ${attributeKinds.get(a)}, ${element});\n`,
-						a.start !== undefined && a.end !== undefined ? { start: a.start, end: a.end } : n,
-					);
-			}
 		markup('>');
 		if (n.html) append(`echo \\Xph\\raw(${n.html});\n`, n);
 		else emit(n.children, activeVars);

@@ -19,12 +19,24 @@ export type PublicData =
 // Its errors are replaced below, so it needs no language.
 const model = typeModel('');
 
+/** How errors name what writes the JSON: an island, or `JSON.stringify` in a template. */
+const WRITERS = {
+	island: { cannot: 'Islands cannot receive', needs: 'Data for an island needs' },
+	stringify: { cannot: 'JSON.stringify cannot write', needs: 'JSON.stringify needs data of' },
+};
+type Writer = keyof typeof WRITERS;
+
 /** What an expression makes public. Reports values that JSON cannot hold. */
-export function publicData(expressions: Expressions, node: ts.Expression): PublicData {
+export function publicData(
+	expressions: Expressions,
+	node: ts.Expression,
+	writer: Writer = 'island',
+): PublicData {
 	const { checker } = expressions;
-	if (ts.isParenthesizedExpression(node)) return publicData(expressions, node.expression);
+	const { cannot } = WRITERS[writer];
+	if (ts.isParenthesizedExpression(node)) return publicData(expressions, node.expression, writer);
 	if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node))
-		return expressions.fail(node, 'Islands cannot receive markup.');
+		return expressions.fail(node, `${cannot} markup.`);
 	if (ts.isObjectLiteralExpression(node))
 		return {
 			kind: 'object',
@@ -40,7 +52,7 @@ export function publicData(expressions: Expressions, node: ts.Expression): Publi
 				const type = checker.getTypeAtLocation(value);
 				return {
 					key: (property.name as ts.Identifier).text,
-					value: publicData(expressions, value),
+					value: publicData(expressions, value, writer),
 					omit: ts.members(type).some((t) => !!(t.flags & ts.TypeFlags.Undefined)),
 				};
 			}),
@@ -50,33 +62,37 @@ export function publicData(expressions: Expressions, node: ts.Expression): Publi
 	try {
 		rt = model.typeOf(checker, type, 'Island', { widen: true, location: node });
 	} catch {
-		return expressions.fail(
-			node,
-			`Islands cannot receive a value of type ${checker.typeToString(type)}.`,
-		);
+		return expressions.fail(node, `${cannot} a value of type ${checker.typeToString(type)}.`);
 	}
-	const problem = unsupported(rt);
+	const problem = unsupported(rt, writer);
 	if (problem) return expressions.fail(node, problem);
 	return { kind: 'value', node, rt };
 }
 
-function unsupported(rt: RT): string | undefined {
-	switch (rt.k) {
-		case 'json':
-			return 'Data for an island needs a declared type, not `any` or `unknown`.';
-		case 'fn':
-			return 'Islands cannot receive functions.';
-		case 'option':
-		case 'vec':
-		case 'map':
-			return unsupported(rt.of);
-		case 'struct':
-			return [...rt.fields.map((field) => field.rt), ...(rt.extra ? [rt.extra] : [])]
-				.map(unsupported)
-				.find(Boolean);
-		case 'union':
-			return rt.variants.map((variant) => unsupported(variant.rt)).find(Boolean);
-	}
+function unsupported(rt: RT, writer: Writer): string | undefined {
+	const { cannot, needs } = WRITERS[writer];
+	const visit = (rt: RT): string | undefined => {
+		switch (rt.k) {
+			case 'json':
+				return `${needs} a declared type, not \`any\` or \`unknown\`.`;
+			case 'fn':
+				return `${cannot} functions.`;
+			case 'map':
+				// The browser restores an island's, but JavaScript writes one as `{}`.
+				if (rt.key && writer === 'stringify') return `${cannot} a Map.`;
+				return visit(rt.of);
+			case 'option':
+			case 'vec':
+				return visit(rt.of);
+			case 'struct':
+				return [...rt.fields.map((field) => field.rt), ...(rt.extra ? [rt.extra] : [])]
+					.map(visit)
+					.find(Boolean);
+			case 'union':
+				return rt.variants.map((variant) => visit(variant.rt)).find(Boolean);
+		}
+	};
+	return visit(rt);
 }
 
 /**

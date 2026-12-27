@@ -120,6 +120,14 @@ export abstract class TypedExpressions<
 	protected abstract item(list: string, index: string): string;
 	/** The optional value of a dictionary's key. */
 	protected abstract entry(map: string, key: string): string;
+	/** A list of `body`, computed for each item of `list`. */
+	protected abstract mapped(
+		list: E,
+		item: string,
+		index: string | undefined,
+		body: string,
+		of: RT,
+	): string;
 	/** A value as the key of a dictionary. */
 	protected abstract key(code: string): string;
 	/** A declared property or an index-signature key of a struct, by a key known at request time. */
@@ -279,7 +287,25 @@ export abstract class TypedExpressions<
 			);
 		if (ts.isArrayLiteralExpression(n) && target.k === 'vec') return this.arrayLiteral(n, target);
 		if (ts.isObjectLiteralExpression(n) && structOf(target)) return this.objectLiteral(n, target);
+		if (target.k === 'vec') {
+			const map = this.mapCall(n);
+			if (map) return this.mapValue(map, target.of);
+		}
 		return this.coerce(this.typed(n), target);
+	}
+
+	/** Emit `list.map(…)` as a list of `of`. */
+	private mapValue(
+		{ list, item, index, body }: NonNullable<ReturnType<Expressions['mapCall']>>,
+		of: RT,
+	): string {
+		return this.mapped(
+			this.narrowed(this.typed(list)),
+			this.parameterName(item),
+			index && this.parameterName(index),
+			this.emitAs(body, of),
+			of,
+		);
 	}
 
 	/** Emit an argument of a Server method. */
@@ -356,21 +382,18 @@ export abstract class TypedExpressions<
 		return this.temporary(this.match(base, value, arms, rt, union, name), rt);
 	}
 
+	/** The types of the items that `map` callbacks take. */
+	private readonly items = new Map<ts.ParameterDeclaration, RT>();
 	/** The type of a template parameter, and whether it is an item of a list that `map` goes over. */
 	parameter(declaration: ts.ParameterDeclaration): { rt: RT; item: boolean } {
-		const arrow = declaration.parent;
-		const call = arrow.parent;
-		if (
-			ts.isArrowFunction(arrow) &&
-			ts.isCallExpression(call) &&
-			call.arguments[0] === arrow &&
-			ts.isPropertyAccessExpression(call.expression) &&
-			call.expression.name.text === 'map' &&
-			this.checker.isArrayType(this.checker.getTypeAtLocation(call.expression.expression))
-		) {
-			if (arrow.parameters[1] === declaration) return { rt: NUMBER, item: false };
-			const list = unwrap(this.typed(call.expression.expression).rt);
+		const known = this.items.get(declaration);
+		if (known) return { rt: known, item: true };
+		const map = this.mapCall(declaration.parent.parent);
+		if (map?.index === declaration) return { rt: NUMBER, item: false };
+		if (map?.item === declaration) {
+			const list = unwrap(this.typed(map.list).rt);
 			if (list.k !== 'vec') return this.fail(declaration, 'map requires an array.');
+			this.items.set(declaration, list.of);
 			return { rt: list.of, item: true };
 		}
 		const type = declaration.type
@@ -521,6 +544,14 @@ export abstract class TypedExpressions<
 					? list.elements.map((item) => this.typed(item).code)
 					: this.typed(list).code);
 			return this.temporary(this.slotString(name, args), STRING);
+		}
+		const json = this.jsonText(n);
+		if (json) return this.temporary(json, STRING);
+		const map = this.mapCall(n);
+		if (map) {
+			const rt = this.typeAt(n);
+			if (rt.k !== 'vec') return this.fail(n, 'Unsupported array literal.');
+			return this.temporary(this.mapValue(map, rt.of), rt);
 		}
 		const method = this.serverMethod(n);
 		if (method) {

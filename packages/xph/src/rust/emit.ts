@@ -80,7 +80,8 @@ export function emitRust(
 			flush();
 			const inner = body;
 			({ body, markup, indent } = saved);
-			return `({ let mut out = ::xph::Out::new();\n${inner}out.into_string() })`;
+			// Slots and components take `out` as the reference that it is elsewhere.
+			return `({ let mut __xph_out = ::xph::Out::new(); let out = &mut __xph_out;\n${inner}__xph_out.into_string() })`;
 		});
 
 	const { html: staticAttributes, kinds: attributeKinds } = serializeAttributes(
@@ -184,19 +185,18 @@ export function emitRust(
 		} else raw('<' + n.name);
 		const element = tag ? `&${tag}` : rustString(n.name);
 		const dynamic = mergedAttributes(n.attributes, staticValues);
-		if (dynamic) {
-			raw(dynamic.slot);
+		if (dynamic) raw(dynamic.slot);
+		for (const a of dynamic ? [] : n.attributes) {
+			if (staticAttributes.has(a)) raw(staticAttributes.get(a)!);
+			else if (!attributeKinds.has(a))
+				line(`out.attribute(${rustString(a.name!)}, ${element}, &(${code(a.code)}))?;`);
+			else
+				line(
+					`out.attr(${rustString(a.name!)}, ${attributeKinds.get(a)}, ${element}, &(${code(a.code)}))?;`,
+				);
+		}
+		if (dynamic)
 			line(`out.attributes(&${code(lowering.attributeProps(dynamic.merged))}, ${element})?;`);
-		} else
-			for (const a of n.attributes) {
-				if (staticAttributes.has(a)) raw(staticAttributes.get(a)!);
-				else if (tag || !attributeKinds.has(a))
-					line(`out.attribute(${rustString(a.name!)}, ${element}, &(${code(a.code)}))?;`);
-				else
-					line(
-						`out.attr(${rustString(a.name!)}, ${attributeKinds.get(a)}, ${element}, &(${code(a.code)}))?;`,
-					);
-			}
 		raw('>');
 		if (n.html) line(`out.html(&(${code(n.html)}));`);
 		else emit(n.children);

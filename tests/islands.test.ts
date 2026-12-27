@@ -145,8 +145,8 @@ document.body.append(islands[0]);
 await new Promise((r) => setTimeout(r, 20));
 log.push(islands[0].textContent);
 for (const island of islands) island.remove();
-await until(() => islands.every((island) => !island.textContent));
-log.push(islands.map((island) => island.textContent));
+await until(() => islands.every((island) => !island.hasAttribute('mounted')));
+log.push(islands.map((island) => island.textContent.trim()));
 console.log(JSON.stringify(log));
 process.exit();`,
 		);
@@ -157,7 +157,8 @@ process.exit();`,
 			['8', '8', '8s', 'plain', '8'],
 			// Moving it kept its state.
 			'8',
-			['', '', '', '', ''],
+			// Page caches, such as Turbo's, keep what the server sent.
+			['Loading', '', '', '', ''],
 		]);
 	}, 60_000);
 

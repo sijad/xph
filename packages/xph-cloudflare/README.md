@@ -34,13 +34,12 @@ These follow Astro:
   alphabetically.
 - A trailing slash is optional. Paths that end in more than one slash redirect to one.
 - Paths are decoded before they are matched, so `/blog/caf%C3%A9` gives `slug` `café`. An
-  encoded `/` stays encoded, as `%2F`. Malformed encoding gets a 400.
+  encoded `/` stays encoded, as `%2F`.
 - `404.xph` answers unmatched paths and `500.xph` answers failed pages, with those statuses.
   Without them, the response is plain text.
 - Pages answer `GET` and `HEAD`. Other methods get a 405.
 
-One difference: two files that serve the same URL, such as `about.xph` and
-`about/index.xph`, fail the build. Astro only warns.
+Two files that serve the same URL, such as `about.xph` and `about/index.xph`, fail the build.
 
 Prerendering is not supported.
 
@@ -60,8 +59,8 @@ export interface Props {
 
 A rest parameter is `undefined` when it matches no segments, so declare it optional:
 `path?: string`. The build fails when a page needs a prop that its URL doesn't provide.
-`500.xph` can declare `error?: string`: the message names only the component that failed, as
-in xph's own render errors. The details go to the Worker's log.
+`500.xph` can declare `error?: string`: the message names only the component that failed.
+The details go to the Worker's log.
 
 ## Server blocks
 

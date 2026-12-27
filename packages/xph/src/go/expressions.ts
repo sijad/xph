@@ -177,6 +177,22 @@ export class GoExpressions extends TypedExpressions<TypedValue, GoTypes> {
 	protected entry(map: string, key: string) {
 		return `xph.Get(${map}, ${key})`;
 	}
+	protected mapped(
+		list: TypedValue,
+		item: string,
+		index: string | undefined,
+		body: string,
+		of: RT,
+	) {
+		const [items, result, i] = [this.temp('items'), this.temp('list'), this.temp('i')];
+		const head = index
+			? `for ${i}, ${item} := range ${items} { _ = ${item}; ${index} := float64(${i}); _ = ${index}; `
+			: `for _, ${item} := range ${items} { _ = ${item}; `;
+		return this.iife(
+			{ k: 'vec', of },
+			`${items} := ${list.code}; ${result} := make([]${this.types.code(of)}, 0, len(${items})); ${head}${result} = append(${result}, ${body}) }; return ${result}`,
+		);
+	}
 	protected key(code: string) {
 		return `xph.Key(${code})`;
 	}

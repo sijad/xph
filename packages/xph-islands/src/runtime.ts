@@ -109,10 +109,12 @@ class XphIsland extends HTMLElement {
 	static known = new Map<string, IslandModules>();
 	/** Islands on the page whose script has not run yet. */
 	static waiting = new Set<XphIsland>();
+	static observedAttributes = ['mounted'];
 
 	/** In development, after a rebuild: update the component if its code changed. */
 	refresh?: () => void;
-	/** Kept for when it mounts again, as mounting replaces what the server sent. */
+	/** What the server sent, which mounting replaces, and the slots in it. */
+	private html?: string;
 	private slots?: Record<string, string>;
 	/** Set while the island is on the page; stops waiting, loading or running. */
 	private stop?: () => void;
@@ -126,9 +128,33 @@ class XphIsland extends HTMLElement {
 		queueMicrotask(() => {
 			if (this.isConnected) return;
 			XphIsland.waiting.delete(this);
-			this.stop?.();
-			this.stop = this.refresh = undefined;
+			this.reset();
 		});
+	}
+
+	/**
+	 * The server's HTML has no `mounted`, so it goes when a library such as Turbo, htmx or Livewire
+	 * morphs the page into new HTML. They change attributes before children, so the framework can
+	 * still remove its own elements. Mount again with what the server sent this time.
+	 */
+	attributeChangedCallback(_name: string, _old: string | null, value: string | null) {
+		if (value !== null || !this.stop) return;
+		// Leave the island empty: Alpine and Livewire do not update what is in a `<template>`.
+		this.html = '';
+		this.reset();
+		queueMicrotask(() => {
+			if (this.isConnected && !this.stop) this.start();
+		});
+	}
+
+	/** Stop the island, and put back what the server sent, which page caches such as Turbo's copy. */
+	private reset() {
+		const { stop, html } = this;
+		this.stop = this.refresh = this.slots = this.html = undefined;
+		stop?.();
+		if (html === undefined) return;
+		this.innerHTML = html;
+		this.removeAttribute('mounted');
 	}
 
 	start() {
@@ -165,7 +191,9 @@ class XphIsland extends HTMLElement {
 				unmount?.();
 				unmount = undefined;
 				this.style.display = 'contents';
+				this.html ??= this.innerHTML;
 				this.slots ??= slotsOf(this);
+				this.setAttribute('mounted', '');
 				unmount = await mount(this, component, propsOf(this), this.slots);
 				if (stopped) unmount();
 			} catch (error) {

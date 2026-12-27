@@ -8,12 +8,30 @@ importers:
 
   .:
     devDependencies:
+      '@alpinejs/morph':
+        specifier: ^3.17.6
+        version: 3.17.6
+      '@hotwired/stimulus':
+        specifier: ^3.2.2
+        version: 3.2.2
+      '@hotwired/turbo':
+        specifier: ^8.0.23
+        version: 8.0.23
       '@inertiajs/react':
         specifier: ^3.12.0
         version: 3.12.0(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@kitajs/html':
         specifier: ^5.0.3
         version: 5.0.3
+      '@types/alpinejs':
+        specifier: ^3.17.0
+        version: 3.17.0
+      '@types/alpinejs__morph':
+        specifier: ^3.13.5
+        version: 3.13.5
+      '@types/hotwired__turbo':
+        specifier: ^8.0.17
+        version: 8.0.17
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
@@ -26,6 +44,9 @@ importers:
       '@vscode/vsce':
         specifier: ^4.1.1
         version: 4.1.1(supports-color@11.0.0)
+      alpinejs:
+        specifier: ^3.17.6
+        version: 3.17.6
       entities:
         specifier: ^9.0.0
         version: 9.0.0
@@ -35,6 +56,12 @@ importers:
       happy-dom:
         specifier: ^20.0.0
         version: 20.14.6
+      htmx.org:
+        specifier: ^2.0.11
+        version: 2.0.11
+      htmx4:
+        specifier: npm:htmx.org@^4.0.2
+        version: htmx.org@4.0.2
       lenis:
         specifier: 1.3.32
         version: 1.3.32(react@19.3.1)(vue@3.5.48(typescript@7.1.2))
@@ -86,6 +113,9 @@ importers:
       typescript:
         specifier: ^7.1.2
         version: 7.1.2
+      unpoly:
+        specifier: ^3.15.0
+        version: 3.15.0
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.12)(happy-dom@20.14.6)(vite@8.3.5(@types/node@26.6.12)(jiti@2.7.0)(sass-embedded@2.3.0)(sass@2.3.0))
@@ -383,6 +413,9 @@ packages:
     resolution: {integrity: sha512-U4+70Pc5ZS9osnCBCE5Jha/ciHM+Yp+CNMNC/7HvYbNRk1Ldd+f7qO65W5qfhu/TCv+/ozljlXXe9Nj8419DMA==}
     engines: {node: '>=10'}
 
+  '@alpinejs/morph@3.17.6':
+    resolution: {integrity: sha512-pFqxLiPTWSjrMtCZI2ZetfYsx/fqopgCxzOpuV1PB9ZCK0ZInQaelgNDkJHY9qF79v49AiTvxiIMeVhSlXSGsw==}
+
   '@astrojs/compiler-binding-android-arm64@0.5.3':
     resolution: {integrity: sha512-ThyoCqtrdp6UwmMvScluDll4vvj4kXwUPKHYozLbXJKPH5zrJ8sr5xQJVOk0YvgBrCvGBA/lPVVLyEp1aLuBYg==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -616,6 +649,13 @@ packages:
 
   '@emnapi/wasi-threads@2.2.0':
     resolution: {integrity: sha512-JP7OYH38Q7+pyTAe14raZHLQIK7BDKbdwji+Xi3pcd/6QkJYQH3SX4wu6EplGrGJWRepoNzedfm0G3B9Z4e9Rw==}
+
+  '@hotwired/stimulus@3.2.2':
+    resolution: {integrity: sha512-eGeIqNOQpXoPAIP7tC1+1Yc1yl1xnwYqg+3mzqxyrbE5pg5YFBZcA6YoTiByJB6DKAEsiWtl6tjTJS4IYtbB7A==}
+
+  '@hotwired/turbo@8.0.23':
+    resolution: {integrity: sha512-GZ7cijxEZ6Ig71u7rD6LHaRv/wcE/hNsc+nEfiWOkLNqUgLOwo5MNGWOy5ZV9ZUDSiQx1no7YxjTNnT4O6//cQ==}
+    engines: {node: '>= 18'}
 
   '@inertiajs/core@3.12.0':
     resolution: {integrity: sha512-lYJ/6LBHZaLfkUfClIlu01uYtBvaJcwopypMTiqTndlO29nK2WhCW4CaFPlpA2CsXz7xm0ZqwSAVdQC2v7fJYw==}
@@ -1580,6 +1620,12 @@ packages:
   '@tybys/wasm-util@0.10.5':
     resolution: {integrity: sha512-dOGOPxlaNV+G046mZzN+9C0dAcQZeSKcXiVaM0TYy/LM4ttTmgSBDxYfovcYI8Em3+eAbiAYpvWLOv8+ZVRJKA==}
 
+  '@types/alpinejs@3.17.0':
+    resolution: {integrity: sha512-sVgCM7bI/tUiHZVpDTsx/UBhcck3WSed21CeraITFDL16nGJI/wCVEGCYu7QWtI9+/D2Ripx9wGXoSzQSDog6A==}
+
+  '@types/alpinejs__morph@3.13.5':
+    resolution: {integrity: sha512-rD4u5dAWgdt26U8DVBq+2CP51gD8MV0S5PQ4mm4QcccK91z7PWUAS1/u67Py6HfeyjGxiwc7lJQg590DMKgVXA==}
+
   '@types/chai@5.2.3':
     resolution: {integrity: sha512-Mw558oeA9fFbv65/y4mHtXDs9bPnFMZAL/jxdPFUpOHHIXX91mcgEHbS5Lahr+pwZFR8A7GQleRWeI6cGFC2UA==}
 
@@ -1591,6 +1637,9 @@ packages:
 
   '@types/hast@3.0.5':
     resolution: {integrity: sha512-rp/ezSWaD1m44dPKICGhiskI13nVr7qTloFwDa/IYkhhf5nzwP+zIQcIJh3WIFSBOy/H1PzB40jPjMDksN4F+g==}
+
+  '@types/hotwired__turbo@8.0.17':
+    resolution: {integrity: sha512-eUoxYU1EH6QJOVib9zAVcc8jxJ3P++E3ZyP5NldWW9D/D4PdGLzkb5xZdItIzDaILAxXOKgNHmq1yDs41T/NbA==}
 
   '@types/mdast@4.0.4':
     resolution: {integrity: sha512-kGaNbPh1k7AFzgpud/gMdvIm5xuECykRR+JnWKQno9TAXVa6WIVCGTPvYGekIDL4uwCZQSYbUxNBSb1aUo79oA==}
@@ -1862,6 +1911,9 @@ packages:
 
   ajv@8.20.0:
     resolution: {integrity: sha512-Thbli+OlOj+iMPYFBVBfJ3OmCAnaSyNn4M1vz9T6Gka5Jt9ba/HIR56joy65tY6kx/FCF5VXNB819Y7/GUrBGA==}
+
+  alpinejs@3.17.6:
+    resolution: {integrity: sha512-cUjW/G/rjIUy9o/XKnwHFOeQ3+k00p4gs+coaKMxA68Zhs3ZNpMsjTANA0ibsY3hP+9ZnvGVumQzsO1SUQeTRA==}
 
   ansi-regex@6.6.0:
     resolution: {integrity: sha512-XZ5apbzreCbXSKwPjJstu8R0zOi247w3XYwWxtwBXgpZrCyc1Ka7p9/xY0A9/diMewmHbEKz+FIraWaEWjlN5g==}
@@ -2162,6 +2214,13 @@ packages:
 
   html-void-elements@3.0.0:
     resolution: {integrity: sha512-bEqo66MRXsUGxWHV5IP0PUiAWwoEjba4VCzg0LjFJBpchPaTfyfCKTG6bc5F8ucKec3q5y6qOdGyYTSBEvhCrg==}
+
+  htmx.org@2.0.11:
+    resolution: {integrity: sha512-Thx/WtpeOQqSrqBCw/A1cwGJGg4UrVa3+sW0GmrM3p4gJgO89ecH4qtbnyzDDWFvBTqjnIMCgELTNt636dtamA==}
+
+  htmx.org@4.0.2:
+    resolution: {integrity: sha512-rt+yUQwgQXLhpMZQZmT97vP9wiThqfTyxsPy60WntlQHKyS0o4uBCbcdNWOTh6n5LCCPuI8WYSQedP1K7xaQlQ==}
+    hasBin: true
 
   http-proxy-agent@7.0.2:
     resolution: {integrity: sha512-T1gkAiYYDWYx3V5Bmyu7HcfcvL7mUrTWiM6yOfa3PIphViJ/gFPbvidQ+veqSOHci/PxBcDabeUNCzpOODJZig==}
@@ -2960,6 +3019,9 @@ packages:
   unist-util-visit@5.2.0:
     resolution: {integrity: sha512-fpsYs/VVoZxfGY9/j3FQpZmN8wdLJaV1Pt38AaJNZu9uKIHcFU3halCdBveEq1HGKO1OEfJY65w1zvoFV1b3qQ==}
 
+  unpoly@3.15.0:
+    resolution: {integrity: sha512-tquOPxRRqE3dPSQ2XuqS/wFZUUzBlaly6oo07bL1qEG1T5am2Lfbz+MtwxHHV8z4k8M2tlnqsvrwjJ3g0gaB6A==}
+
   url-join@4.0.1:
     resolution: {integrity: sha512-jk1+QP6ZJqyOiuEI9AEWQfju/nB2Pw466kbA0LEZljHwKeMgd9WrAEgEGxjPDD2+TNbbb37rTyhEfrCXfuKXnA==}
 
@@ -3163,6 +3225,8 @@ packages:
 snapshots:
 
   '@alloc/quick-lru@5.3.0': {}
+
+  '@alpinejs/morph@3.17.6': {}
 
   '@astrojs/compiler-binding-android-arm64@0.5.3':
     optional: true
@@ -3411,6 +3475,10 @@ snapshots:
     dependencies:
       tslib: 2.9.1
     optional: true
+
+  '@hotwired/stimulus@3.2.2': {}
+
+  '@hotwired/turbo@8.0.23': {}
 
   '@inertiajs/core@3.12.0':
     dependencies:
@@ -4012,6 +4080,12 @@ snapshots:
       tslib: 2.9.1
     optional: true
 
+  '@types/alpinejs@3.17.0': {}
+
+  '@types/alpinejs__morph@3.13.5':
+    dependencies:
+      '@types/alpinejs': 3.17.0
+
   '@types/chai@5.2.3':
     dependencies:
       '@types/deep-eql': 4.0.2
@@ -4024,6 +4098,8 @@ snapshots:
   '@types/hast@3.0.5':
     dependencies:
       '@types/unist': 3.0.3
+
+  '@types/hotwired__turbo@8.0.17': {}
 
   '@types/mdast@4.0.4':
     dependencies:
@@ -4275,6 +4351,10 @@ snapshots:
       fast-uri: 3.1.9
       json-schema-traverse: 1.0.0
       require-from-string: 2.0.2
+
+  alpinejs@3.17.6:
+    dependencies:
+      '@vue/reactivity': 3.5.48
 
   ansi-regex@6.6.0: {}
 
@@ -4537,6 +4617,10 @@ snapshots:
       lru-cache: 6.0.0
 
   html-void-elements@3.0.0: {}
+
+  htmx.org@2.0.11: {}
+
+  htmx.org@4.0.2: {}
 
   http-proxy-agent@7.0.2(supports-color@11.0.0):
     dependencies:
@@ -5345,6 +5429,8 @@ snapshots:
       '@types/unist': 3.0.3
       unist-util-is: 6.0.1
       unist-util-visit-parents: 6.1.0
+
+  unpoly@3.15.0: {}
 
   url-join@4.0.1: {}
 

@@ -460,7 +460,13 @@ return ['text' => implode(' ', [$iso($props['on']), $props['none'] ?? 'none', $p
 			...Object.fromEntries(Object.entries(islandFiles).map(([k, v]) => [`src/${k}`, v])),
 			'src/logo.svg': svg,
 		});
-		const config = { target: 'php' as const, root, srcDir: 'src', outDir: 'dist', renderers };
+		const config = {
+			target: 'php' as const,
+			root,
+			srcDir: 'src',
+			outDir: 'dist',
+			renderers,
+		};
 		await build(config);
 		const script = `require 'dist/xph.php'; $out = []; foreach (json_decode(stream_get_contents(STDIN), true) as [$id, $props]) { try { $out[] = \\Xph\\render($id, $props); } catch (\\Throwable $e) { $out[] = null; } } echo json_encode($out);`;
 		const php: (string | null)[] = JSON.parse(

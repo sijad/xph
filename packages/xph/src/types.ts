@@ -237,7 +237,12 @@ export type IR =
 	| {
 			kind: 'element';
 			name: string;
-			attributes: { name?: string; code: string; start?: number; end?: number }[];
+			attributes: {
+				name?: string;
+				code: string;
+				start?: number;
+				end?: number;
+			}[];
 			children: IR[];
 			start: number;
 			end: number;

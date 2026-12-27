@@ -342,10 +342,12 @@ export function typeModel(language: string): TypeModel {
 			if (extra && !properties.length) return { k: 'map', of: extra };
 			const types = checker.getTypesOfSymbols(properties);
 			checker.load(types);
-			const fields: Field[] = properties.map((property, i) => {
+			const fields: Field[] = properties.flatMap((property, i) => {
 				const optional = !!(property.flags & ts.SymbolFlags.Optional);
 				let value = types[i];
 				if (optional) value = checker.getNonNullableType(value);
+				// TypeScript adds `b?: undefined` to `{ a: 1 }` in a list that also has `{ b: 2 }`.
+				if (optional && value.flags & ts.TypeFlags.Never) return [];
 				// Declared fields keep literal types so they become enums.
 				return {
 					json: property.name,

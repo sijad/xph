@@ -48,6 +48,9 @@ function classList(value: unknown): string {
 		.join(' ');
 }
 
+/** `class={false}` is text, as other attributes are, but `class:list={[false]}` adds nothing. */
+const classText = (value: unknown) => (typeof value === 'boolean' ? String(value) : value);
+
 const isObject = (value: unknown): value is Data =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -118,7 +121,7 @@ function bestFit<T extends [unknown, Shape]>(variants: T[], value: unknown): T |
 
 /** The part of a value that its shape declares: nothing else may reach the browser. */
 function pick(shape: Shape, value: unknown): unknown {
-	const mismatch = () => new Error('Data for an island does not match its type');
+	const mismatch = () => new Error('JSON data does not match its type');
 	if (value == null) return null;
 	// Data from JSON, as in `xph render`, has the date's text.
 	if (shape === 'd' && value instanceof Date) return value.toISOString();
@@ -208,7 +211,7 @@ export const helpers = {
 	},
 	classProps(props: Data, scope?: string): Data {
 		const { 'class:list': list, ...rest } = props;
-		return { ...rest, class: classList([props.class, list, scope]) || null };
+		return { ...rest, class: classList([classText(props.class), list, scope]) || null };
 	},
 	attributes(props: Data, tag: string): string {
 		return Object.entries(props)

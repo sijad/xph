@@ -44,6 +44,80 @@ const Tag = 'section';
 <a draggable={!props.on} contenteditable={true} download={!props.on}>2</a>
 <a download={props.text} draggable="true">3</a><a download={true} draggable={false}>4</a>
 `,
+	'List.xph': `
+---
+export interface Props { items: { id: number; kind: 'a' | 'b'; note?: string }[]; names?: string[]; icons?: string[] }
+---
+<ol class:list={props.items.map((item) => item.kind)}>{props.items.map((item) => <li data-note={item.note}>{item.id}{item.kind}</li>)}{(props.names ?? []).map((name) => <b>{name}</b>)}{(props.icons ?? []).map((icon) => <i set:html={icon} />)}</ol>`,
+	'Name.xph': `
+---
+export interface Props { name: string }
+---
+<em>{props.name}</em>`,
+	'Maps.xph': `
+---
+import List from './List.xph';
+import Name from './Name.xph';
+export interface Props { on: boolean; text: string; list: { id: number; name: string; note?: string; tags: string[]; kind: 'a' | 'b' }[]; maybe?: string[] }
+const TAGS = ['x', 'y'];
+---
+<p a={JSON.stringify({ ids: props.list.map((i) => i.id), objects: props.list.map((i, n) => ({ n: n + 1, label: i.name + '!', note: i.note, on: props.on, tags: i.tags.map((t, m) => \`\${n}-\${m}-\${t}-\${i.name}\`) })) })} />
+<p b={JSON.stringify(props.list.map((i) => i))} c={JSON.stringify(TAGS.map((t) => t + props.text))} d={JSON.stringify((props.maybe ?? []).map((t) => t))} e={JSON.stringify(props.maybe && props.maybe.map((t) => t))} />
+<p f={JSON.stringify(props.list.map((i) => i.note ?? null))} g={JSON.stringify(props.list.map((i) => (i.kind === 'a' ? 'first' : 'other')))} h={JSON.stringify(props.list.map((i) => i.id > 1 ? { k: 'a', v: i.id } : { k: 'b', w: i.name }))} />
+<List items={[]} icons={props.list.map((i) => <u><Name name={i.name} /></u>)} />
+<b>{props.list.map((i) => i.tags.map((t) => t + '?')).length}{props.list.map((i) => i.name)[0] ?? 'none'}</b>
+<ul class:list={['l', props.list.map((i) => i.kind)]}>{props.list.map((i) => ({ up: i.name, ids: [i.id, 2] })).map((o, x) => <li>{x}{o.up}{o.ids.map((d) => d * 2).map((d) => <i>{d}</i>)}</li>)}</ul>
+<List items={props.list.map((i, n) => ({ id: n, kind: i.kind, note: i.note }))} names={props.list.map((i) => i.name)} icons={props.list.map((i) => <u>{i.name}<slot /></u>)} />
+<List items={props.on ? props.list.map((i) => ({ id: i.id, kind: 'a' })) : []} />
+`,
+	'Json.xph': `
+---
+export interface Props { on: boolean; text: string; none?: string; n: number; user: { name: string; age?: number }; list: { id: number; tags: string[] }[]; map: Record<string, number>; at: Date; kind: { k: 'a'; x: number } | { k: 'b'; y: string } }
+const start = { open: false, tags: ['a', '<b>'], n: 1.5, none: null };
+---
+<div x-data={JSON.stringify({ open: false, nested: { a: [1, 'é'] } })} x-b={JSON.stringify(start)} x-c={JSON.stringify('</p>')}></div>
+<div x-data={JSON.stringify({ open: props.on, user: props.user, none: props.none, list: props.list, start })}></div>
+<div x-data={\`tabs(\${JSON.stringify(props.list)}, \${JSON.stringify(props.text)})\`} class:list={['a']}></div>
+<p hx-vals={props.on ? JSON.stringify(props.map) : undefined} data-n={JSON.stringify(props.n / 3)} data-none={JSON.stringify(props.none)}>{JSON.stringify(props.kind)}</p>
+<ul>{props.list.map((item) => <li x-data={JSON.stringify({ item })}>{JSON.stringify(item.tags)}</li>)}</ul>
+<p x-b={JSON.stringify({ "any-key": props.text, otherKey: 11, sum: props.n + 1, list: [1, 'x', { deep: props.on ? 1 : null }], t: \`hi \${props.user.name}\` })} />
+<i>{JSON.stringify({ at: props.at })}{JSON.stringify([props.n, 2])}</i>
+`,
+	'Booleans.xph': `
+---
+export interface Props { v: string | number | boolean; rest: { src: string | number | boolean; title: string | number | boolean; to: string | number | boolean; hidden: string | number | boolean; popover: string | number | boolean; DISABLED: string | number | boolean } }
+const Tag = 'section';
+const Custom = 'x-tag';
+---
+<p title={props.v} class={props.v} href={props.v} srcset={props.v} hx-boost={props.v} aria-hidden={props.v} draggable={props.v} value={props.v} hidden={props.v} download={props.v} popover={props.v} disabled={props.v} scoped={props.v} multiple={props.v}></p>
+<x-tag title={props.v} class={props.v} href={props.v} srcset={props.v} hx-boost={props.v} aria-hidden={props.v} draggable={props.v} value={props.v} hidden={props.v} download={props.v} popover={props.v} disabled={props.v} scoped={props.v} multiple={props.v}></x-tag>
+<Tag title={props.v} class={props.v} href={props.v} srcset={props.v} hx-boost={props.v} aria-hidden={props.v} draggable={props.v} value={props.v} hidden={props.v} download={props.v} popover={props.v} disabled={props.v} scoped={props.v} multiple={props.v}></Tag>
+<Custom title={props.v} class={props.v} href={props.v} srcset={props.v} hx-boost={props.v} aria-hidden={props.v} draggable={props.v} value={props.v} hidden={props.v} download={props.v} popover={props.v} disabled={props.v} scoped={props.v} multiple={props.v}></Custom>
+<p {...props.rest}></p>
+<x-tag {...props.rest}></x-tag>
+<Tag {...props.rest}></Tag>
+<Custom {...props.rest}></Custom>
+<p class={props.v} class:list={[props.v, 'a']}></p>
+<p title={false} hidden={true} disabled={0} download={false} popover={true} value={true}></p>
+<x-tag title={false} hidden={true} disabled={false} download={false} popover={false}></x-tag>
+<input disabled required="" checked="checked" hidden="until-found" />
+<x-tag disabled required="" popover></x-tag>
+<Tag hidden inert=""></Tag>
+`,
+	'Libraries.xph': `
+---
+export interface Props { on: boolean; text: string; none?: string; spread: { title: string; 'hx-get': string; 'hx-push-url': boolean } }
+const Tag = 'section';
+---
+<div hx-boost={props.on} hx-get={props.text} hx-target={props.none} hx-on::after-request="go()" hx-status:4xx="none" hx-push-url={false}>h</div>
+<a href="/" hx-boost={props.on} class:list={['a', { b: props.on }]} up-follow={props.on}>c</a>
+<a {...props.spread} hx-boost={props.on} hx-get="last">s</a>
+<Tag hx-boost={props.on} draggable={props.on} title={props.text} hidden={props.on}>t</Tag>
+<Tag hx-boost={props.on} class:list={[{ b: props.on }]}>t</Tag>
+<div wire:poll.15s={props.on} wire:show={props.on} wire:ignore={!props.on} wire:navigate.hover wire:model.live.debounce.500ms={props.text}>w</div>
+{props.on && <button wire:click.prevent={props.text} data-on:click__debounce.500ms="@post('/x')" data-turbo={props.on} hx-status:4xx="{" data-action="click->a#b">b</button>}
+<turbo-stream action="append" target="list"><template><p>{props.text}</p></template></turbo-stream>
+`,
 	'Numbers.xph': `---
 export interface Props { n: number }
 ---
@@ -511,6 +585,45 @@ export const cases: [string, Record<string, unknown>][] = [
 			items: ['a', 'b'],
 			text: `go("<&'")`,
 			spread: { '@focus': 'q', 'x-on:blur.once': 'r', draggable: !on, download: on },
+		},
+	]),
+	...[false, true, 0, 1, '', 'x'].map((v): [string, Record<string, unknown>] => [
+		'Booleans',
+		{ v, rest: { src: v, title: v, to: v, hidden: v, popover: v, DISABLED: v } },
+	]),
+	...[true, false].map((on): [string, Record<string, unknown>] => [
+		'Libraries',
+		{
+			on,
+			text: `go("<&'")`,
+			spread: { title: 'T', 'hx-get': 'first', 'hx-push-url': on },
+		},
+	]),
+	...[true, false].map((on): [string, Record<string, unknown>] => [
+		'Json',
+		{
+			on,
+			text: `"<&'/\u2028😀\n`,
+			n: on ? 1 : 1e21,
+			user: on ? { name: 'A', age: 3 } : { name: '' },
+			list: on ? [{ id: 1, tags: ['x', '"y"'] }] : [],
+			map: on ? { b: 2, a: 1 } : {},
+			at: '2024-01-02T03:04:05.006Z',
+			kind: on ? { k: 'a', x: 1 } : { k: 'b', y: 'z' },
+		},
+	]),
+	...[true, false].map((on): [string, Record<string, unknown>] => [
+		'Maps',
+		{
+			on,
+			text: '"<&',
+			list: on
+				? [
+						{ id: 1, name: 'A<', tags: ['p', 'q'], kind: 'a', note: 'n' },
+						{ id: 2, name: 'B', tags: [], kind: 'b' },
+					]
+				: [],
+			...(on ? { maybe: ['m'] } : {}),
 		},
 	]),
 	['Parity', { extra: { a: 'A', b: 'B' }, zero: 0, big: 1e21 }],

@@ -17,6 +17,9 @@ const inline = (text) =>
 // Shorter sidebar labels for long group titles.
 const navTitles = { 'differences-from-astro': 'vs. Astro' };
 
+// Topics that only the Markdown reference shows.
+const hidden = new Set(['alpine-hotwire-and-livewire']);
+
 export function renderReference(markdown) {
 	const groups = [];
 	let group;
@@ -71,6 +74,7 @@ export function renderReference(markdown) {
 	}
 	if (!groups.length || groups.some((item) => !item.articles.length))
 		throw new Error('Empty reference group.');
+	for (const item of groups) item.articles = item.articles.filter((topic) => !hidden.has(topic.id));
 	const t = '\t';
 	return `${t.repeat(5)}<nav class="syntax-topics" aria-label="Syntax sections">\n${groups.map((item) => `${t.repeat(6)}<a href="#${item.id}">${navTitles[item.id] ?? item.title}</a>`).join('\n')}\n${t.repeat(5)}</nav>\n${groups
 		.map(

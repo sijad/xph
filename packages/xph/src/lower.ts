@@ -221,6 +221,7 @@ export abstract class Lowering {
 		protected server: { masked: string; blocks: ServerBlock[] },
 	) {
 		expressions.jsxValue = (node) => this.markupValue(node);
+		expressions.publicJSON = (data) => this.publicJSON(data);
 	}
 
 	protected componentId(name: string) {
@@ -488,8 +489,10 @@ export abstract class Lowering {
 			const code =
 				a.kind === 'static'
 					? this.constantCode(
-							// As written: an attribute without a value has an empty one.
-							a.value === true && !component && !isBooleanAttribute(a.name) ? '' : a.value,
+							// As written, `disabled` and `disabled=""` are both true, and other names have an empty value.
+							component || (a.value !== true && a.value !== '')
+								? a.value
+								: isBooleanAttribute(a.name, n.name) || '',
 						)
 					: this.attributeCode(a.name, a.expression, component, n.name);
 			if (a.name === 'set:html' || a.name === 'set:text') {
@@ -892,7 +895,6 @@ export abstract class Lowering {
 
 	protected expressionIR(n: ts.Expression): IR[] {
 		const { expressions } = this;
-		const { checker } = expressions;
 		const r = expressions.range(n);
 		if (ts.isParenthesizedExpression(n)) return this.expressionIR(n.expression);
 		if (ts.isJsxFragment(n)) return n.children.flatMap((c) => this.jsxChild(c));
@@ -928,42 +930,18 @@ export abstract class Lowering {
 				{ kind: 'branch', test, yes: and ? right : left, no: and ? left : right, ...r },
 			];
 		}
-		if (
-			ts.isCallExpression(n) &&
-			ts.isPropertyAccessExpression(n.expression) &&
-			n.expression.name.text === 'map' &&
-			checker.isArrayType(checker.getTypeAtLocation(n.expression.expression))
-		) {
-			const callback = n.arguments[0];
-			const body = callback && ts.isArrowFunction(callback) && arrowResult(callback);
-			if (
-				n.arguments.length !== 1 ||
-				!callback ||
-				!ts.isArrowFunction(callback) ||
-				!body ||
-				callback.parameters.length < 1 ||
-				callback.parameters.length > 2 ||
-				callback.parameters.some(
-					(p) => !ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken,
-				)
-			)
-				return expressions.fail(
-					n,
-					'map requires an arrow callback that only returns a value, with one or two identifier parameters.',
-				);
+		const map = expressions.mapCall(n);
+		if (map)
 			return [
 				{
 					kind: 'loop',
-					value: expressions.emit(n.expression.expression),
-					item: expressions.parameterName(callback.parameters[0]),
-					index: callback.parameters[1]
-						? expressions.parameterName(callback.parameters[1])
-						: undefined,
-					children: this.expressionIR(body),
+					value: expressions.emit(map.list),
+					item: expressions.parameterName(map.item),
+					index: map.index && expressions.parameterName(map.index),
+					children: this.expressionIR(map.body),
 					...r,
 				},
 			];
-		}
 		if (
 			n.kind === ts.SyntaxKind.NullKeyword ||
 			n.kind === ts.SyntaxKind.FalseKeyword ||
