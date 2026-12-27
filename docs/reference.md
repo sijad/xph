@@ -426,9 +426,6 @@ Import components of npm packages by path, or by name from an index file, which 
 own. It exports them with `export { default as Button } from './Button.xph';`. Packages publish
 their `.xph` files without a build.
 
-For index files, add `"xph/client"` to `types` in `tsconfig.json`, so that TypeScript accepts `.xph`
-imports. `xph check` reports those whose file is missing.
-
 ```astro
 ---
 import Card from 'ui/Card.xph';
@@ -440,6 +437,8 @@ import * as UI from 'ui';
 <Button />
 <UI.Button />
 ```
+
+If TypeScript rejects the imports in an index file, add `"xph/client"` to `types` in `tsconfig.json`.
 
 ### Recursive components
 
