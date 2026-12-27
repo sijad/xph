@@ -30,7 +30,7 @@ local function config_saved(path, name, treesitter)
   for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_loaded(bufnr)
       and vim.bo[bufnr].filetype == 'xph'
-      and vim.fs.root(bufnr, 'xph.config.ts') == root
+      and (vim.fs.root(bufnr, 'xph.config.ts') or vim.b[bufnr].xph_root) == root
       and vim.b[bufnr].xph_target ~= current then
       vim.b[bufnr].xph_target = current
       if treesitter then
@@ -55,11 +55,18 @@ function M.setup(opts)
   lsp_opts.rust = nil
   lsp_opts.go = nil
   local group = vim.api.nvim_create_augroup('xph_lsp', { clear = true })
+  ---The project of the component that was open last.
+  local last_root
+  ---The directory of a component's config. One of a package has none, and is the project's that uses it.
+  local function project(bufnr)
+    return vim.fs.root(bufnr, 'xph.config.ts') or last_root or vim.fs.root(vim.fn.getcwd(), 'xph.config.ts')
+  end
   local function attach(bufnr)
     if vim.bo[bufnr].filetype ~= 'xph' or vim.api.nvim_buf_get_name(bufnr) == '' then
       return
     end
-    local config_root = vim.fs.root(bufnr, 'xph.config.ts')
+    local config_root = project(bufnr)
+    vim.b[bufnr].xph_root = config_root
     local root = config_root
       or vim.fs.root(bufnr, { 'package.json', '.git' })
       or vim.fs.dirname(vim.api.nvim_buf_get_name(bufnr))
@@ -94,6 +101,12 @@ function M.setup(opts)
       attach(event.buf)
     end,
   })
+  vim.api.nvim_create_autocmd('BufEnter', {
+    group = group,
+    callback = function(event)
+      last_root = vim.b[event.buf].xph_root or last_root
+    end,
+  })
   vim.api.nvim_create_autocmd('BufWritePost', {
     group = group,
     pattern = 'xph.config.ts',
@@ -107,6 +120,7 @@ function M.setup(opts)
       attach(bufnr)
     end
   end
+  last_root = vim.b.xph_root or last_root
 end
 
 return M
