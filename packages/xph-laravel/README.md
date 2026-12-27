@@ -189,22 +189,22 @@ Here, `resources/views/partials/greeting.blade.php` contains:
 - **Blade prints an old directive or configuration:** run `php artisan view:clear`
   or `php artisan config:clear` after changing the corresponding cached setup.
 
-## Tests
+## Development
+
+This package is developed in [sijad/xph](https://github.com/sijad/xph), under
+`packages/xph-laravel`: open issues and pull requests there.
+[sijad/xph-laravel](https://github.com/sijad/xph-laravel) is a read-only copy, which Composer
+installs from.
+
+In a checkout of sijad/xph, build xph and run the tests, which render components built with it:
 
 ```sh
+pnpm install
+pnpm build
+cd packages/xph-laravel
 composer install
 composer test
 ```
 
-To test the PHP runtime of a sibling xph checkout:
-
-```sh
-XPH_RUNTIME_PATH=../xph/packages/xph/runtime/runtime.php composer test
-```
-
-See `tests/fixtures/README.md` to rebuild the fixtures.
-
-## Releases
-
-Add a `## x.y.z` section to the top of `CHANGELOG.md`. CI releases it once it is on `main`.
-Preview the release with `.github/release.sh --dry-run`.
+To release, add a `## x.y.z` section to the top of `CHANGELOG.md`. CI releases it once it is on
+`main`. Preview it from the repository root with `node scripts/release-laravel.mjs --dry-run`.

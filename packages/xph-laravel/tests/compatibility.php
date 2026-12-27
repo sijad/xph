@@ -1,6 +1,6 @@
 <?php
 
-// Render the fixtures with the source in this checkout, which can be that of a release.
+// Render the fixtures with the source next to these tests, which can be that of a release.
 // Uses only Renderer's basic API, so that it also runs with earlier versions.
 
 use Xph\Laravel\Renderer;

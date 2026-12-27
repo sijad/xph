@@ -19,7 +19,7 @@ class RuntimeCopiesTest extends TestCase {
     mkdir($this->directory);
     foreach (['debug', 'production'] as $mode) {
       (new Filesystem)->copyDirectory(__DIR__ . '/fixtures/' . $mode, $this->directory . '/' . $mode);
-      copy(getenv('XPH_RUNTIME_PATH') ?: __DIR__ . '/fixtures/runtime.php', $this->directory . '/' . $mode . '/runtime.php');
+      copy(__DIR__ . '/fixtures/runtime.php', $this->directory . '/' . $mode . '/runtime.php');
     }
   }
 

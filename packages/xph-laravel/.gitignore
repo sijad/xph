@@ -1,4 +1,8 @@
 /vendor/
 /composer.lock
 /.phpunit.cache/
-/node_modules/
+# Built by tests/fixtures/build.mjs
+/tests/fixtures/production/
+/tests/fixtures/debug/
+/tests/fixtures/runtime.php
+/tests/fixtures/server-error/component.php

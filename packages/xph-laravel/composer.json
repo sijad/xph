@@ -3,6 +3,10 @@
 	"description": "Render compiled xph components in Laravel Blade with automatic assets",
 	"type": "library",
 	"license": "MIT",
+	"support": {
+		"issues": "https://github.com/sijad/xph/issues",
+		"source": "https://github.com/sijad/xph/tree/main/packages/xph-laravel"
+	},
 	"require": {
 		"php": "^8.3",
 		"illuminate/support": "^13.0",
@@ -32,6 +36,9 @@
 		}
 	},
 	"scripts": {
-		"test": "phpunit"
+		"test": [
+			"node tests/fixtures/build.mjs @no_additional_args",
+			"phpunit"
+		]
 	}
 }
