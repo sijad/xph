@@ -64,6 +64,8 @@ const TAGS = ['x', 'y'];
 <p a={JSON.stringify({ ids: props.list.map((i) => i.id), objects: props.list.map((i, n) => ({ n: n + 1, label: i.name + '!', note: i.note, on: props.on, tags: i.tags.map((t, m) => \`\${n}-\${m}-\${t}-\${i.name}\`) })) })} />
 <p b={JSON.stringify(props.list.map((i) => i))} c={JSON.stringify(TAGS.map((t) => t + props.text))} d={JSON.stringify((props.maybe ?? []).map((t) => t))} e={JSON.stringify(props.maybe && props.maybe.map((t) => t))} />
 <p f={JSON.stringify(props.list.map((i) => i.note ?? null))} g={JSON.stringify(props.list.map((i) => (i.kind === 'a' ? 'first' : 'other')))} h={JSON.stringify(props.list.map((i) => i.id > 1 ? { k: 'a', v: i.id } : { k: 'b', w: i.name }))} />
+<p i={JSON.stringify(props.list.map((i) => i.id > 1 ? { id: i.id, w: 'W' } : { id: i.id, note: i.note }))} j={JSON.stringify(props.list.map((i) => i.id > 1 ? { id: i.id, own: i } : { id: i.id, note: i.note }))} k={JSON.stringify([{ id: 1, note: props.maybe }, { id: 2, w: props.text }])} />
+<p>{props.list.map((i) => i.id > 1 ? { id: i.id, w: i.name } : { id: i.id, note: i.note }).map((o) => <i>{o.id}{o.w ?? 'no w'}{o.note}</i>)}</p>
 <List items={[]} icons={props.list.map((i) => <u><Name name={i.name} /></u>)} />
 <b>{props.list.map((i) => i.tags.map((t) => t + '?')).length}{props.list.map((i) => i.name)[0] ?? 'none'}</b>
 <p>{props.list.map((i) => i.id > 1 ? { a: i.id } : { b: i.name }).map((o) => <i title={o.b}>{o.a}{o.b}{o.b ?? 'no b'}</i>)}{[{ a: 1 }, { b: 'x' }].map((o) => <b>{o.b}</b>)}{props.list.map((i) => i.id > 1 ? { v: i.id } : { w: i.name }).map((o) => <u>{o.v ? o.v + 1 : o.w}</u>)}</p>

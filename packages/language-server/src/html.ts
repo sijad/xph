@@ -10,6 +10,7 @@ import { TextDocument } from 'vscode-languageserver-textdocument';
 import {
 	extractServerScript,
 	findFrontmatter,
+	maskAttributes,
 	ts,
 	type IR,
 	type Mapping,
@@ -169,6 +170,15 @@ function expressionHeader(code: string, offset: number) {
 	);
 	return match ? { name: match[1], body: match[2] } : undefined;
 }
+/**
+ * Attributes of xph and of libraries. TypeScript checks no names with a hyphen, such as `x-on:click`
+ * and `hx-get`. `maskAttributes` makes `@click` start with `$`, `:class` with `_`, and `wire:poll.5s`
+ * with `wire_`.
+ */
+const EXTRA_ATTRIBUTES =
+	'{ "class:list"?: unknown; "set:html"?: unknown; "set:text"?: unknown; ' +
+	'[library: `$${string}` | `_${string}` | `wire:${string}` | `wire_${string}`]: unknown }';
+
 export function htmlVirtual(
 	source: string,
 	nodes: IR[],
@@ -234,7 +244,8 @@ export function htmlVirtual(
 			)
 				continue;
 			const prefix = 'const __ = (';
-			const file = ts.parse('/attributes.tsx', prefix + source.slice(node.start, node.end) + ');');
+			const element = maskAttributes(source.slice(node.start, node.end));
+			const file = ts.parse('/attributes.tsx', prefix + element + ');');
 			const declaration = (file.statements[0] as ts.VariableStatement)?.declarationList
 				?.declarations[0];
 			const expression = declaration?.initializer;
@@ -323,7 +334,7 @@ export function htmlVirtual(
 	code += `import type { Elements as __XphElements } from ${JSON.stringify(declarations)};\n`;
 	code += 'declare namespace __xph.JSX { interface IntrinsicElements {\n';
 	for (const tag of tags) {
-		code += `${JSON.stringify(tag)}: __XphElements[${JSON.stringify(tag)}] & { "class:list"?: unknown; "set:html"?: unknown; "set:text"?: unknown };\n`;
+		code += `${JSON.stringify(tag)}: __XphElements[${JSON.stringify(tag)}] & ${EXTRA_ATTRIBUTES};\n`;
 	}
 	code += '} }\n';
 	return { code, mappings };

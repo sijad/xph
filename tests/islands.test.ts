@@ -237,6 +237,64 @@ console.log(await page.render(JSON.parse(text)));`;
 	}
 }, 30_000);
 
+it('tells lists, objects and missing fields apart in PHP', async () => {
+	const root = await project({
+		'src/Clock.vue': '<template><i>clock</i></template>',
+		'src/Page.xph': `---
+import Clock from './Clock.vue';
+type Tagged = { kind: 'a'; title?: string } | { kind: 'b'; title: string | null };
+export interface Props {
+	shared: { items: string[] } | { items: Record<string, string> };
+	deep: { a: { items: { o: { x?: number } }[] } } | { a: { items: Record<string, string>; n?: number } };
+	list: Record<string, string>[] | { a?: string };
+	user: { title?: string; nick?: string | null; email: string | null };
+	either: { t?: string } | { t: string | null; u: number };
+	tagged: Tagged[];
+}
+---
+<Clock publicClientData={props} />`,
+	});
+	const config = { root, renderers: [vue()], target: 'php' as const, outDir: 'php' };
+	expect(errors(await build(config))).toEqual([]);
+	const user = { email: null };
+	const base = {
+		shared: { items: ['a', 'b'] },
+		deep: { a: { items: [{ o: {} }] } },
+		list: [{}, { k: 'v' }],
+		user,
+		either: { t: null, u: 1 },
+		tagged: [{ kind: 'a' }, { kind: 'b', title: null }],
+	};
+	const nulls = {
+		user: { title: null, nick: null, email: null },
+		tagged: [
+			{ kind: 'a', title: null },
+			{ kind: 'b', title: null },
+		],
+	};
+	const script = `require 'php/xph.php'; echo \\Xph\\render('Page', json_decode(stream_get_contents(STDIN), true));`;
+	for (const [given, expected] of [
+		[{ ...base, ...nulls }, base],
+		[
+			{ ...base, shared: { items: { k: 'v' } }, list: { a: 'x' } },
+			{ ...base, shared: { items: { k: 'v' } }, list: { a: 'x' } },
+		],
+		[
+			{ ...base, shared: { items: [] }, list: [] },
+			{ ...base, shared: { items: [] }, list: [] },
+		],
+	]) {
+		const html = execFileSync('php', ['-r', script], {
+			cwd: root,
+			input: JSON.stringify(given),
+			encoding: 'utf8',
+		});
+		expect(/ props="(.*?)"/.exec(html)![1].replaceAll('&quot;', '"')).toBe(
+			JSON.stringify(expected),
+		);
+	}
+}, 30_000);
+
 describe('island errors', () => {
 	it.each([
 		['valid', '<Counter publicClientData={{ count: props.count }} />', []],

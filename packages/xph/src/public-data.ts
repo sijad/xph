@@ -1,6 +1,6 @@
 import * as ts from './ts.js';
 import type { Expressions } from './expressions.js';
-import { typeModel, type RT } from './value-types.js';
+import { sameType, typeModel, unwrap, type Field, type RT } from './value-types.js';
 
 /**
  * Data that a template sends to the browser as JSON. The types are only checked when compiling:
@@ -99,82 +99,125 @@ function unsupported(rt: RT, writer: Writer): string | undefined {
 }
 
 /**
- * Where data has objects that PHP cannot tell from lists, as both are arrays: an empty one, and one
- * whose keys are numbers. `publicJson` in `runtime.php` reads it.
+ * What PHP cannot tell from data alone: which arrays are objects, as an empty one and one whose keys
+ * are numbers look like lists, and which fields are optional, as PHP has no undefined. `publicJson`
+ * in `runtime.php` reads it.
  */
 export type Objects =
-	/** A list of values that have them. */
+	/** A list, by its items. */
 	| ['a', Objects]
 	/**
-	 * An object's fields and its other keys that have them, and whether it may look like a list
-	 * itself. A field without any is null if other keys have some.
+	 * An object, by its fields and its other keys, whether it may look like a list itself, the fields
+	 * to leave out when they are null, and the items if the value may also be a list. A field that
+	 * needs nothing is null if other keys need something.
 	 */
-	| ['r', Record<string, Objects | null>, Objects | null, boolean]
+	| [
+			'r',
+			fields: Record<string, Objects | null>,
+			extra: Objects | null,
+			listLike: boolean,
+			optional: string[],
+			items: Objects | null,
+	  ]
 	/** Objects that a property tells apart. */
 	| ['u', string, Record<string, Objects>];
 
 export function objectsOf(data: PublicData): Objects | undefined {
 	const record = (
-		fields: { key: string; of?: Objects; required: boolean }[],
-		extra?: Objects,
+		fields: { key: string; of?: Objects; omit?: boolean }[],
+		extra: Objects | undefined,
+		listLike: boolean,
+		items?: Objects,
 	): Objects | undefined => {
 		const listed = fields.filter(({ of }) => of || extra).map(({ key, of }) => [key, of ?? null]);
-		const listLike = !fields.some(({ key, required }) => required && !/^\d+$/.test(key));
-		if (listed.length || extra || listLike)
-			return ['r', Object.fromEntries(listed), extra ?? null, listLike];
+		const optional = fields.filter(({ omit }) => omit).map(({ key }) => key);
+		if (listed.length || extra || listLike || optional.length)
+			return ['r', Object.fromEntries(listed), extra ?? null, listLike, optional, items ?? null];
+		return items && ['a', items];
 	};
-	const visit = (rt: RT, tag?: string): Objects | undefined => {
-		switch (rt.k) {
-			case 'option':
-				return visit(rt.of);
-			case 'vec': {
-				const of = visit(rt.of);
-				return of && ['a', of];
+	/** An empty object looks like a list, and so does one whose keys are all numbers. */
+	const looksLikeList = (required: string[]) => required.every((key) => /^\d+$/.test(key));
+	/**
+	 * What a value of any of these types needs. Nothing tells them apart when rendering, so types that
+	 * share a field are merged there too. An array that looks like a list is one if any has a list.
+	 */
+	const visit = (types: RT[]): Objects | undefined => {
+		const lists: RT[] = [];
+		const objects: { fields: Field[]; extra?: RT }[] = [];
+		const add = (rt: RT): void => {
+			switch (rt.k) {
+				case 'option':
+					return add(rt.of);
+				case 'vec':
+					lists.push(rt.of);
+					return;
+				case 'map':
+					objects.push({ fields: [], extra: rt.of });
+					return;
+				case 'struct':
+					objects.push(rt);
+					return;
+				case 'union':
+					for (const variant of rt.variants)
+						if (rt.tag !== undefined && variant.rt.k === 'struct')
+							objects.push(withTag(variant.rt, rt.tag));
+						else add(variant.rt);
 			}
-			case 'map':
-				return ['r', {}, visit(rt.of) ?? null, true];
-			case 'struct':
-				return record(
-					[
-						...rt.fields.map((field) => ({
-							key: field.json,
-							of: visit(field.rt),
-							required: !field.optional,
-						})),
-						// The variant's own fields leave out the tag.
-						...(tag === undefined ? [] : [{ key: tag, required: true }]),
-					],
-					rt.extra && visit(rt.extra),
-				);
-			case 'union': {
-				const { tag } = rt;
-				const variants = rt.variants.map((variant) => ({
-					tag: variant.tag,
-					of: visit(variant.rt, tag),
-				}));
-				if (tag !== undefined) {
-					const found = variants.flatMap(({ tag, of }) => (of ? [[tag!, of]] : []));
-					return found.length ? ['u', tag, Object.fromEntries(found)] : undefined;
-				}
-				// Nothing tells these apart when rendering, so take what any of them has. An array
-				// that looks like a list is one if the type has a list.
-				const records = variants.flatMap(({ of }) => (of?.[0] === 'r' ? [of] : []));
-				if (!records.length) return variants.find(({ of }) => of)?.of;
-				return [
-					'r',
-					Object.assign({}, ...records.map(([, fields]) => fields).reverse()),
-					records.find(([, , extra]) => extra)?.[2] ?? null,
-					!rt.variants.some((variant) => variant.rt.k === 'vec') &&
-						records.some(([, , , listLike]) => listLike),
-				];
-			}
+		};
+		const present = types.map(unwrap).filter((rt) => rt.k !== 'unit');
+		const [first] = present;
+		if (
+			first?.k === 'union' &&
+			first.tag !== undefined &&
+			present.every((rt) => sameType(rt, first))
+		) {
+			const { tag } = first;
+			const found = first.variants.flatMap(({ tag: value, rt }) => {
+				const of = visit([rt.k === 'struct' ? withTag(rt, tag) : rt]);
+				return of ? [[value!, of]] : [];
+			});
+			return found.length ? ['u', tag, Object.fromEntries(found)] : undefined;
 		}
+		for (const rt of present) add(rt);
+		const items = lists.length ? visit(lists) : undefined;
+		const extras = objects.flatMap(({ extra }) => (extra ? [extra] : []));
+		const keys = new Set(objects.flatMap(({ fields }) => fields.map((field) => field.json)));
+		return record(
+			[...keys].map((key) => {
+				const found = objects.flatMap(({ fields, extra }) => {
+					const field = fields.find((field) => field.json === key);
+					return field ? [field] : extra ? [{ rt: extra, optional: false }] : [];
+				});
+				return {
+					key,
+					of: visit(found.map(({ rt }) => rt)),
+					// A null stays if a type that requires the field allows it.
+					omit:
+						found.some(({ optional }) => optional) &&
+						!found.some(({ rt, optional }) => !optional && ['option', 'unit'].includes(rt.k)),
+				};
+			}),
+			extras.length ? visit(extras) : undefined,
+			!lists.length &&
+				objects.some(({ fields }) =>
+					looksLikeList(fields.filter(({ optional }) => !optional).map(({ json }) => json)),
+				),
+			items,
+		);
 	};
-	if (data.kind === 'value') return visit(data.rt);
+	if (data.kind === 'value') return visit([data.rt]);
 	return record(
-		data.entries.map(({ key, value }) => ({ key, of: objectsOf(value), required: true })),
+		data.entries.map(({ key, value }) => ({ key, of: objectsOf(value) })),
+		undefined,
+		looksLikeList(data.entries.map(({ key }) => key)),
 	);
 }
+
+/** A variant's own fields leave out the tag. */
+const withTag = (rt: Extract<RT, { k: 'struct' }>, tag: string) => ({
+	...rt,
+	fields: [...rt.fields, { json: tag, rt: { k: 'string' } as RT, optional: false }],
+});
 
 /**
  * Where data has what JSON lacks, for the browser to restore it; see `revive` in

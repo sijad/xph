@@ -158,8 +158,8 @@ function numberText(int|float $value): string {
 }
 
 /**
- * The JSON text of data for the browser. `$objects` says which arrays are objects where the value
- * alone does not; see `Objects` in public-data.ts.
+ * The JSON text of data for the browser. `$objects` says which arrays are objects and which fields
+ * are optional, where the value alone does not; see `Objects` in public-data.ts.
  */
 function publicJson(mixed $value, ?array $objects = null): string {
   if ($value === null || $value === Undefined::value()) return 'null';
@@ -185,12 +185,13 @@ function publicJson(mixed $value, ?array $objects = null): string {
   }
   $items = [];
   if (array_is_list($value) && !($kind === 'r' && $objects[3])) {
-    $of = $kind === 'a' ? $objects[1] : null;
+    $of = $kind === 'a' ? $objects[1] : ($kind === 'r' ? $objects[5] : null);
     foreach ($value as $item) $items[] = publicJson($item, $of);
     return '[' . implode(',', $items) . ']';
   }
   foreach ($value as $key => $item) {
     if ($item === Undefined::value()) continue;
+    if ($item === null && $kind === 'r' && in_array((string) $key, $objects[4], true)) continue;
     $of = $kind !== 'r' ? null : (array_key_exists($key, $objects[1]) ? $objects[1][$key] : $objects[2]);
     $items[] = json_encode((string) $key, $flags) . ':' . publicJson($item, $of);
   }

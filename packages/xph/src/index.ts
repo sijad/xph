@@ -22,6 +22,7 @@ export {
 	byteOffset,
 	extractServerScript,
 	findFrontmatter,
+	maskAttributes,
 } from './source.js';
 export { targetOf } from './targets.js';
 export { explain, diagnosticCodes } from './explain.js';

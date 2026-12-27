@@ -140,6 +140,10 @@ export class GoExpressions extends TypedExpressions<TypedValue, GoTypes> {
 				return `xph.ToData(${e.code})`;
 			case 'unit':
 				return 'xph.Null{}';
+			case 'union': {
+				const variant = this.sameVariant(target, e.rt);
+				if (variant) return this.inVariant(target, variant, e.code);
+			}
 		}
 		return `xph.Cast[${t.code(target)}](${e.code})`;
 	}
@@ -252,6 +256,9 @@ export class GoExpressions extends TypedExpressions<TypedValue, GoTypes> {
 			rt,
 			`${name} := ${base.code}; switch { ${cases} }; panic(xph.NewError(${goString(`Property ${property} is not set on this value`)}))`,
 		);
+	}
+	protected inVariant(union: RT, variant: Variant, code: string) {
+		return `${this.types.code(union)}{${variant.ident}: ${this.some(code, variant.rt)}}`;
 	}
 	protected payload(name: string, variant: Variant) {
 		return { code: `(*${name}.${variant.ident})`, rt: variant.rt };

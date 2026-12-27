@@ -210,6 +210,10 @@ export class RustExpressions extends TypedExpressions<Emitted, RustTypes> {
 				return `::xph::to_data(&(${e.code}))`;
 			case 'unit':
 				return '()';
+			case 'union': {
+				const variant = this.sameVariant(target, e.rt);
+				if (variant) return this.inVariant(target, variant, this.owned(e));
+			}
 		}
 		return `::xph::cast::<${t.code(target)}>(&(${e.code}))?`;
 	}
@@ -329,6 +333,9 @@ export class RustExpressions extends TypedExpressions<Emitted, RustTypes> {
 				`_ => return Err(::xph::Error::new(${rustString(`Property ${property} is not set on this value`)}))`,
 			);
 		return `(match &(${base.code}) { ${cases.join(', ')} })`;
+	}
+	protected inVariant(_union: RT, variant: Variant, code: string) {
+		return `${variant.path}(${code})`;
 	}
 	protected payload(name: string, variant: Variant) {
 		return this.variable(`(*${name})`, variant.rt);
