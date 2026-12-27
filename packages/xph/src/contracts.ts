@@ -149,14 +149,17 @@ function functionContract(
 			!ts.isIdentifier(parameter.name) ||
 			parameter.name.text === 'this' ||
 			!parameter.type ||
-			parameter.questionToken ||
 			parameter.dotDotDotToken ||
 			parameter.initializer
 		)
 			throw new Error(
-				'Server methods require explicitly typed, required parameters without rest arguments.',
+				'Server methods require explicitly typed parameters, without rest parameters or defaults.',
 			);
-		return { name: parameter.name.text, type: contract(parameter.type, aliases, seen) };
+		return {
+			name: parameter.name.text,
+			type: contract(parameter.type, aliases, seen),
+			...(parameter.questionToken ? { optional: true as const } : {}),
+		};
 	});
 	const returns = contract(node.type, aliases, seen);
 	if (parameters.some((parameter) => hasFunction(parameter.type)) || hasFunction(returns))
@@ -168,7 +171,7 @@ const phpDocString = (value: string) => JSON.stringify(value).replaceAll('*/', '
 export function phpDoc(type: Contract): string {
 	switch (type.kind) {
 		case 'function':
-			return `\\Closure(${type.parameters.map((parameter) => phpDoc(parameter.type)).join(', ')}): ${phpDoc(type.returns)}`;
+			return `\\Closure(${type.parameters.map((p) => phpDoc(p.type) + (p.optional ? '=' : '')).join(', ')}): ${phpDoc(type.returns)}`;
 		case 'number':
 			return 'int|float';
 		case 'string':
@@ -212,6 +215,9 @@ export function phpLiteral(value: unknown): string {
 		);
 	throw new Error('Value must be a serializable constant.');
 }
+/** The parameters of a function contract in TypeScript. */
+const typeScriptParameters = ({ parameters }: Extract<Contract, { kind: 'function' }>) =>
+	parameters.map((p) => `${p.name}${p.optional ? '?' : ''}: ${typeScriptType(p.type)}`).join(', ');
 /** A contract as a TypeScript type. */
 export function typeScriptType(type: Contract): string {
 	const key = (name: string) => (/^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name));
@@ -237,11 +243,11 @@ export function typeScriptType(type: Contract): string {
 		case 'union':
 			return type.types.map(typeScriptType).join(' | ');
 		case 'function':
-			return `(${type.parameters.map((p) => `${p.name}: ${typeScriptType(p.type)}`).join(', ')}) => ${typeScriptType(type.returns)}`;
+			return `(${typeScriptParameters(type)}) => ${typeScriptType(type.returns)}`;
 		case 'object': {
 			const fields = Object.entries(type.fields).map(([name, field]) =>
 				field.type.kind === 'function'
-					? `${key(name)}(${field.type.parameters.map((p) => `${p.name}: ${typeScriptType(p.type)}`).join(', ')}): ${typeScriptType(field.type.returns)}`
+					? `${key(name)}(${typeScriptParameters(field.type)}): ${typeScriptType(field.type.returns)}`
 					: `${key(name)}${field.optional ? '?' : ''}: ${typeScriptType(field.type)}`,
 			);
 			if (type.index) fields.push(`[key: ${type.index.key}]: ${typeScriptType(type.index.value)}`);

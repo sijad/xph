@@ -31,7 +31,12 @@ export type Contract =
 	/** JavaScript's `Date`, and `Map` with keys of one type. */
 	| { kind: 'date' }
 	| { kind: 'map'; key: 'string' | 'number'; value: Contract }
-	| { kind: 'function'; parameters: { name: string; type: Contract }[]; returns: Contract }
+	| {
+			kind: 'function';
+			/** An `optional` parameter's type leaves out `undefined`, as that of an optional field does. */
+			parameters: { name: string; type: Contract; optional?: true }[];
+			returns: Contract;
+	  }
 	| {
 			kind: 'object';
 			fields: Record<string, { type: Contract; optional: boolean }>;

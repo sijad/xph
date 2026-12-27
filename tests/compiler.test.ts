@@ -658,8 +658,8 @@ it.each([
 	['Props { run(): string }', 'Functions are supported only'],
 	['Server { nested: { run(): string } }', 'required top-level'],
 	['Server { run?: () => string }', 'required top-level'],
-	['Server { run(value?: string): string }', 'required parameters'],
-	['Server { run(...values: string[]): string }', 'required parameters'],
+	['Server { run(...values: string[]): string }', 'without rest parameters'],
+	['Server { run(value: string = "a"): string }', 'without rest parameters'],
 	['Server { run<T>(value: T): string }', 'cannot be generic'],
 	['Server { run(): () => string }', 'must be data contracts'],
 ])('rejects unsupported callable contracts: %s', async (declaration, message) => {
