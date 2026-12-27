@@ -27,13 +27,14 @@ class Renderer {
     $prefix = trim($this->componentPrefix, '/');
     $component = $prefix === '' ? $component : $prefix . '/' . $component;
     if (!$this->loaded) {
-      if (!is_file($this->directory . '/runtime.php') || !is_file($this->directory . '/manifest.php')) {
+      foreach (['xph.php', 'runtime.php', 'manifest.php'] as $file) {
+        if (is_file($this->directory . '/' . $file)) continue;
         throw new RuntimeException('Missing xph build in ' . $this->directory . '. Run xph build first.');
       }
-      if (!function_exists('Xph\\configure')) {
-        require_once $this->directory . '/runtime.php';
-      }
-      \Xph\configure($this->directory, $this->diagnostics);
+      // Not require_once: this activates the build, and those of xph dev also drop their files from
+      // OPcache here, which has to happen on every request, also in long-running workers.
+      require $this->directory . '/xph.php';
+      \Xph\enableRuntimeDiagnostics($this->diagnostics);
       $this->loaded = true;
     }
     foreach (\Xph\assets($component) as $asset) {

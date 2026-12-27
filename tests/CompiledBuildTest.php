@@ -7,6 +7,8 @@ use PHPUnit\Framework\TestCase;
 use Xph\Laravel\Renderer;
 
 class CompiledBuildTest extends TestCase {
+  use LinksRuntime;
+
   private string $directory;
 
   protected function setUp(): void {
@@ -15,7 +17,7 @@ class CompiledBuildTest extends TestCase {
     $files = new Filesystem;
     foreach (['debug', 'production'] as $mode) {
       $files->copyDirectory(__DIR__ . '/fixtures/' . $mode, $this->directory . '/' . $mode);
-      copy(getenv('XPH_RUNTIME_PATH') ?: __DIR__ . '/fixtures/runtime.php', $this->directory . '/' . $mode . '/runtime.php');
+      $this->linkRuntime($this->directory . '/' . $mode);
     }
   }
 
