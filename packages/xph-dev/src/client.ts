@@ -20,6 +20,8 @@ const fetchPage = async () => {
   return { response, next: new DOMParser().parseFromString(await response.text(), 'text/html') };
 };
 let latest;
+// The build this page shows: the one that rendered it, or that of the last update in place.
+let shown = script.searchParams.get('build');
 // A compiled server (Go, Rust) serves the new build only once it has been rebuilt and restarted,
 // so render this page again until that build renders it: until then the old server may still answer,
 // or none. Resolves to the fresh page, or undefined when a newer build arrived meanwhile.
@@ -34,11 +36,11 @@ async function rendered(build) {
     if (latest !== build) return;
     try {
       const page = await fetchPage();
-      const { status, ok } = page.response;
+      const { status } = page.response;
       const current = buildOf(page.next);
       // A restarting server or a proxy in front of it may answer 502 to 504. A page without the
-      // client, such as an error page or a redirect, is reloaded as it is.
-      if (![502, 503, 504].includes(status) && (!ok || current === undefined || current === build))
+      // client, such as a server's own error page, is reloaded as it is.
+      if (![502, 503, 504].includes(status) && (current === undefined || current === build))
         return page;
     } catch {
       // Not listening yet.
@@ -48,13 +50,23 @@ async function rendered(build) {
     wait = Math.min(wait * 1.2, 250);
   }
 }
-// Set once a reload is under way. A newer build cancels its wait but must still reload the page,
-// even when that build changed only styles: the server compared it with the build being waited for,
-// not with the one this page shows.
+// Set once this page needs a reload, even if none came of it yet. A newer build cancels its wait but
+// must still reload the page, even when that build changed only styles: the server compared it with
+// the build being waited for, not with the one this page shows.
 let reloading = false;
 async function reload(build) {
   reloading = true;
   if (await rendered(build)) location.reload();
+}
+// Reload a page that missed the update to the current build, as it was sent before the page connected.
+// Only once the server renders that build: a cached page would otherwise reload forever.
+async function catchUp(build) {
+  if (shown === null || build === shown || build === latest) return;
+  reloading = true;
+  const page = await rendered(build);
+  if (!page) return;
+  // Otherwise the page is still behind, so the next update reloads it.
+  if (page.next && buildOf(page.next) === build) location.reload();
 }
 // Hashed stylesheet URLs change with their content, so take the new set from a fresh render of this page.
 // Same-origin stylesheets whose URL is unchanged may still be stale, so they are fetched again too.
@@ -132,7 +144,11 @@ async function update(build) {
   if (id !== updates) return;
   if (!response?.ok) throw new Error('Status ' + response?.status);
   await (applied = applied.then(() => swapStyles(next)).then(() => swapIslands(next)));
+  shown = buildOf(next) ?? shown;
 }
+events.addEventListener('current', (event) => {
+  catchUp(JSON.parse(event.data));
+});
 events.addEventListener('reload', (event) => {
   reload(JSON.parse(event.data));
 });

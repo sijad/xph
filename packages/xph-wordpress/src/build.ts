@@ -35,6 +35,8 @@ export interface Options extends BuildOptions {
 }
 export interface Result extends BuildResult {
 	signatures: Record<string, string>;
+	/** Names a development build, in `dev.json` and the URL of the live reload script. */
+	revision?: string;
 	/** Whether the output is a theme, and not a set of blocks. */
 	theme?: boolean;
 }
@@ -304,6 +306,10 @@ async function buildProject(
 	result.theme = theme;
 	const id = (file: string) => idFromPath(src, file);
 	const namespace = 'XphWP_' + hash(result.outDir);
+	// Not `result.build`, which leaves out native PHP, block metadata and ACF fields.
+	const revision = options.dev ? randomUUID() : undefined;
+	result.revision = revision;
+	const client = revision && options.client && `${options.client}?build=${revision}`;
 	const files = new Map<string, string | Uint8Array>();
 	const manifest = phpManifest({ components: result.components, id }, 'assets/');
 	// Block pages load assets through WordPress's own block registration.
@@ -367,21 +373,23 @@ async function buildProject(
 		error('No blocks found. Export const block = defineBlock(...) from an XPH component.');
 	files.set(
 		'register.php',
-		`<?php\nrequire_once __DIR__ . '/runtime.php';\n\\${namespace}\\configure(__DIR__);\n` +
+		'<?php\n' +
+			(revision && theme ? `$GLOBALS['${namespace}_revision'] = ${phpValue(revision)};\n` : '') +
+			`require_once __DIR__ . '/runtime.php';\n\\${namespace}\\configure(__DIR__);\n` +
 			// WordPress registers blocks on init.
 			(acf === undefined ? '' : `require_once __DIR__ . ${phpValue('/' + acfFilename)};\n`) +
 			(blocks ? `add_action('init', static function () {\n${blocks}});\n` : '') +
 			// Theme templates load it with their components' scripts; block pages need a hook.
-			(options.dev && options.client && !theme
+			(client && !theme
 				? `add_action('wp_head', static function () { echo ${phpValue(
-						`<script type="module" src="${options.client.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"></script>`,
+						`<script type="module" src="${client.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"></script>`,
 					)}; });\n`
 				: ''),
 	);
-	const assets = resolveAssets(manifest, theme && options.dev ? options.client : undefined);
+	const assets = resolveAssets(manifest, theme ? client : undefined);
 	const packed = packManifest(manifest, assets);
 	// Theme templates enqueue each asset; blocks name theirs in block.json.
-	const handles = assetHandles(manifest, options.client);
+	const handles = assetHandles(manifest, client);
 	const assetTable = theme
 		? packed.assetTable.map((asset) => ({ ...asset, handle: handles.get(asset.url)! }))
 		: packed.assetTable;
@@ -391,15 +399,22 @@ async function buildProject(
 			Object.values(assets)
 				.flat()
 				.map((a) => a.url)
-				.filter((url) => url !== options.client),
+				.filter((url) => url !== client),
 		))
 			manifestPHP = manifestPHP.replaceAll(
 				phpValue(asset),
 				'get_theme_file_uri(' + phpValue('/' + asset) + ')',
 			);
-		await themeFiles(src, files, namespace, result, error);
+		// functions.php and register.php are loaded before register.php drops them from OPcache. If either
+		// is of an earlier build, so is the page, and its tag must not be the one of this build.
+		if (client)
+			manifestPHP = manifestPHP.replaceAll(
+				phpValue(client),
+				() =>
+					`${phpValue(options.client + '?build=')} . implode('.', array_unique([${namespace}_bootstrapped, $GLOBALS['${namespace}_revision'] ?? '', ${phpValue(revision)}]))`,
+			);
+		await themeFiles(src, files, namespace, result, error, revision);
 	}
-	files.set('manifest.php', `<?php return ${manifestPHP};\n`);
 	files.set(
 		'runtime.php',
 		(
@@ -411,11 +426,27 @@ async function buildProject(
 			.replace('namespace Xph;', 'namespace ' + namespace + ';')
 			.replaceAll("'xph_", "'" + namespace + '_'),
 	);
-	if (options.dev)
+	files.set('manifest.php', `<?php return ${manifestPHP};\n`);
+	if (revision) {
+		const php = [...files.keys()].filter((path) => path.endsWith('.php'));
+		// WordPress loads most files itself, and OPcache may run those of an earlier build for a few
+		// seconds. Forced, as it compares times in seconds. In a function, to leave the variables of
+		// the including file alone. Hosts can restrict opcache_invalidate, which then warns.
 		files.set(
-			'dev.json',
-			json({ revision: randomUUID(), signatures: result.signatures, errors: [] }),
+			'register.php',
+			String(files.get('register.php')).replace(
+				'<?php\n',
+				() =>
+					`<?php\n(static function () {\n  if (function_exists('opcache_invalidate')) foreach (${phpValue(php)} as $file) @opcache_invalidate(__DIR__ . '/' . $file, true);\n})();\n`,
+			),
 		);
+		// Published last: pages with the new revision must not run the files of an earlier one.
+		const tagged = theme ? 'manifest.php' : 'register.php';
+		const content = files.get(tagged)!;
+		files.delete(tagged);
+		files.set(tagged, content);
+		files.set('dev.json', json({ revision, signatures: result.signatures, errors: [] }));
+	}
 	if (!result.diagnostics.some((d) => d.severity === 'error' || d.code === 'syntax-not-checked')) {
 		for (const path of [acfFilename, 'theme-functions.php']) {
 			if (!files.has(path)) continue;

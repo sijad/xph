@@ -17,6 +17,7 @@ export async function writePHP({
 	id,
 	outDir,
 	resolveAssets,
+	dev,
 }: WriteInput): Promise<Manifest> {
 	const manifest = phpManifest({ components, id }, assetBaseOf(config));
 	const stage = outDir + '.xph-' + randomUUID();
@@ -38,9 +39,17 @@ export async function writePHP({
 			join(stage, 'manifest.php'),
 			`<?php\nreturn ${phpLiteral(packManifest(manifest, resolveAssets(manifest)))};\n`,
 		);
+		// OPcache may run the files of an earlier build for a few seconds, so development builds drop
+		// theirs on each request. Forced, as it compares times in seconds. Hosts can restrict the
+		// function, which then warns.
+		const php = ['xph.php', 'manifest.php', ...Object.values(manifest).map(({ file }) => file)];
+		const invalidate = dev
+			? `(static function () {\n  if (function_exists('opcache_invalidate')) foreach (${phpLiteral(php)} as $file) @opcache_invalidate(__DIR__ . '/' . $file, true);\n})();\n`
+			: '';
 		await writeFile(
 			join(stage, 'xph.php'),
-			"<?php\nrequire_once __DIR__ . '/runtime.php';\n\\Xph\\configure(__DIR__);\n",
+			`<?php\n${invalidate}` +
+				"require_once __DIR__ . '/runtime.php';\n\\Xph\\configure(__DIR__);\n",
 		);
 		// Only replace files owned by xph; callers may keep a preview entrypoint in outDir.
 		await mkdir(outDir, { recursive: true });

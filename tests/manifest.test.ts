@@ -1,7 +1,8 @@
 import { mkdtemp, mkdir, writeFile, readFile, rm, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { createServer, type AddressInfo } from 'node:net';
 import { expect, it } from 'vitest';
 import { build } from './fixtures/php.js';
 
@@ -79,6 +80,50 @@ echo json_encode([$compiled, $reset, $rendered]);`,
 		);
 		expect(JSON.parse(rebuilt)).toEqual([[], '<p>Rebuilt</p>']);
 	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+it('serves a development build at once, though OPcache still has the one before it', async () => {
+	const root = await mkdtemp(join(tmpdir(), 'xph-manifest-'));
+	const probe = createServer();
+	await new Promise<void>((done) => probe.listen(0, '127.0.0.1', done));
+	const { port } = probe.address() as AddressInfo;
+	await new Promise((done) => probe.close(done));
+	const settings = ['enable=1', 'validate_timestamps=0', 'file_update_protection=0'];
+	const server = spawn(
+		'php',
+		[...settings.flatMap((s) => ['-d', `opcache.${s}`]), '-S', `127.0.0.1:${port}`, '-t', root],
+		{ stdio: 'ignore' },
+	);
+	try {
+		await mkdir(join(root, 'src'));
+		const write = async (text: string, client?: string) => {
+			await writeFile(
+				join(root, 'src/Page.xph'),
+				`<p>${text}</p><style>p { --${text}: 1 }</style>`,
+			);
+			expect((await build({ root }, { client })).diagnostics).toEqual([]);
+		};
+		await writeFile(
+			join(root, 'index.php'),
+			"<?php require __DIR__ . '/dist/xph.php'; echo json_encode([\\Xph\\render('Page'), \\Xph\\assets('Page')]);",
+		);
+		const get = async () => (await fetch(`http://127.0.0.1:${port}/`)).text();
+		const client = 'http://127.0.0.1:1/client.js';
+		await write('one', client);
+		await expect.poll(() => get().catch(() => ''), { timeout: 5000 }).toContain('one');
+		const before = await get();
+		await write('two', client);
+		const after = await get();
+		expect(after).toContain('two');
+		const tag = /build=(\w+)/;
+		expect(after.match(tag)![1]).not.toBe(before.match(tag)![1]);
+		// Deployed builds leave this to OPcache.
+		await write('three');
+		expect(await readFile(join(root, 'dist/xph.php'), 'utf8')).not.toContain('opcache');
+	} finally {
+		server.kill();
 		await rm(root, { recursive: true, force: true });
 	}
 });

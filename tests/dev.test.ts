@@ -316,6 +316,155 @@ it('reloads once the server renders the new build', async () => {
 	}
 });
 
+it.each([
+	{
+		name: 'reloads a page that missed an update',
+		shown: 'b1',
+		renders: ['b2'],
+		ok: true,
+		reloads: 1,
+	},
+	{
+		name: 'reloads a 404 page that the old build still renders at first',
+		shown: 'b1',
+		renders: ['b1', 'b2'],
+		ok: false,
+		reloads: 1,
+	},
+	{
+		name: 'leaves a page of the current build',
+		shown: 'b2',
+		renders: ['b2'],
+		ok: true,
+		reloads: 0,
+	},
+	// It could reload forever.
+	{
+		name: 'leaves a page that fails without the client until the next update',
+		shown: 'b1',
+		renders: [''],
+		ok: false,
+		reloads: 0,
+	},
+])('$name when it connects', async ({ shown, renders, ok, reloads }) => {
+	const { client } = await import('../packages/xph-dev/src/client.js');
+	const listeners: Record<string, (event: { data: string }) => void> = {};
+	let reloaded = 0;
+	let fetches = 0;
+	const globals = {
+		location: { href: 'http://php.test/page', reload: () => reloaded++ },
+		EventSource: class {
+			addEventListener(name: string, listener: (event: { data: string }) => void) {
+				listeners[name] = listener;
+			}
+		},
+		fetch: async () => {
+			const build = renders[Math.min(fetches++, renders.length - 1)];
+			return { ok, status: ok ? 200 : 404, text: async () => build };
+		},
+		DOMParser: class {
+			parseFromString(build: string) {
+				const src = `http://127.0.0.1:1/client.js?build=${build}`;
+				return { querySelectorAll: () => (build ? [{ getAttribute: () => src }] : []) };
+			}
+		},
+	};
+	const saved = Object.keys(globals).map((key) => [key, Reflect.get(globalThis, key)] as const);
+	Object.assign(globalThis, globals);
+	try {
+		new Function(
+			client.replace('import.meta.url', `'http://127.0.0.1:1/client.js?build=${shown}'`),
+		)();
+		listeners.current({ data: JSON.stringify('b2') });
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(fetches).toBe(shown === 'b2' ? 0 : renders.length);
+		expect(reloaded).toBe(reloads);
+		if (shown === 'b2' || reloads) return;
+		// The page still has the markup of the old build, which an update in place would keep.
+		listeners.styles({ data: JSON.stringify('b3') });
+		await until(() => reloaded === 1);
+	} finally {
+		for (const [key, value] of saved)
+			if (value === undefined) Reflect.deleteProperty(globalThis, key);
+			else Reflect.set(globalThis, key, value);
+	}
+});
+
+it('tells new connections the last build that succeeded', async () => {
+	const root = await project();
+	let tag = 'b1';
+	const server = await dev({
+		root,
+		logger: silent,
+		async build() {
+			if (tag === 'broken') throw new Error('Broken build');
+			return { build: tag };
+		},
+	});
+	cleanup.unshift(() => server.close());
+	const first = await listen(server);
+	await until(() => first.length > 0);
+	expect(first).toEqual([{ event: 'current', data: 'b1' }]);
+	tag = 'b2';
+	await writeFile(join(root, 'src/A.xph'), '<p>A</p>');
+	await until(() => first.some((e) => e.event === 'reload'));
+	tag = 'broken';
+	await writeFile(join(root, 'src/A.xph'), '<p>');
+	await until(() => first.some((e) => e.event === 'failed'));
+	const late = await listen(server);
+	await until(() => late.length > 1);
+	expect(late).toEqual([
+		{ event: 'current', data: 'b2' },
+		{ event: 'failed', data: 'Broken build' },
+	]);
+});
+
+it('tells pages that connect during a build the current one only after it', async () => {
+	const root = await project();
+	let tag = 'b1';
+	let running = false;
+	let finish = () => {};
+	const server = await dev({
+		root,
+		logger: silent,
+		async build({ changed }) {
+			if (changed.length) {
+				running = true;
+				await new Promise<void>((done) => (finish = done));
+				running = false;
+			}
+			if (tag === 'broken') throw new Error('Broken build');
+			return { update: 'styles', build: tag };
+		},
+	});
+	cleanup.unshift(() => server.close());
+	const first = await listen(server);
+	await until(() => first.length === 1);
+	tag = 'b2';
+	await writeFile(join(root, 'src/A.xph'), '<p>A</p>');
+	await until(() => running);
+	const second = await listen(server);
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	expect(second).toEqual([]);
+	finish();
+	await until(() => second.length > 1 && first.length > 1);
+	expect(first.at(-1)).toEqual({ event: 'styles', data: 'b2' });
+	expect(second).toEqual([
+		{ event: 'ok', data: null },
+		{ event: 'current', data: 'b2' },
+	]);
+	tag = 'broken';
+	await writeFile(join(root, 'src/A.xph'), '<p>');
+	await until(() => running);
+	const third = await listen(server);
+	finish();
+	await until(() => third.length > 1);
+	expect(third).toEqual([
+		{ event: 'current', data: 'b2' },
+		{ event: 'failed', data: 'Broken build' },
+	]);
+});
+
 it('names the build a runtime tags in its updates', async () => {
 	const root = await project();
 	let tag = 'b1';

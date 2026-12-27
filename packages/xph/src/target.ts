@@ -35,6 +35,8 @@ export interface WriteInput {
 	outDir: string;
 	/** Each component's assets in load order, including those of its dependencies. */
 	resolveAssets: (manifest: Manifest) => Record<string, { type: string; url: string }[]>;
+	/** Whether `xph dev` builds, so that pages have to pick up the next build at once. */
+	dev: boolean;
 }
 
 export interface RunInput {

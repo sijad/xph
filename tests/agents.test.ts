@@ -863,13 +863,13 @@ describe('init', () => {
 		);
 		expect(await readFile(join(root, 'routes/web.php'), 'utf8')).toBe(
 			"<?php\n\nRoute::get('/', fn () => view('welcome'));\n\n" +
-				"Route::view('/xph', 'xph-welcome', ['title' => 'Hello from xph']);\n",
+				"Route::view('/xph-welcome', 'xph-welcome', ['title' => 'Hello from xph']);\n",
 		);
 		expect(result.next).toEqual([
 			'composer require xph/laravel:^0.1',
 			'npm install',
 			'npx xph build && php artisan storage:link',
-			'composer run dev   # then open /xph',
+			'composer run dev   # then open /xph-welcome',
 		]);
 	});
 
@@ -889,7 +889,7 @@ describe('init', () => {
 		expect(built.diagnostics).toEqual([]);
 		expect(result.next[0]).toBe('composer require xph/laravel:^0.1');
 		expect(result.next).toContain(
-			"#   Route::view('/xph', 'xph-welcome', ['title' => 'Hello from xph']);",
+			"#   Route::view('/xph-welcome', 'xph-welcome', ['title' => 'Hello from xph']);",
 		);
 		expect(await readFile(join(root, 'AGENTS.md'), 'utf8')).toContain("@xph('Name'");
 		expect(await readFile(join(root, 'routes/web.php'), 'utf8')).toBe('<?php\n');

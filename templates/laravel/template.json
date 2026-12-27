@@ -68,17 +68,17 @@
       },
       "say": [
         "# add a route to routes/web.php:",
-        "#   Route::view('/xph', 'xph-welcome', ['title' => 'Hello from xph']);"
+        "#   Route::view('/xph-welcome', 'xph-welcome', ['title' => 'Hello from xph']);"
       ],
       "edit": {
         "insert": [
           {
             "at": "end",
-            "text": "\nRoute::view('/xph', 'xph-welcome', ['title' => 'Hello from xph']);"
+            "text": "\nRoute::view('/xph-welcome', 'xph-welcome', ['title' => 'Hello from xph']);"
           }
         ]
       }
     },
-    "composer run dev   # then open /xph"
+    "composer run dev   # then open /xph-welcome"
   ]
 }

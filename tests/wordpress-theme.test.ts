@@ -1,9 +1,20 @@
 import { afterEach, expect, it } from 'vitest';
-import { mkdtemp, mkdir, readFile, writeFile, rm, access, stat } from 'node:fs/promises';
+import {
+	mkdtemp,
+	mkdir,
+	readdir,
+	readFile,
+	writeFile,
+	rm,
+	access,
+	stat,
+	utimes,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { execFile, spawn } from 'node:child_process';
+import { createServer, type AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { build as themeBuild, createBuilder } from '../packages/xph-wordpress/src/build.js';
 const exec = promisify(execFile);
@@ -291,6 +302,155 @@ require $argv[1] . '/index.php';`,
 	await expect(access(join(f.out, 'dev.json'))).rejects.toThrow();
 });
 
+/** Serve PHP code with an OPcache that does not notice changed files by itself. */
+async function serve(root: string, code: string) {
+	await writeFile(join(root, 'router.php'), '<?php ' + code);
+	const probe = createServer();
+	await new Promise<void>((done) => probe.listen(0, '127.0.0.1', done));
+	const { port } = probe.address() as AddressInfo;
+	await new Promise((done) => probe.close(done));
+	const settings = ['enable=1', 'validate_timestamps=0', 'file_update_protection=0'];
+	const server = spawn(
+		'php',
+		[
+			...settings.flatMap((s) => ['-d', `opcache.${s}`]),
+			'-S',
+			`127.0.0.1:${port}`,
+			join(root, 'router.php'),
+		],
+		{ stdio: 'ignore' },
+	);
+	const get = async () => (await fetch(`http://127.0.0.1:${port}/`)).text();
+	await expect.poll(() => get().catch(() => ''), { timeout: 5000 }).not.toBe('');
+	return { get, stop: () => server.kill() };
+}
+/** OPcache compares times in seconds, and does not cache files just written by default. */
+async function age(directory: string) {
+	const time = Date.now() / 1000 - 60;
+	for (const entry of await readdir(directory, { recursive: true, withFileTypes: true }))
+		if (entry.isFile()) await utimes(join(entry.parentPath, entry.name), time, time);
+}
+const wordpress = `
+function add_action($name, $callback) { $GLOBALS['actions'][$name][] = $callback; }
+function run($name) { foreach ($GLOBALS['actions'][$name] ?? [] as $callback) if (is_callable($callback)) $callback(); }
+function wp_enqueue_style(...$args) {}
+function wp_enqueue_script_module($handle, $src) { echo $handle, ' ', $src, "\\n"; }
+function get_theme_file_uri($path) { return $path; }
+function register_block_type($path) {}
+function get_block_wrapper_attributes() { return ''; }
+`;
+const client = 'http://127.0.0.1:1234/client.js';
+
+it('serves a development build of a theme at once, though OPcache has the one before it', async () => {
+	const f = await fixture();
+	const config = { root: f.root, outDir: 'theme' };
+	const write = async (text: string) => {
+		await writeFile(
+			join(f.root, 'src/theme/index.xph'),
+			`---\nimport Layout from '../components/Layout.xph';\n---\n<Layout><h1>${text}</h1></Layout>`,
+		);
+		await writeFile(join(f.root, 'src/theme/single.php'), `<?php echo "Native ${text}";`);
+		const result = await themeBuild(config, { dev: true, client });
+		expect(errors(result)).toEqual([]);
+		return result.revision!;
+	};
+	const first = await write('one');
+	await age(f.out);
+	const out = JSON.stringify(f.out);
+	const server = await serve(
+		f.root,
+		`${wordpress} require ${out} . '/functions.php'; require ${out} . '/index.php'; require ${out} . '/single.php'; run('wp_enqueue_scripts');`,
+	);
+	try {
+		const before = await server.get();
+		expect(before).toContain('<h1>one</h1>');
+		expect(before).toContain(`xph/live-reload ${client}?build=${first}\n`);
+		const second = await write('two');
+		expect(second).not.toBe(first);
+		const after = await server.get();
+		expect(after).toContain('<h1>two</h1>');
+		expect(after).toContain('Native two');
+		expect(after).toContain(`xph/live-reload ${client}?build=${second}\n`);
+		// Again within the same second.
+		const third = await write('three');
+		const last = await server.get();
+		expect(last).toContain('Native three');
+		expect(last).toContain(`?build=${third}\n`);
+		expect(JSON.parse(await readFile(join(f.out, 'dev.json'), 'utf8')).revision).toBe(third);
+	} finally {
+		server.stop();
+	}
+	// Deployed builds leave this to OPcache.
+	expect((await themeBuild(config)).revision).toBeUndefined();
+	const register = await readFile(join(f.out, 'register.php'), 'utf8');
+	expect(register).not.toContain('opcache');
+	expect(register).not.toContain('_revision');
+	expect(await readFile(join(f.out, 'manifest.php'), 'utf8')).not.toContain('?build=');
+});
+
+it('tags a theme page only once functions.php and register.php are of the build too', async () => {
+	const f = await fixture();
+	const config = { root: f.root, outDir: 'theme' };
+	const files = ['functions.php', 'register.php'];
+	const read = () => Promise.all(files.map((file) => readFile(join(f.out, file), 'utf8')));
+	await themeBuild(config, { dev: true, client });
+	const before = await read();
+	const { revision } = await themeBuild(config, { dev: true, client });
+	const after = await read();
+	const render = async () =>
+		(
+			await exec('php', [
+				'-r',
+				`${wordpress} require $argv[1] . '/functions.php'; require $argv[1] . '/index.php'; run('wp_enqueue_scripts');`,
+				f.out,
+			])
+		).stdout;
+	expect(await render()).toContain(`?build=${revision}\n`);
+	// As when OPcache still has one of them.
+	for (const [index, file] of files.entries()) {
+		await writeFile(join(f.out, file), before[index]);
+		const page = await render();
+		expect(page).toContain('xph/live-reload');
+		expect(page).not.toContain(`?build=${revision}\n`);
+		await writeFile(join(f.out, file), after[index]);
+	}
+});
+
+it('serves a development build of blocks at once, though OPcache has the one before it', async () => {
+	const f = await fixture();
+	await rm(join(f.root, 'src/theme'), { recursive: true });
+	const helper = JSON.stringify(join(process.cwd(), 'packages/xph-wordpress/src/index.ts'));
+	const config = { root: f.root, outDir: 'theme' };
+	const write = async (text: string) => {
+		await writeFile(
+			join(f.root, 'src/Block.xph'),
+			`---\nimport { defineBlock } from ${helper};\nexport const block = defineBlock({ name: 'theme/notice', title: 'Notice' });\n---\n<p>${text}</p>`,
+		);
+		const result = await themeBuild(config, { dev: true, client });
+		expect(errors(result)).toEqual([]);
+		return result.revision!;
+	};
+	const first = await write('one');
+	await age(f.out);
+	const out = JSON.stringify(f.out);
+	const server = await serve(
+		f.root,
+		`${wordpress} $file = 'mine'; require ${out} . '/register.php'; echo "file: $file\n"; run('wp_head'); $attributes = []; require ${out} . '/blocks/theme/notice/render.php';`,
+	);
+	try {
+		const before = await server.get();
+		expect(before).toContain('one</p>');
+		expect(before).toContain('file: mine');
+		expect(before).toContain(`${client}?build=${first}`);
+		const second = await write('two');
+		const after = await server.get();
+		expect(after).toContain('two</p>');
+		expect(after).toContain(`${client}?build=${second}`);
+	} finally {
+		server.stop();
+	}
+});
+
 it('supports nested templates, mixed blocks, defaults and independent theme runtimes', async () => {
 	const a = await fixture();
 	const b = await fixture();
@@ -401,7 +561,8 @@ it('swaps styles for <style> edits, reloads for markup, and ignores the WordPres
 		void (async () => {
 			try {
 				for await (const chunk of response.body!.pipeThrough(new TextDecoderStream()))
-					for (const [, event] of chunk.matchAll(/^event: (.*)$/gm)) events.push(event);
+					for (const [, event] of chunk.matchAll(/^event: (.*)$/gm))
+						if (event !== 'current') events.push(event);
 			} catch {
 				/* Aborted. */
 			}
