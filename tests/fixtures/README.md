@@ -1,6 +1,6 @@
 # Compiler fixtures
 
-Generated with xph commit `83bef27` from the sibling `../xph` checkout.
+Generated with xph commit `c210c3c` from the sibling `../xph` checkout.
 `source/resources` contains the inputs; `debug` and `production` contain the real
 compiler output. `runtime.php` is the unmodified upstream runtime, shared by both
 builds when PHPUnit copies them into temporary directories. The upstream MIT
@@ -19,7 +19,7 @@ for (const debug of [false, true]) {
   const outDir = resolve('tests/fixtures', debug ? 'debug' : 'production');
   const result = await build({
     root: resolve('tests/fixtures/source'),
-    srcDir: '.', outDir, assetBase: '/xph/', debug,
+    target: 'php', srcDir: '.', outDir, assetBase: '/xph/', debug,
   });
   if (result.diagnostics.some(d => d.severity === 'error')) {
     throw new Error(JSON.stringify(result.diagnostics));
@@ -34,7 +34,7 @@ Review generated changes, update the upstream commit above, and run `composer te
 `XPH_RUNTIME_PATH` can override the runtime for both PHP test classes. PHP functions
 are process-global, so one suite run uses one runtime version.
 
-`server-error` is a standalone `compile()` fixture with `debug: true` and
+`server-error` is a standalone `compile()` fixture with `target: 'php'`, `debug: true` and
 `scopeId: 'component'`, using its adjacent `component.xph` as input. It reproduces
 PHP's `Can only throw objects` error and source IDs relative to `resources`.
 Its hand-written `manifest.php` registers the compiled file as `component` with no assets or dependencies.
