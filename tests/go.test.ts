@@ -81,7 +81,14 @@ async function project(target: 'php' | 'go', root: string) {
 		await writeFile(join(root, 'src', name), source);
 	return build(
 		target === 'go'
-			? { target, root, srcDir: 'src', outDir: 'app/views', assetBase: '/assets/', renderers }
+			? {
+					target,
+					root,
+					srcDir: 'src',
+					outDir: 'app/views',
+					assetBase: '/assets/',
+					renderers,
+				}
 			: { root, srcDir: 'src', outDir: 'dist', assetBase: '/assets/', renderers },
 	);
 }

@@ -18,7 +18,7 @@ xph looks like Astro but is not Astro:
 - There is no `Astro` global: templates read `props.name`, declared in `Props`.
 - Request-time data comes from a `<script is:server>` block in the target's language, which
   returns the data declared in `Server`; templates read it as `server.name`.
-- Templates support a fixed set of expressions: `.map()`, but no `.filter()` or `.join()`.
+- Templates support a fixed set of expressions: `.map()` and `JSON.stringify()`, but no `.filter()` or `.join()`.
 - Output is escaped by default; `set:html` inserts trusted HTML.
 - Plain `<script>` blocks run in the browser. React, Preact, Vue and Svelte components are islands that render only in the browser and take props through `publicClientData`.
 

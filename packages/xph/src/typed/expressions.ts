@@ -8,6 +8,7 @@ import {
 	isOption,
 	option,
 	pascal,
+	sameType,
 	structOf,
 	unwrap,
 	type RT,
@@ -37,6 +38,44 @@ export interface UnionArm<E, V> {
 const STRING: RT = { k: 'string' };
 const NUMBER: RT = { k: 'number' };
 const BOOL: RT = { k: 'bool' };
+
+/** Whether a value of type `from` can be one of type `to`, as far as the types tell. */
+function accepts(to: RT, from: RT): boolean {
+	if (sameType(to, from) || to.k === 'json' || from.k === 'json') return true;
+	if (to.k === 'option') return from.k === 'unit' || accepts(to.of, unwrap(from));
+	if (from.k === 'option') return false;
+	if (to.k === 'union') return to.variants.some((variant) => accepts(variant.rt, from));
+	if (from.k === 'union') return from.variants.every((variant) => accepts(to, variant.rt));
+	if (to.k === 'scalar') return ['string', 'enum', 'number', 'bool'].includes(from.k);
+	if (to.k === 'string') return from.k === 'enum';
+	if (to.k === 'enum')
+		return (
+			from.k === 'string' || (from.k === 'enum' && from.values.every((v) => to.values.includes(v)))
+		);
+	if (to.k === 'vec') return from.k === 'vec' && (from.of.k === 'unit' || accepts(to.of, from.of));
+	const source = structOf(from);
+	if (to.k === 'map')
+		return from.k === 'map'
+			? accepts(to.of, from.of)
+			: !!source && source.fields.every((field) => accepts(to.of, field.rt));
+	const struct = structOf(to);
+	if (!struct || !source) return false;
+	return (
+		struct.fields.every((field) => {
+			const given = source.fields.find((other) => other.json === field.json);
+			if (!given) return field.optional || field.rt.k === 'option';
+			return (
+				(field.optional || !given.optional) &&
+				accepts(field.optional ? option(field.rt) : field.rt, given.rt)
+			);
+		}) &&
+		source.fields.every(
+			({ json, rt }) =>
+				struct.fields.some((field) => field.json === json) ||
+				(!!struct.extra && accepts(struct.extra, rt)),
+		)
+	);
+}
 
 const isMarkup = (n: ts.Node): n is ts.JsxElement | ts.JsxSelfClosingElement | ts.JsxFragment =>
 	ts.isJsxElement(n) || ts.isJsxSelfClosingElement(n) || ts.isJsxFragment(n);
@@ -120,6 +159,14 @@ export abstract class TypedExpressions<
 	protected abstract item(list: string, index: string): string;
 	/** The optional value of a dictionary's key. */
 	protected abstract entry(map: string, key: string): string;
+	/** A list of `body`, computed for each item of `list`. */
+	protected abstract mapped(
+		list: E,
+		item: string,
+		index: string | undefined,
+		body: string,
+		of: RT,
+	): string;
 	/** A value as the key of a dictionary. */
 	protected abstract key(code: string): string;
 	/** A declared property or an index-signature key of a struct, by a key known at request time. */
@@ -143,6 +190,12 @@ export abstract class TypedExpressions<
 		rt: RT,
 		union: Union,
 		property: string,
+	): string;
+	/** A union that holds a value of one of its variants. */
+	protected abstract inVariant(
+		union: Union,
+		variant: ReturnType<T['unionVariants']>[number],
+		code: string,
 	): string;
 	/** What a union's variable holds in the arm of one variant. */
 	protected abstract payload(name: string, variant: ReturnType<T['unionVariants']>[number]): E;
@@ -279,7 +332,63 @@ export abstract class TypedExpressions<
 			);
 		if (ts.isArrayLiteralExpression(n) && target.k === 'vec') return this.arrayLiteral(n, target);
 		if (ts.isObjectLiteralExpression(n) && structOf(target)) return this.objectLiteral(n, target);
+		const union = unwrap(target);
+		if (ts.isObjectLiteralExpression(n) && union.k === 'union') {
+			const variant = this.literalVariant(n, union);
+			if (variant) {
+				const code = this.inVariant(union, variant, this.objectLiteral(n, variant.rt));
+				return isOption(target) ? this.some(code, union) : code;
+			}
+		}
+		if (target.k === 'vec') {
+			const map = this.mapCall(n);
+			if (map) return this.mapValue(map, target.of);
+		}
 		return this.coerce(this.typed(n), target);
+	}
+
+	/**
+	 * The variant of an untagged union that an object literal is, if its type tells. Converting it as
+	 * data instead takes the first variant that accepts it, which may not have all of its fields.
+	 */
+	private literalVariant(n: ts.ObjectLiteralExpression, union: Union) {
+		if (union.tag !== undefined) return;
+		const rt = this.typeAt(n);
+		const same = this.sameVariant(union, rt);
+		if (same) return same;
+		const struct = structOf(rt);
+		if (!struct) return;
+		const declared = (variant: RT) =>
+			struct.fields.filter(({ json }) => structOf(variant)?.fields.some((f) => f.json === json))
+				.length;
+		const [best, next] = (
+			this.types.unionVariants(union) as ReturnType<T['unionVariants']>[number][]
+		)
+			.filter((variant) => structOf(variant.rt) && accepts(variant.rt, rt))
+			.sort((a, b) => declared(b.rt) - declared(a.rt));
+		if (best && (!next || declared(best.rt) > declared(next.rt))) return best;
+	}
+
+	/** The variant of an untagged union with exactly this type. */
+	protected sameVariant(union: Union, rt: RT) {
+		if (union.tag !== undefined) return;
+		return (this.types.unionVariants(union) as ReturnType<T['unionVariants']>[number][]).find(
+			(variant) => sameType(variant.rt, rt),
+		);
+	}
+
+	/** Emit `list.map(…)` as a list of `of`. */
+	private mapValue(
+		{ list, item, index, body }: NonNullable<ReturnType<Expressions['mapCall']>>,
+		of: RT,
+	): string {
+		return this.mapped(
+			this.narrowed(this.typed(list)),
+			this.parameterName(item),
+			index && this.parameterName(index),
+			this.emitAs(body, of),
+			of,
+		);
 	}
 
 	/** Emit an argument of a Server method. */
@@ -310,6 +419,7 @@ export abstract class TypedExpressions<
 					this.entry(`${base.code}.${extra.ident}`, this.text(name)),
 					option(extra.rt),
 				);
+			if (index < 0 && struct.literal) return this.literal(undefined);
 			if (index < 0) return this.fail(n, `Unknown property ${name}.`);
 			const field = struct.fields[index];
 			return this.part(
@@ -341,7 +451,7 @@ export abstract class TypedExpressions<
 			}
 			const payload = this.payload(value, variant);
 			const struct = structOf(variant.rt);
-			if (struct?.fields.some((f) => f.json === name) || struct?.extra)
+			if (struct?.fields.some((f) => f.json === name) || struct?.extra || struct?.literal)
 				arms.push({ variant, result: this.member(payload, name, n) });
 			else if (variant.rt.k === 'vec' && name === 'length')
 				arms.push({ variant, result: this.temporary(this.payloadLength(payload), NUMBER) });
@@ -356,21 +466,18 @@ export abstract class TypedExpressions<
 		return this.temporary(this.match(base, value, arms, rt, union, name), rt);
 	}
 
+	/** The types of the items that `map` callbacks take. */
+	private readonly items = new Map<ts.ParameterDeclaration, RT>();
 	/** The type of a template parameter, and whether it is an item of a list that `map` goes over. */
 	parameter(declaration: ts.ParameterDeclaration): { rt: RT; item: boolean } {
-		const arrow = declaration.parent;
-		const call = arrow.parent;
-		if (
-			ts.isArrowFunction(arrow) &&
-			ts.isCallExpression(call) &&
-			call.arguments[0] === arrow &&
-			ts.isPropertyAccessExpression(call.expression) &&
-			call.expression.name.text === 'map' &&
-			this.checker.isArrayType(this.checker.getTypeAtLocation(call.expression.expression))
-		) {
-			if (arrow.parameters[1] === declaration) return { rt: NUMBER, item: false };
-			const list = unwrap(this.typed(call.expression.expression).rt);
+		const known = this.items.get(declaration);
+		if (known) return { rt: known, item: true };
+		const map = this.mapCall(declaration.parent.parent);
+		if (map?.index === declaration) return { rt: NUMBER, item: false };
+		if (map?.item === declaration) {
+			const list = unwrap(this.typed(map.list).rt);
 			if (list.k !== 'vec') return this.fail(declaration, 'map requires an array.');
+			this.items.set(declaration, list.of);
 			return { rt: list.of, item: true };
 		}
 		const type = declaration.type
@@ -521,6 +628,14 @@ export abstract class TypedExpressions<
 					? list.elements.map((item) => this.typed(item).code)
 					: this.typed(list).code);
 			return this.temporary(this.slotString(name, args), STRING);
+		}
+		const json = this.jsonText(n);
+		if (json) return this.temporary(json, STRING);
+		const map = this.mapCall(n);
+		if (map) {
+			const rt = this.typeAt(n);
+			if (rt.k !== 'vec') return this.fail(n, 'Unsupported array literal.');
+			return this.temporary(this.mapValue(map, rt.of), rt);
 		}
 		const method = this.serverMethod(n);
 		if (method) {

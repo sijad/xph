@@ -196,7 +196,11 @@ pub fn defined_scalar(value: &(impl Value + ?Sized)) -> Result<Scalar> {
 
 /// JavaScript truthiness.
 pub fn truthy(value: &(impl Value + ?Sized)) -> bool {
-    match value.value() {
+    truthy_ref(value.value())
+}
+
+pub(crate) fn truthy_ref(value: ValueRef<'_>) -> bool {
+    match value {
         ValueRef::Undefined | ValueRef::Null => false,
         ValueRef::Bool(value) => value,
         ValueRef::Num(value) => value != 0.0 && !value.is_nan(),

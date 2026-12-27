@@ -19,12 +19,13 @@ it('keeps specialized attributes equivalent to generic validation for scalars an
 		'ping',
 		'draggable',
 		'download',
+		'popover',
 		'x-show',
 		'@click.prevent',
 		':class',
 	];
 	const cases = attributes.flatMap((name) =>
-		['a', 'img'].map((tag) => [name, attributeKind(name), tag]),
+		['a', 'img', 'x-tag'].map((tag) => [name, attributeKind(name, tag), tag]),
 	);
 	const encoded = Buffer.from(JSON.stringify(cases)).toString('base64');
 	const values = Buffer.from(
@@ -89,7 +90,7 @@ interface Props { value: string; attrs: { title: string } }
 	// String-typed text attributes escape inline and fall back to the helper for other values.
 	for (const [name, kind] of [
 		['title', 0],
-		['aria-label', 2],
+		['aria-label', 0],
 	])
 		expect(result.php).toContain(
 			`(\\is_string($__xph_value = ${value}) ? ' ${name}="' . \\htmlspecialchars($__xph_value, \\ENT_QUOTES | \\ENT_SUBSTITUTE, 'UTF-8') . '"' : \\Xph\\attributeValue('${name}', $__xph_value, ${kind}, 'input'))`,
@@ -191,4 +192,42 @@ it('takes the attributes of Alpine as they are written, as Astro does', async ()
 		['<xph.self @click="x" />', 'Components take props: put `@click` on an element.'],
 	])
 		expect((await render(template)).messages).toEqual([message]);
+});
+
+// What Astro's `addAttribute` writes for each value, with an empty value spelled `=""`.
+it.each([
+	['title', 'p', '="false"', '="true"', '="0"', '=""', '="x"'],
+	['class', 'p', '="false"', '="true"', '="0"', '=""', '="x"'],
+	['href', 'a', '="false"', '="true"', '="0"', '=""', '="x"'],
+	['srcset', 'img', '="false"', '="true"', '="0"', '=""', '="x"'],
+	['style', 'p', '="false"', '="true"', '="0"', '=""', '="x"'],
+	['hx-boost', 'p', '="false"', '="true"', '="0"', '=""', '="x"'],
+	['wire:poll', 'p', '="false"', '="true"', '="0"', '=""', '="x"'],
+	['disabled', 'p', null, '', null, null, ''],
+	['disabled', 'x-tag', '="false"', '="true"', '="0"', '=""', '="x"'],
+	['hidden', 'p', null, '', '="0"', '=""', '="x"'],
+	['download', 'x-tag', '="false"', '="true"', '="0"', '=""', '="x"'],
+	['popover', 'x-tag', null, '', '="0"', '=""', '="x"'],
+])('writes %s on <%s> like Astro', (name, tag, ...expected) => {
+	for (const nothing of [null, undefined]) expect(staticAttribute(name!, nothing, tag!)).toBe('');
+	expect([false, true, 0, '', 'x'].map((value) => staticAttribute(name!, value, tag!))).toEqual(
+		expected.map((text) => (text === null ? '' : ' ' + name + text)),
+	);
+});
+
+it.each([
+	'wire:model.live.debounce.500ms="a > b"',
+	'wire:poll.15s',
+	`data-on:click__debounce.500ms="a = '}'"`,
+	'hx-status:4xx="{"',
+])('finds the server block after an expression with %s', async (attribute) => {
+	const source = `---
+export interface Server { n: number }
+---
+{true && <p ${attribute}>{'<script>'}</p>}
+<script is:server>return { n: 1 };</script>
+<b>{server.n}</b>`;
+	const result = await compile(source, { filename: 'Late.xph', target: 'js' });
+	expect(result.diagnostics).toEqual([]);
+	expect(result.hasServerBlock).toBe(true);
 });

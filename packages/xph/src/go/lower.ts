@@ -25,7 +25,8 @@ export class GoLowering extends TypedLowering<TypedValue, GoExpressions> {
 				? this.data(this.typed.typed(data.node).code)
 				: `xph.PublicObject(${data.entries
 						.map(
-							(entry) => `xph.Public(${goString(entry.key)}, ${value(entry.value)}, ${entry.omit})`,
+							(entry) =>
+								`xph.Public(${goString(entry.key)}, ${value(entry.value)}, ${entry.optional || !entry.nullable})`,
 						)
 						.join(', ')})`;
 		const code = `xph.PublicJSON(${value(data)})`;

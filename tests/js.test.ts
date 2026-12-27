@@ -81,6 +81,8 @@ console.log(JSON.stringify(out));`,
 
 	it.each(cases.map((c, i) => [i, c[0]] as const))('renders case %i (%s) like PHP', (i) => {
 		expect(js[i]).toEqual(php[i]);
+		if (['Booleans', 'Json', 'Libraries', 'Maps'].includes(cases[i][0]))
+			expect(php[i].error).toBeUndefined();
 	});
 });
 

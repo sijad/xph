@@ -4,22 +4,22 @@
 use std::fmt::Write;
 
 use crate::data::{Data, ToData};
-use crate::value::{Value, ValueRef, truthy};
+use crate::value::{Value, ValueRef, truthy, truthy_ref};
 use crate::{Error, Html, Result};
 
 /// Attribute serialization modes; the compiler passes these for attribute names it classified.
 pub mod kind {
+    /// Booleans are `"true"` and `"false"`.
     pub const TEXT: u8 = 0;
+    /// The name alone for a truthy value, and nothing for a falsy one.
     pub const BOOLEAN: u8 = 1;
-    /// Booleans serialize as `"true"`/`"false"` text.
-    pub const ARIA_DATA: u8 = 2;
+    /// The name alone for `true`, nothing for `false`, and otherwise text.
+    pub const OPTIONAL: u8 = 2;
     pub const URL: u8 = 3;
     pub const URL_LIST: u8 = 4;
     pub const STYLE: u8 = 5;
     /// On `<set>` and `<animate>`, values for another attribute, which may be a URL.
     pub const ANIMATION: u8 = 6;
-    /// `true` is the attribute without a value, and other values are text: `download`.
-    pub const OPTIONAL: u8 = 7;
 }
 
 const VOID: [&str; 14] = [
@@ -43,7 +43,7 @@ const URL_ATTRIBUTES: [&str; 13] = [
 ];
 const URL_LISTS: [&str; 4] = ["srcset", "imagesrcset", "ping", "archive"];
 const ANIMATION_VALUES: [&str; 4] = ["to", "from", "by", "values"];
-const BOOLEAN_ATTRIBUTES: [&str; 25] = [
+const BOOLEAN_ATTRIBUTES: [&str; 28] = [
     "allowfullscreen",
     "async",
     "autofocus",
@@ -53,8 +53,9 @@ const BOOLEAN_ATTRIBUTES: [&str; 25] = [
     "default",
     "defer",
     "disabled",
+    "disablepictureinpicture",
+    "disableremoteplayback",
     "formnovalidate",
-    "hidden",
     "inert",
     "ismap",
     "itemscope",
@@ -68,6 +69,8 @@ const BOOLEAN_ATTRIBUTES: [&str; 25] = [
     "readonly",
     "required",
     "reversed",
+    "scoped",
+    "seamless",
     "selected",
 ];
 const UNSAFE_ELEMENTS: [&str; 12] = [
@@ -150,7 +153,7 @@ fn is_attribute_name(name: &str) -> bool {
 }
 
 /// Classify a validated, lowercase attribute name.
-pub fn attribute_kind(lower: &str) -> u8 {
+pub fn attribute_kind(lower: &str, tag: &str) -> u8 {
     if lower == "style" {
         kind::STYLE
     } else if URL_ATTRIBUTES.contains(&lower) {
@@ -159,13 +162,10 @@ pub fn attribute_kind(lower: &str) -> u8 {
         kind::URL_LIST
     } else if ANIMATION_VALUES.contains(&lower) {
         kind::ANIMATION
-    } else if ["aria-", "data-", "x-", "@", ":"]
-        .iter()
-        .any(|prefix| lower.starts_with(prefix))
-        || matches!(lower, "contenteditable" | "draggable" | "spellcheck")
-    {
-        kind::ARIA_DATA
-    } else if lower == "download" {
+    } else if tag.contains('-') && lower != "popover" {
+        // Custom elements define what their attributes mean; `popover` is the browser's own.
+        kind::TEXT
+    } else if matches!(lower, "hidden" | "download" | "popover") {
         kind::OPTIONAL
     } else if BOOLEAN_ATTRIBUTES.contains(&lower) {
         kind::BOOLEAN
@@ -252,7 +252,7 @@ fn attribute_value(
     tag: &str,
     spread: bool,
 ) -> Result<()> {
-    if matches!(kind, kind::TEXT | kind::ARIA_DATA)
+    if matches!(kind, kind::TEXT | kind::OPTIONAL)
         || (kind == kind::URL && matches!(value, ValueRef::Str(text) if obviously_safe_url(text)))
     {
         if let ValueRef::Str(text) = value {
@@ -299,16 +299,14 @@ fn attribute_value(
         }
     }
     let text = match (kind, value) {
-        (kind::ARIA_DATA, ValueRef::Bool(value)) => if value { "true" } else { "false" }.to_owned(),
-        (kind::BOOLEAN, ValueRef::Bool(false)) => return Ok(()),
-        (kind::BOOLEAN, _) => {
-            out.push(' ');
-            out.push_str(name);
+        (kind::BOOLEAN, _) | (kind::OPTIONAL, ValueRef::Bool(_)) => {
+            if truthy_ref(value) {
+                out.push(' ');
+                out.push_str(name);
+            }
             return Ok(());
         }
-        (_, ValueRef::Bool(false)) => return Ok(()),
-        (kind::OPTIONAL, ValueRef::Bool(true)) => String::new(),
-        (_, ValueRef::Bool(true)) => "true".to_owned(),
+        (_, ValueRef::Bool(value)) => value.to_string(),
         (_, ValueRef::Str(text)) => escape(text),
         (_, value) => scalar_text(value),
     };
@@ -449,10 +447,12 @@ pub fn merge<const N: usize>(groups: [Props; N]) -> Props {
 }
 
 fn combine_classes(mut props: Props, scope: Option<&str>) -> Props {
-    let mut values = vec![
-        props.get("class").cloned().unwrap_or_default(),
-        props.get("class:list").cloned().unwrap_or_default(),
-    ];
+    // `class={false}` is text, as other attributes are, but `class:list={[false]}` adds nothing.
+    let class = match props.get("class").cloned().unwrap_or_default() {
+        Data::Bool(value) => Data::Str(value.to_string()),
+        class => class,
+    };
+    let mut values = vec![class, props.get("class:list").cloned().unwrap_or_default()];
     if let Some(scope) = scope {
         values.push(Data::Str(scope.to_owned()));
     }
@@ -540,7 +540,7 @@ impl Out {
             &mut self.buffer,
             name,
             value.value(),
-            attribute_kind(&lower),
+            attribute_kind(&lower, tag),
             tag,
             false,
         )
@@ -559,7 +559,7 @@ impl Out {
                 }
                 return Err(Error::new(format!("Unsupported HTML attribute: {name}")));
             }
-            let kind = attribute_kind(&lower);
+            let kind = attribute_kind(&lower, tag);
             if let (kind::STYLE, Data::Map(styles)) = (kind, value) {
                 let text = style_string(styles)?;
                 attribute_value(
@@ -657,9 +657,8 @@ mod tests {
         let mut out = Out::new();
         out.attr("disabled", kind::BOOLEAN, "button", &true)
             .unwrap();
-        out.attr("hidden", kind::BOOLEAN, "div", &false).unwrap();
-        out.attr("aria-hidden", kind::ARIA_DATA, "div", &true)
-            .unwrap();
+        out.attr("hidden", kind::OPTIONAL, "div", &false).unwrap();
+        out.attr("aria-hidden", kind::TEXT, "div", &true).unwrap();
         out.attr("title", kind::TEXT, "div", &Some("a\"b".to_owned()))
             .unwrap();
         out.attr("title", kind::TEXT, "div", &None::<String>)
@@ -670,7 +669,7 @@ mod tests {
         out.attribute("@click.once", "a", "b").unwrap();
         assert_eq!(
             out.as_str(),
-            r#" disabled aria-hidden="true" title="a&quot;b" width="2.5" draggable="false" download="" @click.once="b""#
+            r#" disabled aria-hidden="true" title="a&quot;b" width="2.5" draggable="false" download @click.once="b""#
         );
     }
 

@@ -145,8 +145,8 @@ document.body.append(islands[0]);
 await new Promise((r) => setTimeout(r, 20));
 log.push(islands[0].textContent);
 for (const island of islands) island.remove();
-await until(() => islands.every((island) => !island.textContent));
-log.push(islands.map((island) => island.textContent));
+await until(() => islands.every((island) => !island.hasAttribute('mounted')));
+log.push(islands.map((island) => island.textContent.trim()));
 console.log(JSON.stringify(log));
 process.exit();`,
 		);
@@ -157,7 +157,8 @@ process.exit();`,
 			['8', '8', '8s', 'plain', '8'],
 			// Moving it kept its state.
 			'8',
-			['', '', '', '', ''],
+			// Page caches, such as Turbo's, keep what the server sent.
+			['Loading', '', '', '', ''],
 		]);
 	}, 60_000);
 
@@ -179,63 +180,118 @@ process.exit();`,
 	}, 60_000);
 });
 
-it('sends only declared data', async () => {
+it('sends data as it is, and empty objects as objects', async () => {
 	const root = await project({
 		'src/Clock.vue': '<template><i>clock</i></template>',
 		'src/Page.xph': `---
 import Clock from './Clock.vue';
-type Item = { a: string } | { b: string; c?: { d: number } };
-type Overlap = { a?: string; b: string } | { b: string; c: string } | { b: string; e: { f?: number } } | { b: string; e: { g: number } };
-export interface Props { user: { name: string }; items: Item[]; overlaps?: Overlap[] }
+type Block = { kind: 'a'; tags: string[] } | { kind: 'b'; tags: Record<string, string> };
+export interface Props {
+	user: { name: string }; scores: Record<string, number>; options: { a?: number };
+	groups: { on: boolean; by: Record<string, string[]> }[]; blocks: Block[];
+	either: string[] | { by: Record<string, string> }; index: { ids: string[]; [key: string]: string[] | Record<string, string> };
+	none?: string;
+}
 ---
-<Clock publicClientData={{ user: props.user, items: props.items, overlaps: props.overlaps }} />`,
+<Clock publicClientData={{ user: props.user, scores: props.scores, options: props.options, groups: props.groups, blocks: props.blocks, either: props.either, index: props.index, none: props.none, empty: {} }} />
+<Clock publicClientData={{ either: props.either }} />`,
 	});
 	const config = { root, renderers: [vue()] };
 	const js = await build({ ...config, target: 'js', outDir: 'js' });
 	const php = await build({ ...config, target: 'php', outDir: 'php' });
 	expect([...errors(js), ...errors(php)]).toEqual([]);
-	const run = (props: unknown) => {
-		const options = { cwd: root, input: JSON.stringify(props), encoding: 'utf8' as const };
+	const data = {
+		// Types are not checked when rendering.
+		user: { name: 'Ann', extra: { list: [1, null], on: true } },
+		scores: {},
+		options: {},
+		groups: [
+			{ on: true, by: {} },
+			{ on: false, by: { 0: [], 1: ['x'] } },
+		],
+		blocks: [
+			{ kind: 'a', tags: [] },
+			{ kind: 'b', tags: {} },
+		],
+		either: { by: {} },
+		index: { ids: [], other: [] },
+	};
+	for (const either of [data.either, [], ['x']]) {
+		const props = { ...data, either };
+		const input = JSON.stringify(props);
 		const module = `let text = ''; for await (const part of process.stdin) text += part;
 const { default: page } = await import('./js/components/Page.js');
-try { console.log(await page.render(JSON.parse(text))); } catch (e) { while (e.cause) e = e.cause; console.log('error ' + e.message); }`;
-		const script = `require 'php/xph.php'; try { echo \\Xph\\render('Page', json_decode(stream_get_contents(STDIN), true)); } catch (\\Throwable $e) { while ($e->getPrevious()) $e = $e->getPrevious(); echo 'error ' . $e->getMessage(); }`;
-		return [
-			execFileSync(process.execPath, ['--input-type=module', '-e', module], options).trim(),
-			execFileSync('php', ['-r', script], options).trim(),
-		];
-	};
-	const secret = 'SECRET';
-	const [first, second] = run({
-		user: { name: 'Ann', secret },
-		items: [
-			{ a: 'A', secret },
-			{ b: 'B', c: { d: 1, secret }, secret },
-		],
+console.log(await page.render(JSON.parse(text)));`;
+		const script = `require 'php/xph.php'; echo \\Xph\\render('Page', json_decode(stream_get_contents(STDIN), true));`;
+		const options = { cwd: root, input, encoding: 'utf8' as const };
+		for (const html of [
+			execFileSync(process.execPath, ['--input-type=module', '-e', module], options),
+			execFileSync('php', ['-r', script], options),
+		]) {
+			const [first, second] = [...html.matchAll(/ props="(.*?)"/g)].map((match) =>
+				match[1].replaceAll('&quot;', '"'),
+			);
+			expect(first).toBe(JSON.stringify({ ...props, empty: {} }));
+			expect(second).toBe(JSON.stringify({ either }));
+		}
+	}
+}, 30_000);
+
+it('tells lists, objects and missing fields apart in PHP', async () => {
+	const root = await project({
+		'src/Clock.vue': '<template><i>clock</i></template>',
+		'src/Page.xph': `---
+import Clock from './Clock.vue';
+type Tagged = { kind: 'a'; title?: string } | { kind: 'b'; title: string | null };
+export interface Props {
+	shared: { items: string[] } | { items: Record<string, string> };
+	deep: { a: { items: { o: { x?: number } }[] } } | { a: { items: Record<string, string>; n?: number } };
+	list: Record<string, string>[] | { a?: string };
+	user: { title?: string; nick?: string | null; email: string | null };
+	either: { t?: string } | { t: string | null; u: number };
+	tagged: Tagged[];
+}
+---
+<Clock publicClientData={props} />`,
 	});
-	expect(first).toContain(
-		'props="{&quot;user&quot;:{&quot;name&quot;:&quot;Ann&quot;},&quot;items&quot;:[{&quot;a&quot;:&quot;A&quot;},{&quot;b&quot;:&quot;B&quot;,&quot;c&quot;:{&quot;d&quot;:1}}]}"',
-	);
-	expect(second).toBe(first);
-	// Of alternatives that all fit, the one that declares the most.
-	const overlaps = [
-		{ b: 'B', c: 'C' },
-		{ a: 'A', b: 'B' },
-		{ b: 'B', e: { g: 1 } },
-		{ b: 'B', e: { f: 1 } },
-	];
-	for (const output of run({
-		user: { name: 'Ann' },
-		items: [],
-		overlaps: overlaps.map((item) => ({ ...item, secret })),
-	}))
-		expect(output).toContain(
-			`&quot;overlaps&quot;:${JSON.stringify(overlaps).replaceAll('"', '&quot;')}}`,
+	const config = { root, renderers: [vue()], target: 'php' as const, outDir: 'php' };
+	expect(errors(await build(config))).toEqual([]);
+	const user = { email: null };
+	const base = {
+		shared: { items: ['a', 'b'] },
+		deep: { a: { items: [{ o: {} }] } },
+		list: [{}, { k: 'v' }],
+		user,
+		either: { t: null, u: 1 },
+		tagged: [{ kind: 'a' }, { kind: 'b', title: null }],
+	};
+	const nulls = {
+		user: { title: null, nick: null, email: null },
+		tagged: [
+			{ kind: 'a', title: null },
+			{ kind: 'b', title: null },
+		],
+	};
+	const script = `require 'php/xph.php'; echo \\Xph\\render('Page', json_decode(stream_get_contents(STDIN), true));`;
+	for (const [given, expected] of [
+		[{ ...base, ...nulls }, base],
+		[
+			{ ...base, shared: { items: { k: 'v' } }, list: { a: 'x' } },
+			{ ...base, shared: { items: { k: 'v' } }, list: { a: 'x' } },
+		],
+		[
+			{ ...base, shared: { items: [] }, list: [] },
+			{ ...base, shared: { items: [] }, list: [] },
+		],
+	]) {
+		const html = execFileSync('php', ['-r', script], {
+			cwd: root,
+			input: JSON.stringify(given),
+			encoding: 'utf8',
+		});
+		expect(/ props="(.*?)"/.exec(html)![1].replaceAll('&quot;', '"')).toBe(
+			JSON.stringify(expected),
 		);
-	// Data that no declared alternative describes is an error, not a guess.
-	for (const output of run({ user: { name: 'Ann' }, items: [{ secret }] })) {
-		expect(output).toMatch(/^error /);
-		expect(output).not.toContain(secret);
 	}
 }, 30_000);
 
@@ -1324,11 +1380,11 @@ export interface Props {
 	it('restores them in the browser', async () => {
 		const root = await project(files);
 		const date = new Date(at);
-		const { html, output } = await mounted(
+		const { output } = await mounted(
 			{ target: 'js', root, renderers: [react()] },
 			{
 				at: date,
-				list: [{ on: date, 'a"b:': '"x": 1', secret: 'SECRET' }],
+				list: [{ on: date, 'a"b:': '"x": 1' }],
 				// A plain object would put 2 before 10.
 				names: new Map([
 					[10, 'ten'],
@@ -1340,7 +1396,6 @@ export interface Props {
 				n: 0,
 			},
 		);
-		expect(html).not.toContain('SECRET');
 		const text = output[0][0].replace(/<\/?pre>/g, '').replaceAll('&quot;', '"');
 		const day = `Date ${at}`;
 		expect(text).toBe(
@@ -1374,7 +1429,7 @@ export interface Props {
 	it('writes years in PHP as JavaScript reads them', () => {
 		const years = [-1, 0, 9999, 10000];
 		const php = `require ${JSON.stringify(resolve('packages/xph/runtime/runtime.php'))};
-echo \\Xph\\publicJson(['a', 'd'], array_map(fn ($year) => (new DateTime('2000-01-01T00:00:00Z'))->setDate($year, 1, 1), ${JSON.stringify(years)}));`;
+echo \\Xph\\publicJson(array_map(fn ($year) => (new DateTime('2000-01-01T00:00:00Z'))->setDate($year, 1, 1), ${JSON.stringify(years)}));`;
 		const texts: string[] = JSON.parse(
 			execFileSync('php', ['-r', php.replaceAll('\\\\', '\\')], { encoding: 'utf8' }),
 		);
@@ -1384,7 +1439,7 @@ echo \\Xph\\publicJson(['a', 'd'], array_map(fn ($year) => (new DateTime('2000-0
 
 	it('writes DateTime objects in PHP', () => {
 		const php = `require ${JSON.stringify(resolve('packages/xph/runtime/runtime.php'))};
-echo \\Xph\\publicJson(['a', 'd'], [new DateTime('2024-01-01T01:30:00.0059+01:30'), new DateTimeImmutable('@0'), '${at}']);`;
+echo \\Xph\\publicJson([new DateTime('2024-01-01T01:30:00.0059+01:30'), new DateTimeImmutable('@0'), '${at}']);`;
 		expect(execFileSync('php', ['-r', php.replaceAll('\\\\', '\\')], { encoding: 'utf8' })).toBe(
 			`["2024-01-01T00:00:00.005Z","1970-01-01T00:00:00.000Z","${at}"]`,
 		);

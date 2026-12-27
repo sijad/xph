@@ -132,6 +132,18 @@ export class PhpExpressions extends Expressions {
 			);
 		}
 
+		const json = ts.isCallExpression(n) ? this.jsonText(n) : undefined;
+		if (json) return json;
+		const map = this.mapCall(n);
+		if (map) {
+			const list = this.emit(map.list);
+			const item = '$' + this.parameterName(map.item);
+			const body = this.emit(map.body);
+			if (!map.index) return `array_map(fn(${item}) => ${body}, ${list})`;
+			const index = '$' + this.parameterName(map.index);
+			const items = '$__xph_items_' + n.getStart();
+			return `array_map(fn(${item}, ${index}) => ${body}, ${items} = ${list}, array_keys(${items}))`;
+		}
 		const method = ts.isCallExpression(n) ? this.serverMethod(n) : undefined;
 		if (method && ts.isCallExpression(n)) {
 			const base = '$' + (method.shared?.name ?? 'server');

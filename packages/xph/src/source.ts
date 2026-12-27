@@ -51,15 +51,22 @@ export function byteOffset(source: string, bytes: number) {
 	return offset;
 }
 /**
- * An attribute name in the same length that TSX can parse, since `@click.prevent` is no JSX name.
+ * An attribute name in the same length that TSX can parse, since `@click.prevent` and
+ * `hx-status:4xx` are no JSX names.
  * Lowering reads the name from the source.
  */
 export const jsxName = (name: string) =>
-	/^[\w-]+(?::[\w-]+)?$/.test(name)
+	/^[\w-]+(?::[A-Za-z_][\w-]*)?$/.test(name)
 		? name
 		: name.replace(/[^\w-]/g, (c) => (c === ':' || c === '%' ? '_' : '$'));
-/** Attributes that TSX cannot parse, where nothing has been parsed yet. */
-const ALPINE = /(?<=\s)(?:@[\w:.@%-]+(?=[\s=/>])|(?::|x-)[\w:.@%-]+(?==["'`{]))/g;
+/**
+ * Attributes that TSX cannot parse, where nothing has been parsed yet: those of Alpine, and names
+ * of other libraries such as `wire:click.prevent` and `hx-on::load`.
+ */
+const LIBRARY_ATTRIBUTE =
+	/(?<=\s)(?:@[\w:.@%-]+(?=[\s=/>])|(?::|[a-z]+[-:])[\w:.@%-]+(?==["'`{])|(?:data|hx|up|wire|x)[-:][\w:.@%-]+(?=[\s/>]))/g;
+/** The source in the same length, with the names of library attributes as TSX can parse them. */
+export const maskAttributes = (source: string) => source.replace(LIBRARY_ATTRIBUTE, jsxName);
 const EXPRESSION_PREFIX = 'const __ = (';
 const scanner = ts.createScanner(true, ts.LanguageVariant.JSX);
 /** Lengths by text. A component is parsed more than once, and again after each edit elsewhere in it. */
@@ -140,7 +147,7 @@ export function extractServerScript(
 	const blocks: ServerBlock[] = [],
 		diagnostics: Diagnostic[] = [];
 	let masked = source;
-	const measured = source.replace(ALPINE, jsxName);
+	const measured = maskAttributes(source);
 	// Scan HTML tags, skipping frontmatter, comments, quoted attributes and raw text bodies.
 	let i = findFrontmatter(source)?.end ?? 0;
 	while (i < source.length) {

@@ -228,7 +228,10 @@ func Truthy(value any) bool {
 	case float64:
 		return v != 0 && !math.IsNaN(v)
 	}
-	s := view(value)
+	return view(value).truthy()
+}
+
+func (s scalar) truthy() bool {
 	switch s.kind {
 	case kUndefined, kNull:
 		return false

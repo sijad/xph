@@ -140,6 +140,10 @@ export class GoExpressions extends TypedExpressions<TypedValue, GoTypes> {
 				return `xph.ToData(${e.code})`;
 			case 'unit':
 				return 'xph.Null{}';
+			case 'union': {
+				const variant = this.sameVariant(target, e.rt);
+				if (variant) return this.inVariant(target, variant, e.code);
+			}
 		}
 		return `xph.Cast[${t.code(target)}](${e.code})`;
 	}
@@ -176,6 +180,22 @@ export class GoExpressions extends TypedExpressions<TypedValue, GoTypes> {
 	}
 	protected entry(map: string, key: string) {
 		return `xph.Get(${map}, ${key})`;
+	}
+	protected mapped(
+		list: TypedValue,
+		item: string,
+		index: string | undefined,
+		body: string,
+		of: RT,
+	) {
+		const [items, result, i] = [this.temp('items'), this.temp('list'), this.temp('i')];
+		const head = index
+			? `for ${i}, ${item} := range ${items} { _ = ${item}; ${index} := float64(${i}); _ = ${index}; `
+			: `for _, ${item} := range ${items} { _ = ${item}; `;
+		return this.iife(
+			{ k: 'vec', of },
+			`${items} := ${list.code}; ${result} := make([]${this.types.code(of)}, 0, len(${items})); ${head}${result} = append(${result}, ${body}) }; return ${result}`,
+		);
 	}
 	protected key(code: string) {
 		return `xph.Key(${code})`;
@@ -236,6 +256,9 @@ export class GoExpressions extends TypedExpressions<TypedValue, GoTypes> {
 			rt,
 			`${name} := ${base.code}; switch { ${cases} }; panic(xph.NewError(${goString(`Property ${property} is not set on this value`)}))`,
 		);
+	}
+	protected inVariant(union: RT, variant: Variant, code: string) {
+		return `${this.types.code(union)}{${variant.ident}: ${this.some(code, variant.rt)}}`;
 	}
 	protected payload(name: string, variant: Variant) {
 		return { code: `(*${name}.${variant.ident})`, rt: variant.rt };

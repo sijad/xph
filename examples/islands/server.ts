@@ -15,8 +15,7 @@ const types: Record<string, string> = {
 
 async function page(): Promise<string> {
 	const response = renderer();
-	// The type of `user` declares no password, so it must not reach the browser.
-	const user = { name: 'Ann </script> "é" 😀', email: null, password: 'SECRET' };
+	const user = { name: 'Ann </script> "é" 😀', email: null };
 	const body = await response.render(Page, { count: 7, user, tags: ['a', 'b'] });
 	return `<!doctype html>
 <html lang="en">

@@ -5,9 +5,9 @@ import type { MarkupHelper } from '../lower.js';
 import { position, type ServerBlock } from '../source.js';
 import { slotContents } from '../emit.js';
 import {
-	attributeKind,
 	escapeHTML,
 	mergedAttributes,
+	knownKind,
 	staticAttribute,
 	VOID_ELEMENTS,
 } from '../static-html.js';
@@ -190,14 +190,16 @@ export function emitRender(
 		/** An attribute of a known element; constant values are serialized here, reporting unsafe ones. */
 		function attribute(n: Element, a: Element['attributes'][number]) {
 			const at = a.start === undefined ? n : a;
-			const constant = staticValues.get(a.code);
+			// What a dynamic element allows is known only when it renders.
+			const constant = n.tag ? undefined : staticValues.get(a.code);
+			const tag = n.tag ? 'tag' : jsLiteral(n.name);
 			try {
-				const kind = attributeKind(a.name!);
+				const kind = knownKind(n, a);
 				if (constant) markup += staticAttribute(a.name!, constant.value, n.name, kind);
 				else
 					addAt(
 						at,
-						`out += $.attribute(${jsLiteral(a.name)}, ${a.code}, ${jsLiteral(n.name)}, ${kind});`,
+						`out += $.attribute(${jsLiteral(a.name)}, ${a.code}, ${tag}${kind === undefined ? '' : `, ${kind}`});`,
 					);
 			} catch (e) {
 				ctx.error((e as Error).message, at.start, at.end);
@@ -208,21 +210,12 @@ export function emitRender(
 			const dynamic = mergedAttributes(n.attributes, staticValues);
 			if (n.tag) {
 				addAt(n, `{ const tag = $.elementName(${n.tag});\nout += '<' + tag;`);
-				if (dynamic) {
-					markup += dynamic.slot;
-					addAt(n, `out += $.attributes(${attributeProps(dynamic.merged)}, tag);`);
-				} else
-					for (const a of n.attributes)
-						addAt(
-							a.start === undefined ? n : a,
-							`out += $.attribute(${jsLiteral(a.name)}, ${a.code}, tag);`,
-						);
-			} else {
-				markup += '<' + n.name;
-				if (dynamic) {
-					markup += dynamic.slot;
-					addAt(n, `out += $.attributes(${attributeProps(dynamic.merged)}, ${jsLiteral(n.name)});`);
-				} else for (const a of n.attributes) attribute(n, a);
+			} else markup += '<' + n.name;
+			if (dynamic) markup += dynamic.slot;
+			for (const a of dynamic ? [] : n.attributes) attribute(n, a);
+			if (dynamic) {
+				const tag = n.tag ? 'tag' : jsLiteral(n.name);
+				addAt(n, `out += $.attributes(${attributeProps(dynamic.merged)}, ${tag});`);
 			}
 			markup += '>';
 			if (n.html) addAt(n, `out += $.raw(${n.html});`);

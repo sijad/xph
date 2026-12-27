@@ -20,8 +20,19 @@ export type RT =
 	| { k: 'vec'; of: RT }
 	/** A dictionary. `key` marks a JavaScript `Map`, which is an object to the other languages. */
 	| { k: 'map'; of: RT; key?: 'string' | 'number' }
-	/** `extra` holds the keys of an index signature next to declared properties. */
-	| { k: 'struct'; fields: Field[]; extra?: RT; name?: string; hint: string }
+	/**
+	 * `extra` holds the keys of an index signature next to declared properties. `literal` marks the
+	 * type of an object literal: TypeScript lets templates read what only other items of its list
+	 * have, which is undefined.
+	 */
+	| {
+			k: 'struct';
+			fields: Field[];
+			extra?: RT;
+			literal?: boolean;
+			name?: string;
+			hint: string;
+	  }
 	/**
 	 * A union of different object or array types. With `tag`, a property whose literal value
 	 * tells the variants apart, it is an internally tagged enum and the variants' structs
@@ -342,10 +353,21 @@ export function typeModel(language: string): TypeModel {
 			if (extra && !properties.length) return { k: 'map', of: extra };
 			const types = checker.getTypesOfSymbols(properties);
 			checker.load(types);
-			const fields: Field[] = properties.map((property, i) => {
-				const optional = !!(property.flags & ts.SymbolFlags.Optional);
+			const literal = symbolName === '__object';
+			const fields: Field[] = properties.flatMap((property, i) => {
 				let value = types[i];
+				let optional = !!(property.flags & ts.SymbolFlags.Optional);
+				if (!optional && literal) {
+					// JSON leaves out `b` of `{ a, b: undefined }`, as it does an optional property.
+					const flags = ts.members(value).map((member) => member.flags);
+					optional =
+						flags.length > 1 &&
+						flags.some((flag) => flag & ts.TypeFlags.Undefined) &&
+						!flags.some((flag) => flag & ts.TypeFlags.Null);
+				}
 				if (optional) value = checker.getNonNullableType(value);
+				// TypeScript adds `b?: undefined` to `{ a: 1 }` in a list that also has `{ b: 2 }`.
+				if (optional && value.flags & ts.TypeFlags.Never) return [];
 				// Declared fields keep literal types so they become enums.
 				return {
 					json: property.name,
@@ -359,7 +381,14 @@ export function typeModel(language: string): TypeModel {
 					),
 				};
 			});
-			return { k: 'struct', fields, hint, ...(name ? { name } : {}), ...(extra ? { extra } : {}) };
+			return {
+				k: 'struct',
+				fields,
+				hint,
+				...(name ? { name } : {}),
+				...(extra ? { extra } : {}),
+				...(literal ? { literal } : {}),
+			};
 		}
 		throw new UnsupportedType(
 			`Unsupported type for the ${language} target: ${checker.typeToString(type)}.`,

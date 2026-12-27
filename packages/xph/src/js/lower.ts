@@ -1,6 +1,6 @@
 import * as ts from '../ts.js';
 import { Lowering } from '../lower.js';
-import { shapeOf, type PublicData } from '../public-data.js';
+import type { PublicData } from '../public-data.js';
 import type { IR } from '../types.js';
 import { jsLiteral } from './expressions.js';
 
@@ -42,7 +42,16 @@ export class JsLowering extends Lowering {
 		return call;
 	}
 	protected override publicJSON(data: PublicData): string {
-		return `$.publicJSON(${jsLiteral(shapeOf(data))}, ${this.expressions.emit(data.node)})`;
+		const value = (data: PublicData): string =>
+			data.kind === 'value'
+				? this.expressions.emit(data.node)
+				: `({${data.entries
+						.map(
+							({ key, value: of, optional }) =>
+								`[${jsLiteral(key)}]: ${optional ? `(${value(of)}) ?? undefined` : value(of)}`,
+						)
+						.join(', ')}})`;
+		return `$.publicJSON(${value(data)})`;
 	}
 	/** Declared properties first, in declaration order, as every target serializes them. */
 	protected override orderedSpread(

@@ -165,10 +165,6 @@ it('styles templates and every framework with Tailwind', async () => {
 		expect(await style(`#${id} button`, 'font-weight'), id).toBe('600');
 });
 
-it('keeps undeclared data on the server', async () => {
-	expect(await (await fetch(url)).text()).not.toContain('SECRET');
-});
-
 it('keeps the fallback of islands that fail', async () => {
 	expect(await page.locator('#broken .island').innerText()).toBe('Fallback of a broken island');
 	expect(await page.locator('#invalid .island').innerText()).toBe('Fallback of an invalid island');

@@ -9,26 +9,26 @@ import (
 
 // Attribute serialization modes; the compiler passes these for attribute names it classified.
 const (
+	// AttrText attributes write booleans as "true" and "false".
 	AttrText = iota
+	// AttrBoolean attributes are the name alone for a truthy value, and absent for a falsy one.
 	AttrBoolean
-	// AttrAriaData attributes serialize booleans as "true"/"false" text.
-	AttrAriaData
+	// AttrOptional attributes are the name alone for true, absent for false, and otherwise text.
+	AttrOptional
 	AttrURL
 	AttrURLList
 	AttrStyle
 	// AttrAnimation attributes hold, on <set> and <animate>, values for another attribute,
 	// which may be a URL.
 	AttrAnimation
-	// AttrOptional attributes have no value when true, and text otherwise: download.
-	AttrOptional
 )
 
 var voidElements = set("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr")
 var urlAttributes = set("href", "src", "action", "formaction", "poster", "data", "background", "cite", "longdesc", "manifest", "codebase", "profile", "xlink:href")
 var urlLists = set("srcset", "imagesrcset", "ping", "archive")
 var animationValues = set("to", "from", "by", "values")
-var booleanAttributes = set("allowfullscreen", "async", "autofocus", "autoplay", "checked", "controls", "default", "defer", "disabled", "formnovalidate", "hidden", "inert", "ismap", "itemscope", "loop", "multiple", "muted", "nomodule", "novalidate", "open", "playsinline", "readonly", "required", "reversed", "selected")
-var trueOrFalse = set("contenteditable", "draggable", "spellcheck")
+var booleanAttributes = set("allowfullscreen", "async", "autofocus", "autoplay", "checked", "controls", "default", "defer", "disabled", "disablepictureinpicture", "disableremoteplayback", "formnovalidate", "inert", "ismap", "itemscope", "loop", "multiple", "muted", "nomodule", "novalidate", "open", "playsinline", "readonly", "required", "reversed", "scoped", "seamless", "selected")
+var optionalAttributes = set("hidden", "download", "popover")
 var unsafeElements = set("script", "style", "base", "meta", "object", "embed", "iframe", "xmp", "plaintext", "noscript", "noembed", "noframes")
 
 func set(values ...string) map[string]bool {
@@ -128,7 +128,7 @@ func isAttributeName(name string) bool {
 }
 
 // attributeKind classifies a validated, lowercase attribute name.
-func attributeKind(lower string) int {
+func attributeKind(lower, tag string) int {
 	switch {
 	case lower == "style":
 		return AttrStyle
@@ -138,10 +138,10 @@ func attributeKind(lower string) int {
 		return AttrURLList
 	case animationValues[lower]:
 		return AttrAnimation
-	case strings.HasPrefix(lower, "aria-") || strings.HasPrefix(lower, "data-") || strings.HasPrefix(lower, "x-") ||
-		lower[0] == '@' || lower[0] == ':' || trueOrFalse[lower]:
-		return AttrAriaData
-	case lower == "download":
+	case strings.Contains(tag, "-") && lower != "popover":
+		// Custom elements define what their attributes mean; `popover` is the browser's own.
+		return AttrText
+	case optionalAttributes[lower]:
 		return AttrOptional
 	case booleanAttributes[lower]:
 		return AttrBoolean
@@ -222,7 +222,7 @@ func obviouslySafeURL(url string) bool {
 }
 
 func attributeValue(out *strings.Builder, name string, s scalar, kind int, tag string, spread bool) {
-	if (kind == AttrText || kind == AttrAriaData || kind == AttrURL && obviouslySafeURL(s.s)) && s.kind == kStr {
+	if (kind == AttrText || kind == AttrOptional || kind == AttrURL && obviouslySafeURL(s.s)) && s.kind == kStr {
 		out.WriteByte(' ')
 		out.WriteString(name)
 		out.WriteString(`="`)
@@ -261,20 +261,14 @@ func attributeValue(out *strings.Builder, name string, s scalar, kind int, tag s
 	}
 	var text string
 	switch {
-	case kind == AttrAriaData && s.kind == kBool:
-		text = strconv.FormatBool(s.b)
-	case kind == AttrBoolean && s.kind == kBool && !s.b:
+	case kind == AttrBoolean || kind == AttrOptional && s.kind == kBool:
+		if s.truthy() {
+			out.WriteByte(' ')
+			out.WriteString(name)
+		}
 		return
-	case kind == AttrBoolean:
-		out.WriteByte(' ')
-		out.WriteString(name)
-		return
-	case s.kind == kBool && !s.b:
-		return
-	case s.kind == kBool && kind == AttrOptional:
-		text = ""
 	case s.kind == kBool:
-		text = "true"
+		text = strconv.FormatBool(s.b)
 	case s.kind == kStr:
 		text = Escape(s.s)
 	default:
@@ -433,6 +427,10 @@ func Merge(groups ...Props) Props {
 func combineClasses(props Props, scope *string) Props {
 	class, _ := props.Get("class")
 	list, _ := props.Get("class:list")
+	// `class={false}` is text, as other attributes are, but `class:list={[false]}` adds nothing.
+	if value, ok := class.(bool); ok {
+		class = strconv.FormatBool(value)
+	}
 	values := []Data{class, list}
 	if scope != nil {
 		values = append(values, *scope)
@@ -533,7 +531,7 @@ func (o *Out) Attribute(name, tag string, value any) {
 	if !isAttributeName(name) || strings.HasPrefix(lower, "on") || lower == "srcdoc" {
 		Fail("Unsupported HTML attribute: " + name)
 	}
-	attributeValue(&o.buffer, name, view(value), attributeKind(lower), tag, false)
+	attributeValue(&o.buffer, name, view(value), attributeKind(lower, tag), tag, false)
 }
 
 // Attributes appends merged attributes, such as those of spreads and `class:list`.
@@ -551,7 +549,7 @@ func (o *Out) Attributes(props Props, tag string) {
 			}
 			Fail("Unsupported HTML attribute: " + name)
 		}
-		kind := attributeKind(lower)
+		kind := attributeKind(lower, tag)
 		if styles, ok := pair.Value.(Map[Data]); ok && kind == AttrStyle {
 			attributeValue(&o.buffer, name, scalar{kind: kStr, s: StyleString(styles)}, kind, tag, true)
 		} else {

@@ -28,6 +28,7 @@ import {
 } from './edits.js';
 import { GeneratedClient } from './generated.js';
 import type { Virtual, VirtualDocument } from './proxy.js';
+import type { CheckedComponent } from './server-language.js';
 
 /**
  * gopls for Go server blocks. A component's server block runs inside its generated file in the
@@ -54,6 +55,16 @@ export class GoClient extends GeneratedClient {
 			package: goPackageName(this.outDir),
 			source: (id) => pathFrom(this.outDir, join(srcDir, id + '.xph')),
 		});
+	}
+
+	/**
+	 * gopls answers requests for diagnostics only with this setting. Without it, or with a gopls
+	 * that does not know it, they are complete only when it has published none for a while.
+	 */
+	override diagnose(components: Map<string, CheckedComponent>) {
+		const initializationOptions = { pullDiagnostics: true, ...this.config.initializationOptions };
+		this.config = { ...this.config, initializationOptions };
+		return super.diagnose(components);
 	}
 
 	protected watches(uri: string) {

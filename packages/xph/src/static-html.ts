@@ -44,10 +44,12 @@ export const VOID_ELEMENTS: ReadonlySet<string> = new Set(
 );
 
 const booleanAttributes = new Set(
-	'allowfullscreen async autofocus autoplay checked controls default defer disabled formnovalidate hidden inert ismap itemscope loop multiple muted nomodule novalidate open playsinline readonly required reversed selected'.split(
+	'allowfullscreen async autofocus autoplay checked controls default defer disabled disablepictureinpicture disableremoteplayback formnovalidate inert ismap itemscope loop multiple muted nomodule novalidate open playsinline readonly required reversed scoped seamless selected'.split(
 		' ',
 	),
 );
+/** Present or absent for a boolean, but with other values too: `hidden="until-found"`. */
+const optionalAttributes = new Set(['hidden', 'download', 'popover']);
 const urlAttributes = new Set(
 	'href src action formaction poster data background cite longdesc manifest codebase profile xlink:href'.split(
 		' ',
@@ -55,41 +57,53 @@ const urlAttributes = new Set(
 );
 const urlLists = new Set('srcset imagesrcset ping archive'.split(' '));
 const animationValues = new Set('to from by values'.split(' '));
-/** Serialization modes shared with runtime attributeValue(); the values must match the
- * runtime's ATTRIBUTE_* constants because generated PHP passes them as integers. */
+/**
+ * How attributes are written, as Astro does; `null` and `undefined` leave out any of them. The
+ * runtimes have the same numbers, which generated code passes to them.
+ */
 export const AttributeKind = {
+	/** Booleans are "true" and "false". */
 	Text: 0,
+	/** The name alone for a truthy value, and nothing for a falsy one. */
 	Boolean: 1,
-	/** Booleans serialize as "true"/"false" text: ARIA, data and enumerated attributes, and Alpine's. */
-	AriaData: 2,
+	/** The name alone for `true`, nothing for `false`, and otherwise text. */
+	Optional: 2,
 	Url: 3,
 	UrlList: 4,
 	Style: 5,
 	/** On `<set>` and `<animate>`, values for another attribute, which may be a URL. */
 	Animation: 6,
-	/** `true` is the attribute without a value, and other values are text: `download`. */
-	Optional: 7,
 } as const;
 export type AttributeKind = (typeof AttributeKind)[keyof typeof AttributeKind];
 /** Names as written in HTML, including Alpine's: `@click.prevent`, `:class`, `x-on:click`. */
 export const ATTRIBUTE_NAME = /^[a-zA-Z_@:][\w:.@%-]*$/;
-const trueOrFalse = new Set(['contenteditable', 'draggable', 'spellcheck']);
-/** Classify an attribute name, validating it at compile time. */
-export function attributeKind(name: string): AttributeKind {
+/** Classify an attribute of an element, validating its name at compile time. */
+export function attributeKind(name: string, tag: string): AttributeKind {
 	const lower = name.toLowerCase();
 	if (!ATTRIBUTE_NAME.test(name) || lower.startsWith('on') || lower === 'srcdoc')
 		throw new Error('Unsupported HTML attribute: ' + name);
 	if (lower === 'style') return AttributeKind.Style;
 	if (urlAttributes.has(lower)) return AttributeKind.Url;
 	if (urlLists.has(lower)) return AttributeKind.UrlList;
-	if (/^(?:aria-|data-|x-|[@:])/.test(lower) || trueOrFalse.has(lower))
-		return AttributeKind.AriaData;
-	if (lower === 'download') return AttributeKind.Optional;
 	if (animationValues.has(lower)) return AttributeKind.Animation;
-	return booleanAttributes.has(lower) ? AttributeKind.Boolean : AttributeKind.Text;
+	// Custom elements define what their attributes mean, except for the browser's own `popover`.
+	if (tag.includes('-') && lower !== 'popover') return AttributeKind.Text;
+	if (booleanAttributes.has(lower)) return AttributeKind.Boolean;
+	return optionalAttributes.has(lower) ? AttributeKind.Optional : AttributeKind.Text;
 }
-/** Whether an HTML attribute is true when present, such as `disabled`. */
-export const isBooleanAttribute = (name: string) => booleanAttributes.has(name.toLowerCase());
+/** The kind of an element's attribute, if it doesn't depend on a tag that only rendering knows. */
+export function knownKind(
+	n: { name: string; tag?: string },
+	a: { name?: string },
+): AttributeKind | undefined {
+	const kind = attributeKind(a.name!, n.tag ? '' : n.name);
+	const depends = kind === AttributeKind.Boolean || kind === AttributeKind.Optional;
+	return n.tag && depends ? undefined : kind;
+}
+/** Whether an attribute without a value means `true` on this element, such as `disabled`. */
+export const isBooleanAttribute = (name: string, tag: string) =>
+	!tag.includes('-') &&
+	(booleanAttributes.has(name.toLowerCase()) || optionalAttributes.has(name.toLowerCase()));
 function safeUrl(value: string, name: string, tag: string): void {
 	// Most URLs in a page are relative: without a colon there is no scheme to check.
 	if (!value.includes(':')) return;
@@ -129,10 +143,10 @@ export function staticAttribute(
 	name: string,
 	value: unknown,
 	tag: string,
-	kind = attributeKind(name),
+	kind = attributeKind(name, tag),
 ): string {
 	if (value == null) return '';
-	if (typeof value === 'string' && (kind === AttributeKind.Text || kind === AttributeKind.AriaData))
+	if (typeof value === 'string' && (kind === AttributeKind.Text || kind === AttributeKind.Optional))
 		return ' ' + name + '="' + escapeHTML(value) + '"';
 	if (kind === AttributeKind.Style && typeof value === 'object' && !Array.isArray(value)) {
 		value = Object.entries(value)
@@ -149,17 +163,15 @@ export function staticAttribute(
 	}
 	if (!['string', 'number', 'boolean'].includes(typeof value))
 		throw new Error('HTML attributes require scalar values');
-	const text = value === false ? '' : value === true ? '1' : String(value);
+	const text = String(value);
 	if (kind === AttributeKind.Url) safeUrl(text, name.toLowerCase(), tag.toLowerCase());
 	else if (kind === AttributeKind.UrlList)
 		for (const url of text.split(/[\t\n\v\f\r ,]+/).filter(Boolean))
 			safeUrl(url, name.toLowerCase(), tag.toLowerCase());
 	else if (kind === AttributeKind.Animation && /^(?:set|animate)$/i.test(tag))
 		for (const url of text.split(';')) safeUrl(url, name.toLowerCase(), tag.toLowerCase());
-	if (kind === AttributeKind.AriaData) {
-		if (typeof value === 'boolean') value = value ? 'true' : 'false';
-	} else if (kind === AttributeKind.Boolean) return value === false ? '' : ' ' + name;
-	else if (value === false) return '';
-	if (value === true) value = kind === AttributeKind.Optional ? '' : 'true';
-	return ' ' + name + '="' + escapeHTML(value) + '"';
+	if (kind === AttributeKind.Boolean || (kind === AttributeKind.Optional && value === true))
+		return value ? ' ' + name : '';
+	if (kind === AttributeKind.Optional && value === false) return '';
+	return ' ' + name + '="' + escapeHTML(text) + '"';
 }

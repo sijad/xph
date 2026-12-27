@@ -202,8 +202,7 @@ Its variants are named after the tag values, and their structs omit the tag prop
 unions name variants after their kinds (`Object`, `List`, …).
 
 Templates use these types as TypeScript allows: `block.kind === 'image' ? block.src : block.body`
-reads `Src` and `Body` from the variants that have them. Reading a property that a variant
-lacks, which TypeScript's narrowing rules out, is a render error rather than a panic.
+reads `Src` and `Body` from the variants that have them.
 
 Structurally identical types share one Go type across components. Tuples and recursive types are
 not supported.

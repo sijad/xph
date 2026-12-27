@@ -18,7 +18,7 @@ const PROPS =
 const SERVER =
 	'Request-time work goes in a `<script is:server>` block typed by `export interface Server { … }`, read as `server.name`.';
 const TEMPLATE_CALLS =
-	'Template expressions can call only `.map()` on arrays, declared `Server` methods, frontmatter helpers with build-time arguments, and `xph.slots.render()`. Compute other values in `<script is:server>` and read them from `server`.';
+	'Template expressions can call only `.map()` on arrays, declared `Server` methods, frontmatter helpers with build-time arguments, `JSON.stringify()` and `xph.slots.render()`. Compute other values in `<script is:server>` and read them from `server`.';
 
 const IN_SERVER =
 	'Compute it in `<script is:server>`, declare it in `export interface Server { … }`, and read it as `server.name`. For a value inside a loop, declare a `Server` method.';
@@ -301,6 +301,12 @@ const rules: Rule[] = [
 		match: /^(?:Islands cannot receive|Data for an island needs)/,
 		hint: () =>
 			'Pass JSON data whose type is declared: strings, numbers, booleans, `null`, arrays and objects. Event handlers belong inside the island.',
+	},
+	{
+		code: 'json-stringify',
+		match: /^JSON\.stringify /,
+		hint: () =>
+			'Pass one value whose type is declared: strings, numbers, booleans, `null`, arrays and objects. For anything else, make the text in `<script is:server>`.',
 	},
 	{
 		code: 'island-directive',

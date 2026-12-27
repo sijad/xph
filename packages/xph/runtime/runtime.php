@@ -158,120 +158,42 @@ function numberText(int|float $value): string {
 }
 
 /**
- * @internal How many fields of a value its shape declares, at any depth, or -1 when the value does
- * not have the shape. A union takes the alternative that declares the most, so that no field is
- * lost to a smaller one.
+ * The JSON text of data for the browser. `$objects` says which arrays are objects and which fields
+ * are optional, where the value alone does not; see `Objects` in public-data.ts.
  */
-function fitShape(string|array $shape, mixed $value): int {
-  if ($value === Undefined::value()) $value = null;
-  $object = is_array($value) && ($value === [] || !array_is_list($value));
-  $total = 0;
-  switch (is_string($shape) ? $shape : $shape[0]) {
-    case 's': return is_string($value) ? 0 : -1;
-    case 'n': return is_int($value) || is_float($value) ? 0 : -1;
-    case 'b': return is_bool($value) ? 0 : -1;
-    case 'v': return is_scalar($value) ? 0 : -1;
-    case 'z': return $value === null ? 0 : -1;
-    case 'd': return is_string($value) || $value instanceof \DateTimeInterface ? 0 : -1;
-    case 'e': return in_array($value, $shape[1], true) ? 0 : -1;
-    case 'o': return $value === null ? 0 : fitShape($shape[1], $value);
-    case 'a':
-    case 'm':
-      if ($shape[0] === 'a' ? !is_array($value) || !array_is_list($value) : !$object) return -1;
-      foreach ($value as $item) {
-        $count = fitShape($shape[1], $item);
-        if ($count < 0) return -1;
-        $total += $count + ($shape[0] === 'm' ? 1 : 0);
-      }
-      return $total;
-    case 'r':
-      if (!$object) return -1;
-      foreach ($shape[1] as [$key, $of, $omit]) {
-        $has = array_key_exists($key, $value);
-        $item = $value[$key] ?? null;
-        unset($value[$key]);
-        if ($omit && ($item === null || $item === Undefined::value())) continue;
-        $count = fitShape($of, $item);
-        if ($count < 0) return -1;
-        $total += $count + ($has ? 1 : 0);
-      }
-      if ($shape[2] !== null) foreach ($value as $item) {
-        $count = fitShape($shape[2], $item);
-        if ($count < 0) return -1;
-        $total += $count + 1;
-      }
-      return $total;
-    case 'u':
-      $most = -1;
-      foreach ($shape[2] as [$tag, $of]) {
-        if ($tag === null || ($object && ($value[$shape[1]] ?? null) === $tag)) $most = max($most, fitShape($of, $value));
-      }
-      return $most;
-  }
-  return -1;
-}
-
-/**
- * The JSON text of an island's data, holding only what its shape declares: nothing else may
- * reach the browser.
- */
-function publicJson(string|array $shape, mixed $value): string {
+function publicJson(mixed $value, ?array $objects = null): string {
   if ($value === null || $value === Undefined::value()) return 'null';
-  $kind = is_string($shape) ? $shape : $shape[0];
-  $mismatch = 'Data for an island does not match its type';
-  $text = static fn (string $text): string => json_encode(
-    $text,
-    JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS | JSON_INVALID_UTF8_SUBSTITUTE,
-  );
-  if ($kind === 'd' && $value instanceof \DateTimeInterface) {
+  if (is_float($value) && !is_finite($value)) {
+    // JavaScript reads `1e999` as Infinity, which JSON has no name for.
+    return is_nan($value) ? 'null' : ($value > 0 ? '1e999' : '-1e999');
+  }
+  if (is_int($value) || is_float($value)) return numberText($value);
+  if ($value instanceof \DateTimeInterface) {
     $date = \DateTimeImmutable::createFromInterface($value)->setTimezone(new \DateTimeZone('UTC'));
     $year = (int) $date->format('Y');
     // JavaScript reads other years only with a sign and six digits.
     $year = $year < 0 || $year > 9999 ? sprintf('%s%06d', $year < 0 ? '-' : '+', abs($year)) : sprintf('%04d', $year);
-    return $text($year . $date->format('-m-d\TH:i:s.v\Z'));
+    $value = $year . $date->format('-m-d\TH:i:s.v\Z');
   }
-  if (is_string($shape) || $kind === 'e') {
-    if (is_string($value)) return $text($value);
-    if (is_bool($value)) return $value ? 'true' : 'false';
-    // JavaScript reads `1e999` as Infinity, which JSON has no name for.
-    if (is_float($value) && is_infinite($value)) return $value > 0 ? '1e999' : '-1e999';
-    if (is_int($value) || is_float($value)) return is_nan($value) ? 'null' : numberText($value);
-    throw new \InvalidArgumentException($mismatch);
-  }
-  if ($kind === 'o') return publicJson($shape[1], $value);
+  $flags = JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS | JSON_INVALID_UTF8_SUBSTITUTE;
+  if (!is_array($value)) return json_encode($value, $flags);
+  $kind = $objects[0] ?? null;
   if ($kind === 'u') {
-    $best = null;
-    $most = -1;
-    foreach ($shape[2] as [$tag, $of]) {
-      if ($tag === null) {
-        $count = fitShape($of, $value);
-        if ($count > $most) [$best, $most] = [$of, $count];
-      } elseif (is_array($value) && ($value[$shape[1]] ?? null) === $tag) {
-        $fields = substr(publicJson($of, $value), 1);
-        return '{' . $text($shape[1]) . ':' . $text($tag) . ($fields === '}' ? '' : ',') . $fields;
-      }
-    }
-    if ($best !== null) return publicJson($best, $value);
-    throw new \InvalidArgumentException($mismatch);
+    $tag = $value[$objects[1]] ?? null;
+    $objects = is_string($tag) ? $objects[2][$tag] ?? null : null;
+    $kind = $objects[0] ?? null;
   }
-  if (!is_array($value)) throw new \InvalidArgumentException($mismatch);
   $items = [];
-  if ($kind === 'a') {
-    foreach ($value as $item) $items[] = publicJson($shape[1], $item);
+  if (array_is_list($value) && !($kind === 'r' && $objects[3])) {
+    $of = $kind === 'a' ? $objects[1] : ($kind === 'r' ? $objects[5] : null);
+    foreach ($value as $item) $items[] = publicJson($item, $of);
     return '[' . implode(',', $items) . ']';
   }
-  $extra = $shape[1];
-  if ($kind === 'r') {
-    foreach ($shape[1] as [$key, $of, $omit]) {
-      $item = $value[$key] ?? null;
-      unset($value[$key]);
-      if ($omit && ($item === null || $item === Undefined::value())) continue;
-      $items[] = $text((string) $key) . ':' . publicJson($of, $item);
-    }
-    $extra = $shape[2];
-  }
-  if ($extra !== null) {
-    foreach ($value as $key => $item) $items[] = $text((string) $key) . ':' . publicJson($extra, $item);
+  foreach ($value as $key => $item) {
+    if ($item === Undefined::value()) continue;
+    if ($item === null && $kind === 'r' && in_array((string) $key, $objects[4], true)) continue;
+    $of = $kind !== 'r' ? null : (array_key_exists($key, $objects[1]) ? $objects[1][$key] : $objects[2]);
+    $items[] = json_encode((string) $key, $flags) . ':' . publicJson($item, $of);
   }
   return '{' . implode(',', $items) . '}';
 }
@@ -304,24 +226,23 @@ function attribute(string $name, mixed $value, string $tag = ''): string {
   if (!preg_match(ATTRIBUTE_NAME, $name) || str_starts_with($lower, 'on') || $lower === 'srcdoc') {
     throw new \InvalidArgumentException('Unsupported HTML attribute: ' . $name);
   }
-  return attributeValue($name, $value, attributeKind($lower), $tag);
+  return attributeValue($name, $value, attributeKind($lower, $tag), $tag);
 }
 
 /** @internal Attribute serialization modes, mirrored by AttributeKind in static-html.ts. */
 const ATTRIBUTE_TEXT = 0;
 const ATTRIBUTE_BOOLEAN = 1;
-const ATTRIBUTE_ARIA_DATA = 2;
+const ATTRIBUTE_OPTIONAL = 2;
 const ATTRIBUTE_URL = 3;
 const ATTRIBUTE_URL_LIST = 4;
 const ATTRIBUTE_STYLE = 5;
 const ATTRIBUTE_ANIMATION = 6;
-const ATTRIBUTE_OPTIONAL = 7;
 
 /** @internal Names as written in HTML, including Alpine's, such as `@click.prevent`. */
 const ATTRIBUTE_NAME = '/^[a-zA-Z_@:][\w:.@%-]*$/D';
 
 /** @internal Classify a validated, lowercase attribute name. */
-function attributeKind(string $lower): int {
+function attributeKind(string $lower, string $tag): int {
   return match (true) {
     $lower === 'style' => ATTRIBUTE_STYLE,
     in_array($lower, [
@@ -341,10 +262,9 @@ function attributeKind(string $lower): int {
     ], true) => ATTRIBUTE_URL,
     in_array($lower, ['srcset', 'imagesrcset', 'ping', 'archive'], true) => ATTRIBUTE_URL_LIST,
     in_array($lower, ['to', 'from', 'by', 'values'], true) => ATTRIBUTE_ANIMATION,
-    str_starts_with($lower, 'aria-') || str_starts_with($lower, 'data-') || str_starts_with($lower, 'x-') ||
-      $lower[0] === '@' || $lower[0] === ':' ||
-      in_array($lower, ['contenteditable', 'draggable', 'spellcheck'], true) => ATTRIBUTE_ARIA_DATA,
-    $lower === 'download' => ATTRIBUTE_OPTIONAL,
+    // Custom elements define what their attributes mean, except for the browser's own `popover`.
+    str_contains($tag, '-') && $lower !== 'popover' => ATTRIBUTE_TEXT,
+    in_array($lower, ['hidden', 'download', 'popover'], true) => ATTRIBUTE_OPTIONAL,
     in_array($lower, [
       'allowfullscreen',
       'async',
@@ -355,8 +275,9 @@ function attributeKind(string $lower): int {
       'default',
       'defer',
       'disabled',
+      'disablepictureinpicture',
+      'disableremoteplayback',
       'formnovalidate',
-      'hidden',
       'inert',
       'ismap',
       'itemscope',
@@ -370,6 +291,8 @@ function attributeKind(string $lower): int {
       'readonly',
       'required',
       'reversed',
+      'scoped',
+      'seamless',
       'selected'
     ], true) => ATTRIBUTE_BOOLEAN,
     default => ATTRIBUTE_TEXT
@@ -398,7 +321,7 @@ function attributeValue(string $name, mixed $value, int $kind, string $tag = '',
     (str_contains('/#?.', $value[0]) || strncasecmp($value, 'https://', 8) === 0 || strncasecmp($value, 'http://', 7) === 0)
   ) return ' ' . $name . '="' . htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
   if ($kind === ATTRIBUTE_STYLE && is_array($value)) $value = styleString($value);
-  if (($kind === ATTRIBUTE_TEXT || $kind === ATTRIBUTE_ARIA_DATA) && is_string($value)) {
+  if (($kind === ATTRIBUTE_TEXT || $kind === ATTRIBUTE_OPTIONAL) && is_string($value)) {
     return ' ' . $name . '="' . htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
   }
   if ($value === null || $value === Undefined::value()) return '';
@@ -414,12 +337,11 @@ function attributeValue(string $name, mixed $value, int $kind, string $tag = '',
     // These set another attribute, which may be a URL.
     foreach (explode(';', (string) $value) as $url) safeUrl($url, strtolower($name), strtolower($tag));
   }
-  if ($kind === ATTRIBUTE_ARIA_DATA) {
-    if (is_bool($value)) $value = $value ? 'true' : 'false';
-  } elseif ($kind === ATTRIBUTE_BOOLEAN) {
-    return $value === false ? '' : ' ' . $name;
-  } elseif ($value === false) return '';
-  if ($value === true) $value = $kind === ATTRIBUTE_OPTIONAL ? '' : 'true';
+  if ($kind === ATTRIBUTE_BOOLEAN) return truthy($value) ? ' ' . $name : '';
+  if (is_bool($value)) {
+    if ($kind === ATTRIBUTE_OPTIONAL) return $value ? ' ' . $name : '';
+    $value = $value ? 'true' : 'false';
+  }
   return ' ' . $name . '="' . escape($value) . '"';
 }
 
@@ -637,9 +559,13 @@ function classList(mixed $value, bool $object = false): string {
 }
 
 /** Merge ordinary props normally and combine class with the class:list directive. */
+function classText(mixed $value): mixed {
+  return is_bool($value) ? ($value ? 'true' : 'false') : $value;
+}
+
 function classProps(array ...$groups): array {
   $props = mergeProps(...$groups);
-  $classes = classList([$props['class'] ?? null, $props['class:list'] ?? null]);
+  $classes = classList([classText($props['class'] ?? null), $props['class:list'] ?? null]);
   unset($props['class:list']);
   $props['class'] = $classes === '' ? null : $classes;
   return $props;
@@ -648,7 +574,7 @@ function classProps(array ...$groups): array {
 /** @internal Normalize class directives and append a scoped class in one merge. */
 function scopedClassProps(string $scope, array ...$groups): array {
   $props = mergeProps(...$groups);
-  $classes = classList([$props['class'] ?? null, $props['class:list'] ?? null, $scope]);
+  $classes = classList([classText($props['class'] ?? null), $props['class:list'] ?? null, $scope]);
   unset($props['class:list']);
   $props['class'] = $classes === '' ? null : $classes;
   return $props;
@@ -668,7 +594,7 @@ function attributes(array $props, string $tag = ''): string {
       }
       throw new \InvalidArgumentException('Unsupported HTML attribute: ' . $name);
     }
-    $out .= attributeValue($name, $value, attributeKind($lower), $tag, true);
+    $out .= attributeValue($name, $value, attributeKind($lower, $tag), $tag, true);
   }
   return $out;
 }

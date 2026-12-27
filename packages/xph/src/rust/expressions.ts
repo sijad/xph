@@ -129,7 +129,7 @@ export class RustExpressions extends TypedExpressions<Emitted, RustTypes> {
 				owned: either(yes.owned, no.owned),
 			};
 		}
-		if (ts.isArrayLiteralExpression(n) || ts.isObjectLiteralExpression(n))
+		if (ts.isArrayLiteralExpression(n) || ts.isObjectLiteralExpression(n) || this.mapCall(n))
 			return { owned: this.emitAs(n, target) };
 		const e = this.typed(n);
 		return {
@@ -210,6 +210,10 @@ export class RustExpressions extends TypedExpressions<Emitted, RustTypes> {
 				return `::xph::to_data(&(${e.code}))`;
 			case 'unit':
 				return '()';
+			case 'union': {
+				const variant = this.sameVariant(target, e.rt);
+				if (variant) return this.inVariant(target, variant, this.owned(e));
+			}
 		}
 		return `::xph::cast::<${t.code(target)}>(&(${e.code}))?`;
 	}
@@ -254,6 +258,14 @@ export class RustExpressions extends TypedExpressions<Emitted, RustTypes> {
 	}
 	protected entry(map: string, key: string) {
 		return `${map}.get(${key}).cloned()`;
+	}
+	/** A loop, as closures cannot fail with `?` or await. `match` keeps a temporary list alive. */
+	protected mapped(list: Emitted, item: string, index: string | undefined, body: string, of: RT) {
+		const [items, result, i] = [this.temp('items'), this.temp('list'), this.temp('i')];
+		const head = index
+			? `for (${i}, ${item}) in ${items}.iter().enumerate() { let ${index} = ${i} as f64; `
+			: `for ${item} in ${items}.iter() { `;
+		return `(match &(${list.code}) { ${items} => { let mut ${result} = Vec::<${this.types.code(of)}>::with_capacity(${items}.len()); ${head}${result}.push(${body}); } ${result} } })`;
 	}
 	protected key(code: string) {
 		return `&::xph::key(&(${code}))`;
@@ -321,6 +333,9 @@ export class RustExpressions extends TypedExpressions<Emitted, RustTypes> {
 				`_ => return Err(::xph::Error::new(${rustString(`Property ${property} is not set on this value`)}))`,
 			);
 		return `(match &(${base.code}) { ${cases.join(', ')} })`;
+	}
+	protected inVariant(_union: RT, variant: Variant, code: string) {
+		return `${variant.path}(${code})`;
 	}
 	protected payload(name: string, variant: Variant) {
 		return this.variable(`(*${name})`, variant.rt);

@@ -4,7 +4,6 @@
  * same helpers to preview components of every target.
  */
 import type { Asset, Component, RenderError as Failure, Slots } from '../../runtime/xph.js';
-import type { Shape } from '../public-data.js';
 import { ATTRIBUTE_NAME, escapeHTML, staticAttribute, VOID_ELEMENTS } from '../static-html.js';
 
 type Data = Record<string, unknown>;
@@ -48,136 +47,25 @@ function classList(value: unknown): string {
 		.join(' ');
 }
 
-const isObject = (value: unknown): value is Data =>
-	typeof value === 'object' && value !== null && !Array.isArray(value);
+/** `class={false}` is text, as other attributes are, but `class:list={[false]}` adds nothing. */
+const classText = (value: unknown) => (typeof value === 'boolean' ? String(value) : value);
 
 /**
- * How many fields of a value its shape declares, at any depth, or -1 when the value does not have
- * the shape. A union takes the alternative that declares the most, so that no field is lost to a
- * smaller one.
+ * JSON text, as `JSON.stringify` writes it, except for a Map, which is an object here, and Infinity,
+ * which is `1e999`: `JSON.parse` reads that as Infinity.
  */
-function fit(shape: Shape, value: unknown): number {
-	const when = (matches: boolean) => (matches ? 0 : -1);
-	const sum = (counts: number[]) =>
-		counts.includes(-1) ? -1 : counts.reduce((all, count) => all + count, 0);
-	if (shape === 's') return when(typeof value === 'string');
-	if (shape === 'n') return when(typeof value === 'number');
-	if (shape === 'b') return when(typeof value === 'boolean');
-	if (shape === 'v') return when(['string', 'number', 'boolean'].includes(typeof value));
-	if (shape === 'z') return when(value == null);
-	if (shape === 'd') return when(value instanceof Date || typeof value === 'string');
-	const field = (of: Shape, item: unknown) => {
-		const count = fit(of, item);
-		return count < 0 ? -1 : count + 1;
-	};
-	switch (shape[0]) {
-		case 'e':
-			return when(shape[1].includes(value as string));
-		case 'o':
-			return value == null ? 0 : fit(shape[1], value);
-		case 'a':
-			return Array.isArray(value) ? sum(value.map((item) => fit(shape[1], item))) : -1;
-		case 'm':
-			if (value instanceof Map)
-				return sum([...value.values()].map((item) => field(shape[1], item)));
-			return isObject(value) ? sum(Object.values(value).map((item) => field(shape[1], item))) : -1;
-		case 'r': {
-			if (!isObject(value)) return -1;
-			const [, fields, extra] = shape;
-			const counts = fields.map(([key, of, omit]) => {
-				const has = Object.hasOwn(value, key);
-				const item = has ? value[key] : undefined;
-				if (omit && item == null) return 0;
-				return has ? field(of, item) : fit(of, item);
-			});
-			if (extra)
-				for (const [key, item] of Object.entries(value))
-					if (!fields.some((declared) => declared[0] === key)) counts.push(field(extra, item));
-			return sum(counts);
-		}
-		case 'u':
-			return Math.max(
-				-1,
-				...shape[2].map(([tag, of]) =>
-					tag === null || (isObject(value) && value[shape[1]!] === tag) ? fit(of, value) : -1,
-				),
-			);
-	}
-}
-
-/** The alternative of an untagged union that declares the most of a value; the first of equals. */
-function bestFit<T extends [unknown, Shape]>(variants: T[], value: unknown): T | undefined {
-	let found: T | undefined;
-	let most = -1;
-	for (const variant of variants) {
-		const count = fit(variant[1], value);
-		if (count > most) [found, most] = [variant, count];
-	}
-	return found;
-}
-
-/** The part of a value that its shape declares: nothing else may reach the browser. */
-function pick(shape: Shape, value: unknown): unknown {
-	const mismatch = () => new Error('Data for an island does not match its type');
-	if (value == null) return null;
-	// Data from JSON, as in `xph render`, has the date's text.
-	if (shape === 'd' && value instanceof Date) return value.toISOString();
-	if (typeof shape === 'string' || shape[0] === 'e') {
-		if (!['string', 'number', 'boolean'].includes(typeof value)) throw mismatch();
-		return value;
-	}
-	switch (shape[0]) {
-		case 'o':
-			return pick(shape[1], value);
-		case 'a':
-			if (!Array.isArray(value)) throw mismatch();
-			return value.map((item) => pick(shape[1], item));
-		case 'm':
-			// Still a Map: an object would put keys that are numbers first.
-			if (value instanceof Map)
-				return new Map([...value].map(([key, item]) => [String(key), pick(shape[1], item)]));
-			if (!isObject(value)) throw mismatch();
-			return Object.fromEntries(
-				Object.entries(value).map(([key, item]) => [key, pick(shape[1], item)]),
-			);
-		case 'r': {
-			if (!isObject(value)) throw mismatch();
-			const [, fields, extra] = shape;
-			const entries: [string, unknown][] = [];
-			for (const [key, of, omit] of fields) {
-				const item = Object.hasOwn(value, key) ? value[key] : undefined;
-				if (item != null || !omit) entries.push([key, pick(of, item)]);
-			}
-			if (extra)
-				for (const [key, item] of Object.entries(value))
-					if (!fields.some((field) => field[0] === key)) entries.push([key, pick(extra, item)]);
-			return Object.fromEntries(entries);
-		}
-		case 'u': {
-			const [, tag, variants] = shape;
-			const found =
-				tag === null
-					? bestFit(variants, value)
-					: variants.find(([name]) => isObject(value) && value[tag] === name);
-			if (!found) throw mismatch();
-			const picked = pick(found[1], value);
-			return tag === null ? picked : { [tag]: found[0], ...(picked as Data) };
-		}
-	}
-}
-
-/**
- * JSON text. Infinity is `1e999`, which `JSON.parse` reads as Infinity: `JSON.stringify` would
- * write null.
- */
-function toJSON(value: unknown): string {
+function toJSON(value: unknown): string | undefined {
 	if (typeof value === 'number' && !Number.isFinite(value))
 		return Number.isNaN(value) ? 'null' : value > 0 ? '1e999' : '-1e999';
-	if (Array.isArray(value)) return `[${value.map(toJSON).join(',')}]`;
 	if (typeof value !== 'object' || value === null) return JSON.stringify(value);
-	return `{${[...(value instanceof Map ? value : Object.entries(value))]
-		.map(([key, item]) => `${JSON.stringify(key)}:${toJSON(item)}`)
-		.join(',')}}`;
+	if (Array.isArray(value)) return `[${value.map((item) => toJSON(item) ?? 'null').join(',')}]`;
+	if ('toJSON' in value && typeof value.toJSON === 'function') return toJSON(value.toJSON());
+	const entries: string[] = [];
+	for (const [key, item] of value instanceof Map ? value : Object.entries(value)) {
+		const text = toJSON(item);
+		if (text !== undefined) entries.push(`${JSON.stringify(String(key))}:${text}`);
+	}
+	return `{${entries.join(',')}}`;
 }
 
 /** What compiled templates call as `$`, mirroring `runtime.php`. */
@@ -195,7 +83,7 @@ export const helpers = {
 	/** `===`, with `null` and `undefined` both meaning "no value". */
 	equal: (a: unknown, b: unknown) => a === b || (a == null && b == null),
 	/** The JSON text of an island's data. */
-	publicJSON: (shape: Shape, value: unknown) => toJSON(pick(shape, value)),
+	publicJSON: (value: unknown) => toJSON(value) ?? 'null',
 	raw: (value: unknown) =>
 		value == null || value === false ? '' : value === true ? '1' : String(value),
 	slot: async (slots: SlotFunctions, name: string, args?: unknown[]) =>
@@ -208,7 +96,7 @@ export const helpers = {
 	},
 	classProps(props: Data, scope?: string): Data {
 		const { 'class:list': list, ...rest } = props;
-		return { ...rest, class: classList([props.class, list, scope]) || null };
+		return { ...rest, class: classList([classText(props.class), list, scope]) || null };
 	},
 	attributes(props: Data, tag: string): string {
 		return Object.entries(props)

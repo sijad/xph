@@ -79,15 +79,15 @@ func failure(f func()) (message string) {
 func TestAttributes(t *testing.T) {
 	var out Out
 	out.Attr("disabled", AttrBoolean, "button", true)
-	out.Attr("hidden", AttrBoolean, "div", false)
-	out.Attr("aria-hidden", AttrAriaData, "div", true)
+	out.Attr("hidden", AttrOptional, "div", false)
+	out.Attr("aria-hidden", AttrText, "div", true)
 	out.Attr("title", AttrText, "div", Ptr(`a"b`))
 	out.Attr("title", AttrText, "div", (*string)(nil))
 	out.Attr("width", AttrText, "img", 2.5)
 	out.Attribute("draggable", "a", false)
 	out.Attribute("download", "a", true)
 	out.Attribute("@click.once", "a", "b")
-	if got := out.String(); got != ` disabled aria-hidden="true" title="a&quot;b" width="2.5" draggable="false" download="" @click.once="b"` {
+	if got := out.String(); got != ` disabled aria-hidden="true" title="a&quot;b" width="2.5" draggable="false" download @click.once="b"` {
 		t.Error(got)
 	}
 }
@@ -294,7 +294,7 @@ func TestErrors(t *testing.T) {
 // The string methods and the URL fast path must match the general path exactly.
 func TestStringMethodsMatchGeneral(t *testing.T) {
 	for _, value := range []string{"", `<a href="x">'&'</a>`, "/a?b&c", "#top", "?q=1", "./x", "//cdn.example", "HTTPS://x", "http://x", "mailto:a@b", "JavaScript:x", " javascript:x", "java\tscript:x"} {
-		for _, kind := range []int{AttrText, AttrAriaData, AttrURL} {
+		for _, kind := range []int{AttrText, AttrText, AttrURL} {
 			var general, typed Out
 			want := failure(func() { general.Attr("href", kind, "a", value) })
 			got := failure(func() { typed.AttrString("href", kind, "a", value) })

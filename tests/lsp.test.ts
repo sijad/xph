@@ -778,7 +778,10 @@ it('accepts native attributes, directives, data attributes and custom elements i
 	const messages: any[] = [];
 	const server = new LanguageServer((message) => messages.push(message));
 	const text =
-		'<h2 title="sss" data-tile="ok" aria-label="heading" class:list={["title"]}/><my-heading tile="custom"/>';
+		'<h2 title="sss" data-tile="ok" aria-label="heading" class:list={["title"]}/><my-heading tile="custom"/>' +
+		'<input wire:model="name" wire:model.live="name"/><div wire:poll wire:ignore wire:click.prevent={`go(${1})`} @click="a" :class="b" x-on:click="c" hx-get="/"/>' +
+		'{true && <p wire:key={1} wire:poll.5s/>}' +
+		'<button commandfor="d" command="show-modal" autofocus/><dialog id="d" closedby="any" inert/>';
 	await server.handle({
 		method: 'textDocument/didOpen',
 		params: { textDocument: { uri, text, version: 1 } },

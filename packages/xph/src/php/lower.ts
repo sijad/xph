@@ -1,7 +1,7 @@
 import * as ts from '../ts.js';
 import { phpLiteral } from '../contracts.js';
 import { Lowering } from '../lower.js';
-import { shapeOf, type PublicData } from '../public-data.js';
+import { objectsOf, type PublicData } from '../public-data.js';
 import type { IR } from '../types.js';
 
 type Attribute = Extract<IR, { kind: 'element' }>['attributes'][number];
@@ -57,7 +57,17 @@ export class PhpLowering extends Lowering {
 		return call;
 	}
 	protected override publicJSON(data: PublicData): string {
-		return `\\Xph\\publicJson(${phpLiteral(shapeOf(data))}, ${this.expressions.emit(data.node)})`;
+		const value = (data: PublicData): string =>
+			data.kind === 'value'
+				? this.expressions.emit(data.node)
+				: `[${data.entries
+						.map(
+							({ key, value: of, optional }) =>
+								`${phpLiteral(key)} => ${optional ? `(${value(of)}) ?? \\Xph\\Undefined::value()` : value(of)}`,
+						)
+						.join(', ')}]`;
+		const objects = objectsOf(data);
+		return `\\Xph\\publicJson(${value(data)}${objects ? `, ${phpLiteral(objects)}` : ''})`;
 	}
 	/**
 	 * Order a spread object like the Rust target serializes its struct: declared properties

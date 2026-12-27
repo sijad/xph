@@ -1,5 +1,5 @@
 import type { CompileContext } from './context.js';
-import { attributeKind, escapeHTML, staticAttribute } from './static-html.js';
+import { escapeHTML, knownKind, mergedAttributes, staticAttribute } from './static-html.js';
 import type { IR } from './types.js';
 
 type Element = Extract<IR, { kind: 'element' }>;
@@ -7,7 +7,7 @@ type StaticValues = ReadonlyMap<string, { value: unknown }>;
 
 /**
  * Serialize the constant attributes of elements whose names are known, reporting unsafe values.
- * `kinds` classifies all their attributes that have a supported name.
+ * `kinds` classifies the attributes of all elements that are not merged and have a supported name.
  */
 export function serializeAttributes(
 	roots: IR[][],
@@ -23,17 +23,13 @@ export function serializeAttributes(
 				visit(n.no);
 				continue;
 			}
-			if (
-				n.kind === 'element' &&
-				!n.component &&
-				!n.tag &&
-				!n.attributes.some((a) => a.name === undefined || a.name === 'class:list')
-			)
-				for (const a of n.attributes) {
-					const constant = staticValues.get(a.code);
+			if (n.kind === 'element' && !n.component)
+				for (const a of mergedAttributes(n.attributes, staticValues) ? [] : n.attributes) {
+					const constant = n.tag ? undefined : staticValues.get(a.code);
 					try {
-						kinds.set(a, attributeKind(a.name!));
-						if (constant) html.set(a, staticAttribute(a.name!, constant.value, n.name));
+						const kind = knownKind(n, a);
+						if (kind !== undefined) kinds.set(a, kind);
+						if (constant) html.set(a, staticAttribute(a.name!, constant.value, n.name, kind));
 					} catch (e) {
 						// Dynamic unsupported names retain the generic runtime rejection.
 						if (constant) error((e as Error).message, a.start ?? n.start, a.end ?? n.end);
