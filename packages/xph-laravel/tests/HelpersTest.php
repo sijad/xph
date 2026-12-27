@@ -27,7 +27,7 @@ class HelpersTest extends TestCase {
     $body = $this->get('/')->assertOk()->getContent();
     $this->assertSame(1, preg_match('/data-token="(\w+)"/', $body, $token));
     [$html, $assets] = explode('<hr>', $body, 2);
-    $expected = strtr(file_get_contents(__DIR__ . '/helpers/expected.html'), [
+    $expected = strtr(file_get_contents(__DIR__ . '/helpers/expected.txt'), [
       'TOKEN' => $token[1],
       'ROOT' => 'http://localhost',
       'ASSETS' => $assetRoot,

@@ -30,7 +30,7 @@ func page(r *web.Request) *web.Response {
 }
 
 func TestHelpers(t *testing.T) {
-	template, err := os.ReadFile("../expected.html")
+	template, err := os.ReadFile("../expected.txt")
 	if err != nil {
 		t.Fatal(err)
 	}

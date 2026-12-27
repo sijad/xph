@@ -15,7 +15,7 @@ async fn helpers_match_the_other_targets() {
             .expect("a token")
             .0;
         let (html, assets) = body.split_once("<hr>").expect("a separator");
-        let expected = include_str!("../../expected.html")
+        let expected = include_str!("../../expected.txt")
             .replace("TOKEN", token)
             .replace("ROOT", root)
             .replace("ASSETS", assets_root);
