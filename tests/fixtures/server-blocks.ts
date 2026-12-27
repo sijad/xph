@@ -5,10 +5,10 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { applyEdits } from '../packages/language-server/src/edits.js';
-import { position } from '../packages/xph/src/source.js';
-import type { Config } from '../packages/xph/src/index.js';
-import { build, LanguageServer } from './fixtures/php.js';
+import { applyEdits } from '../../packages/language-server/src/edits.js';
+import { position } from '../../packages/xph/src/source.js';
+import type { Config, Target } from '../../packages/xph/src/index.js';
+import { build, LanguageServer } from './php.js';
 
 const PATH = [
 	process.env.PATH,
@@ -16,12 +16,14 @@ const PATH = [
 	join(homedir(), 'go', 'bin'),
 	'/opt/homebrew/opt/rustup/bin',
 ].join(delimiter);
-const env = { ...process.env, PATH };
-const runs = (command: string, ...args: string[]) => spawnSync(command, args, { env }).status === 0;
+export const env = { ...process.env, PATH };
+export const runs = (command: string, ...args: string[]) =>
+	spawnSync(command, args, { env }).status === 0;
 /** Intelephense has no flag that exits. */
-const exists = (command: string) => runs('which', command);
+export const exists = (command: string) => runs('which', command);
 
-interface Case {
+export interface ServerBlockCase {
+	target: Target;
 	available: boolean;
 	config: Partial<Config>;
 	files: Record<string, string>;
@@ -40,162 +42,21 @@ interface Case {
 	settings?: { block: string; settings: Record<string, unknown>; files: Record<string, string> };
 }
 
-const cases: Record<'go' | 'rust' | 'php' | 'js', Case> = {
-	go: {
-		available: runs('go', 'version') && runs('gopls', 'version'),
-		config: { outDir: 'views', go: { languageServer: { command: 'gopls' } } },
-		files: {
-			'go.mod': `module app\n\ngo 1.24\n\nrequire github.com/sijad/xph/packages/xph-go v0.0.0\n\nreplace github.com/sijad/xph/packages/xph-go => ${JSON.stringify(resolve('packages/xph-go'))}\n`,
-			'main.go': 'package main\n\nimport _ "app/views"\n\nfunc main() {}\n',
-		},
-		valid: '  return Server{Length: 1}',
-		completion: {
-			block: '  x := strings.ToUpp|\n  return Server{Length: float64(len(x))}',
-			label: /^ToUpper$/,
-			expected:
-				'  import "strings"\n\n  x := strings.ToUpper(${1:})\n  return Server{Length: float64(len(x))}',
-		},
-		missing: {
-			block:
-				'  import "fmt"\n\n  fmt.Println()\n  return Server{Length: float64(strings.Count(props.Title, "a"))}',
-			at: 'strings.',
-			title: /Add import/,
-			expected:
-				'  import "fmt"\n  import "strings"\n\n  fmt.Println()\n  return Server{Length: float64(strings.Count(props.Title, "a"))}',
-		},
-		extract: { title: /Extract constant/, expected: '  const newConst = 1 + 2\n  x := newConst\n' },
-		organize: {
-			block:
-				'  import (\n    "fmt"\n    "strings"\n  )\n\n  return Server{Length: float64(strings.Count(props.Title, "a"))}',
-			expected:
-				'  import (\n    "strings"\n  )\n\n  return Server{Length: float64(strings.Count(props.Title, "a"))}',
-		},
-		error: { block: '  return Server{Length: "a"}', message: /cannot use "a"/, at: '"a"' },
-		settings: {
-			block: '  import "app/lib"\n\n  return Server{Length: lib.Extra}',
-			settings: { gopls: { buildFlags: ['-tags=extra'] } },
-			files: {
-				'lib/lib.go': 'package lib\n',
-				'lib/extra.go': '//go:build extra\n\npackage lib\n\nconst Extra = 1.0\n',
-			},
-		},
-	},
-	rust: {
-		available: runs('cargo', '--version') && runs('rust-analyzer', '--version'),
-		config: { outDir: 'src/views', rust: { languageServer: { command: 'rust-analyzer' } } },
-		files: {
-			'Cargo.toml': `[package]\nname = "app"\nversion = "0.0.0"\nedition = "2024"\n\n[dependencies]\nxph = { path = ${JSON.stringify(resolve('packages/xph-rust'))} }\n`,
-			'src/main.rs': 'mod views;\n\nfn main() {}\n',
-		},
-		valid: '  Server { length: 1.0 }',
-		completion: {
-			block: '  let x = HashMa|;\n  Server { length: 1.0 }',
-			label: /^HashMap\(use std::collections/,
-			expected: '  use std::collections::HashMap;\n\n  let x = HashMap;\n  Server { length: 1.0 }',
-		},
-		missing: {
-			block: '  let m: HashMap<String, String> = Default::default();\n  Server { length: 1.0 }',
-			at: 'HashMap',
-			title: /^Import `std::collections::HashMap`/,
-			expected:
-				'  use std::collections::HashMap;\n\n  let m: HashMap<String, String> = Default::default();\n  Server { length: 1.0 }',
-		},
-		extract: {
-			title: /Extract into variable/,
-			expected: '  let var_name = 1 + 2;\n  let x = var_name;\n',
-		},
-		error: { block: '  Server { length: "a" }', message: /expected f64/, at: '"a"' },
-		settings: {
-			block: '  Server { length: crate::extra() }',
-			settings: { 'rust-analyzer': { cargo: { features: ['extra'] } } },
-			files: {
-				'Cargo.toml': `[package]\nname = "app"\nversion = "0.0.0"\nedition = "2024"\n\n[features]\nextra = []\n\n[dependencies]\nxph = { path = ${JSON.stringify(resolve('packages/xph-rust'))} }\n`,
-				'src/main.rs':
-					'mod views;\n\n#[cfg(feature = "extra")]\npub fn extra() -> f64 {\n    1.0\n}\n\n#[cfg(not(feature = "extra"))]\npub fn extra() -> bool {\n    true\n}\n\nfn main() {}\n',
-			},
-		},
-	},
-	php: {
-		available: exists('intelephense'),
-		config: { php: { languageServer: { command: 'intelephense', args: ['--stdio'] } } },
-		files: {
-			'lib/Shouter.php':
-				'<?php\nnamespace App\\Lib;\n/** Shouts. */\nclass Shouter { public static function go(string $s): string { return $s; } }\n',
-		},
-		valid: "  return ['length' => 1];",
-		completion: {
-			block: "  $x = new Shoute|;\n  return ['length' => $x];",
-			label: /^Shouter$/,
-			expected: "  $x = new \\App\\Lib\\Shouter;\n  return ['length' => $x];",
-		},
-		missing: {
-			block: "  $x = new Shouter();\n  return ['length' => $x];",
-			at: 'Shouter',
-			title: /Shouter/,
-			expected: "  $x = new \\App\\Lib\\Shouter();\n  return ['length' => $x];",
-		},
-		error: {
-			block: "  return ['length' => $missing];",
-			message: /Undefined variable/,
-			at: '$missing',
-		},
-		settings: {
-			// Intelephense skips node_modules unless it is an include path.
-			block: "  return ['length' => \\Shared\\size()];",
-			settings: { intelephense: { environment: { includePaths: ['node_modules/shared'] } } },
-			files: {
-				'node_modules/shared/size.php':
-					'<?php\nnamespace Shared;\nfunction size(): int { return 1; }\n',
-			},
-		},
-	},
-	js: {
-		available: true,
-		config: {},
-		files: {
-			'lib/shout.ts':
-				'/** Shouts. */\nexport function shout(t: string) { return t; }\nexport const other = 1;\n',
-		},
-		valid: '  return { length: 1 };',
-		completion: {
-			block: '  const x = shou|;\n  return { length: x.length };',
-			label: /^shout$/,
-			expected:
-				"  import { shout } from '../../lib/shout.ts';\n\n  const x = shout;\n  return { length: x.length };",
-		},
-		missing: {
-			block:
-				"  import { other } from '../../lib/shout.ts';\n\n  return { length: other + shout('a').length };",
-			at: 'shout(',
-			title: /import/,
-			expected:
-				"  import { other, shout } from '../../lib/shout.ts';\n\n  return { length: other + shout('a').length };",
-		},
-		organize: {
-			block:
-				"  import { shout, other } from '../../lib/shout.ts';\n\n  return { length: shout('a').length };",
-			expected:
-				"  import { shout } from '../../lib/shout.ts';\n\n  return { length: shout('a').length };",
-		},
-		error: { block: "  return { length: 'a' };", message: /not assignable/, at: 'length:' },
-	},
-};
-
 const component = (block: string, props = 'title: string') =>
 	`---\nexport interface Props {\n  ${props};\n}\nexport interface Server {\n  length: number;\n}\n---\n<script is:server>\n${block}\n</script>\n<p>{server.length}</p>\n`;
 /** Cargo may still be writing to the directory. */
-const remove = (root: string) =>
+export const remove = (root: string) =>
 	rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 const blockOf = (text: string) =>
 	text.slice(text.indexOf('<script is:server>\n') + 19, text.indexOf('\n</script>'));
 
-async function project(
-	target: keyof typeof cases,
+export async function project(
+	testCase: ServerBlockCase,
 	block: string,
 	built: boolean,
 	extra: Record<string, string> = {},
 ) {
-	const { config, files, valid } = cases[target];
+	const { target, config, files, valid } = testCase;
 	const root = await mkdtemp(join(tmpdir(), `xph-parity-${target}-`));
 	const full = { target, root, srcDir: 'components', ...config };
 	const file = join(root, 'components', 'ui', 'Title.xph');
@@ -213,14 +74,14 @@ async function project(
 	return { root, file, config: full };
 }
 
-for (const [name, testCase] of Object.entries(cases)) {
-	const target = name as keyof typeof cases;
+export function testServerBlocks(testCase: ServerBlockCase) {
+	const { target } = testCase;
 	describe.skipIf(!testCase.available)(`${target} server blocks`, () => {
 		it('complete, fix, refactor and navigate alike', async () => {
 			const previousPath = process.env.PATH;
 			process.env.PATH = PATH;
 			// Only Rust needs a build, for cargo to have the module.
-			const { root, file, config } = await project(target, testCase.valid, target === 'rust');
+			const { root, file, config } = await project(testCase, testCase.valid, target === 'rust');
 			const messages: any[] = [];
 			const server = new LanguageServer((message) => messages.push(message), config);
 			const uri = pathToFileURL(file).href;
@@ -345,7 +206,10 @@ for (const [name, testCase] of Object.entries(cases)) {
 
 		it('report their errors in `xph check`', async () => {
 			const { block, message, at } = testCase.error;
-			const { root, file, config } = await project(target, block, target === 'rust');
+			// The server loads the project once for both: one component has an error, the other none.
+			const { root, file, config } = await project(testCase, block, target === 'rust', {
+				'components/ui/Valid.xph': component(testCase.valid),
+			});
 			try {
 				const { root: _root, ...options } = config;
 				await writeFile(
@@ -375,6 +239,8 @@ for (const [name, testCase] of Object.entries(cases)) {
 				expect(ok).toBe(false);
 				// xph checks JavaScript itself; the others need their server.
 				expect(check('--no-lsp').ok).toBe(target !== 'js');
+				// The test of the settings has a check without errors for the others.
+				if (testCase.settings) return;
 				await writeFile(file, component(testCase.valid));
 				expect(check('--lsp')).toMatchObject({ ok: true, diagnostics: [] });
 			} finally {
@@ -386,7 +252,7 @@ for (const [name, testCase] of Object.entries(cases)) {
 			'are checked with the settings in xph.config.ts',
 			async () => {
 				const { block, settings, files } = testCase.settings!;
-				const { root, config } = await project(target, block, target === 'rust', files);
+				const { root, config } = await project(testCase, block, target === 'rust', files);
 				try {
 					const { root: _root, ...options } = config;
 					const check = async (extra: object) => {
@@ -420,30 +286,3 @@ for (const [name, testCase] of Object.entries(cases)) {
 		);
 	});
 }
-
-it('warns when the language server is missing or broken, or fails with --lsp', async () => {
-	const { root } = await project('php', cases.php.valid, false);
-	try {
-		const check = async (config: object, path = env.PATH) => {
-			await writeFile(join(root, 'xph.config.ts'), `export default ${JSON.stringify(config)};\n`);
-			const run = (...args: string[]) => {
-				const { stdout, status } = spawnSync(
-					process.execPath,
-					[resolve('packages/xph/dist/cli.js'), 'check', '--format=json', ...args],
-					{ cwd: root, env: { ...env, PATH: path }, encoding: 'utf8' },
-				);
-				return { status, last: JSON.parse(stdout).diagnostics.at(-1) };
-			};
-			expect(run('--lsp')).toMatchObject({ status: 1, last: { severity: 'error' } });
-			const { status, last } = run();
-			expect({ status, severity: last.severity }).toEqual({ status: 0, severity: 'warning' });
-			return last.message;
-		};
-		const base = { target: 'php', srcDir: 'components' };
-		expect(await check(base, root)).toMatch(/none for PHP was found/);
-		const languageServer = { command: '/missing/server' };
-		expect(await check({ ...base, php: { languageServer } })).toMatch(/PHP language server: .*/);
-	} finally {
-		await remove(root);
-	}
-}, 30_000);
