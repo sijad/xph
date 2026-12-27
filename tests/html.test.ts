@@ -51,6 +51,15 @@ const input: Elements['input'] = {
 const link: Elements['a'] = { href: '/', target: 'my-window', download: true, rel: 'nofollow noopener' };
 const button: Elements['button'] = { type: 'submit', disabled: '' };
 const global: HTMLAttributes = { contenteditable: 'plaintext-only', 'aria-checked': 'mixed', style: { color: 'red', opacity: 0.5 } };
+const opener: Elements['button'] = { command: 'show-modal', commandfor: 'dialog' };
+const custom: Elements['button'] = { command: '--rotate' };
+const dialog: Elements['dialog'] = { closedby: 'any', inert: true, autofocus: true, headingoffset: 1 };
+const shadow: Elements['template'] = { shadowrootmode: 'open', shadowrootclonable: true };
+const open: Elements['dialog'] = { open: false };
+// @ts-expect-error It would be written as switch="false", which is on.
+const invalidSwitch: Elements['input'] = { switch: false };
+// @ts-expect-error Not a way to close a dialog.
+const invalidDialog: Elements['dialog'] = { closedby: 'click' };
 const text: Elements['textarea'] = { rows: 5, cols: '40' };
 // @ts-expect-error Invalid input type.
 const invalidInput: Elements['input'] = { type: 'not-an-input-type' };

@@ -544,7 +544,7 @@ export interface HTMLAttributes {
 	accesskey?: string | null;
 	autocapitalize?: string | null;
 	autocorrect?: 'on' | 'off' | null;
-	autofocus?: string | null;
+	autofocus?: boolean | string | null;
 	class?: string | null;
 	contenteditable?: boolean | '' | 'true' | 'false' | 'inherit' | 'plaintext-only' | null;
 	contextmenu?: string | null;
@@ -555,7 +555,7 @@ export interface HTMLAttributes {
 	exportparts?: string | null;
 	hidden?: boolean | string | null;
 	id?: string | null;
-	inert?: string | null;
+	inert?: boolean | string | null;
 	inputmode?: string | null;
 	is?: string | null;
 	itemid?: string | null;
@@ -767,6 +767,10 @@ export interface HTMLAttributes {
 	'aria-valuetext'?: string | null;
 	'aria-details'?: string | null;
 	'aria-keyshortcuts'?: string | null;
+	customelementregistry?: true | '' | null;
+	headingoffset?: number | string | null;
+	headingreset?: true | '' | null;
+	writingsuggestions?: boolean | 'true' | 'false' | '' | null;
 }
 
 export interface Elements {
@@ -795,6 +799,12 @@ export interface Elements {
 		importance?: string | null;
 		integrity?: string | null;
 		referrerpolicy?: string | null;
+		blocking?: string | null;
+		color?: string | null;
+		disabled?: boolean | string | null;
+		fetchpriority?: 'auto' | 'high' | 'low' | null;
+		imagesizes?: string | null;
+		imagesrcset?: string | null;
 	};
 	meta: HTMLAttributes & {
 		name?: string | null;
@@ -802,11 +812,13 @@ export interface Elements {
 		content?: string | null;
 		charset?: string | null;
 		scheme?: string | null;
+		media?: string | null;
 	};
 	style: HTMLAttributes & {
 		media?: string | null;
 		type?: string | null;
 		scoped?: boolean | string | null;
+		blocking?: string | null;
 	};
 	body: HTMLAttributes & {
 		alink?: string | null;
@@ -949,6 +961,7 @@ export interface Elements {
 		sizes?: string | null;
 		importance?: string | null;
 		intrinsicsize?: string | null;
+		controls?: boolean | string | null;
 	};
 	iframe: HTMLAttributes & {
 		src?: string | null;
@@ -974,6 +987,7 @@ export interface Elements {
 		csp?: string | null;
 		importance?: string | null;
 		referrerpolicy?: string | null;
+		loading?: 'eager' | 'lazy' | null;
 	};
 	embed: HTMLAttributes & {
 		src?: string | null;
@@ -1016,6 +1030,8 @@ export interface Elements {
 		controls?: boolean | string | null;
 		width?: number | string | null;
 		height?: number | string | null;
+		loading?: 'eager' | 'lazy' | null;
+		playsinline?: boolean | string | null;
 	};
 	audio: HTMLAttributes & {
 		src?: string | null;
@@ -1026,6 +1042,7 @@ export interface Elements {
 		loop?: boolean | string | null;
 		muted?: boolean | string | null;
 		controls?: boolean | string | null;
+		loading?: 'eager' | 'lazy' | null;
 	};
 	source: HTMLAttributes & {
 		src?: string | null;
@@ -1033,6 +1050,8 @@ export interface Elements {
 		sizes?: string | null;
 		srcset?: string | null;
 		media?: string | null;
+		height?: number | string | null;
+		width?: number | string | null;
 	};
 	track: HTMLAttributes & {
 		default?: boolean | string | null;
@@ -1055,6 +1074,7 @@ export interface Elements {
 		rel?: string | null;
 		hreflang?: string | null;
 		type?: string | null;
+		referrerpolicy?: string | null;
 	};
 	table: HTMLAttributes & {
 		border?: number | string | null;
@@ -1239,6 +1259,9 @@ export interface Elements {
 			| null;
 		value?: number | string | null;
 		width?: number | string | null;
+		alpha?: true | '' | null;
+		colorspace?: 'limited-srgb' | 'display-p3' | null;
+		switch?: true | '' | null;
 	};
 	button: HTMLAttributes & {
 		disabled?: boolean | string | null;
@@ -1254,6 +1277,16 @@ export interface Elements {
 		type?: 'button' | 'submit' | 'reset' | null;
 		value?: number | string | null;
 		autocomplete?: string | null;
+		command?:
+			| 'toggle-popover'
+			| 'show-popover'
+			| 'hide-popover'
+			| 'close'
+			| 'request-close'
+			| 'show-modal'
+			| (string & {})
+			| null;
+		commandfor?: string | null;
 	};
 	select: HTMLAttributes & {
 		autocomplete?:
@@ -1448,7 +1481,8 @@ export interface Elements {
 	};
 	summary: HTMLAttributes & {};
 	dialog: HTMLAttributes & {
-		open?: string | null;
+		open?: boolean | string | null;
+		closedby?: 'any' | 'closerequest' | 'none' | null;
 	};
 	script: HTMLAttributes & {
 		src?: string | null;
@@ -1458,12 +1492,22 @@ export interface Elements {
 		defer?: boolean | string | null;
 		crossorigin?: 'anonymous' | 'use-credentials' | null;
 		integrity?: string | null;
-		nomodule?: string | null;
+		nomodule?: boolean | string | null;
 		referrerpolicy?: string | null;
 		text?: string | null;
+		blocking?: string | null;
+		fetchpriority?: 'auto' | 'high' | 'low' | null;
 	};
 	noscript: HTMLAttributes & {};
-	template: HTMLAttributes & {};
+	template: HTMLAttributes & {
+		for?: string | null;
+		shadowrootclonable?: true | '' | null;
+		shadowrootcustomelementregistry?: true | '' | null;
+		shadowrootdelegatesfocus?: true | '' | null;
+		shadowrootmode?: 'open' | 'closed' | null;
+		shadowrootserializable?: true | '' | null;
+		shadowrootslotassignment?: 'named' | 'manual' | null;
+	};
 	canvas: HTMLAttributes & {
 		width?: number | string | null;
 		height?: number | string | null;
