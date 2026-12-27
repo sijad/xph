@@ -1,2 +1,5 @@
 /tests export-ignore
 /phpunit.xml export-ignore
+# Of the npm package xph-laravel, which has the same directory.
+/components export-ignore
+/package.json export-ignore

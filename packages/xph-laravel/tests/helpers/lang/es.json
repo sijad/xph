@@ -1,0 +1,6 @@
+{
+	"Dashboard": "Tablero",
+	"Welcome back, :name!": "¡Bienvenido de nuevo, :name!",
+	":count comments": { "one": ":count comentario", "other": ":count comentarios" },
+	":count comment|:count comments": ":count comentario|:count comentarios"
+}

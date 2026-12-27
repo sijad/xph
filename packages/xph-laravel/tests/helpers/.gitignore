@@ -1,0 +1,7 @@
+# Built by build.mjs
+/php/
+/go/views/
+/rust/src/views/
+/rust/target/
+/rust/Cargo.lock
+/storage/

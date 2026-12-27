@@ -1,0 +1,22 @@
+---
+import type { FormHelpers } from '../contracts';
+
+export interface Server extends FormHelpers {}
+---
+
+<script is:server>
+	// laravel::Error is not a std::error::Error, which `?` needs here.
+	let token = laravel::session::csrf_token().map_err(|error| error.to_string())?;
+	let csrf = laravel::session::csrf_field().map_err(|error| error.to_string())?;
+
+	Server {
+		csrf: csrf.to_string(),
+		token,
+		method: |verb: &str| {
+			format!(
+				r#"<input type="hidden" name="_method" value="{}">"#,
+				xph::escape(verb)
+			)
+		},
+	}
+</script>

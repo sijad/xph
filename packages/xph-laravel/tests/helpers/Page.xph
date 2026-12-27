@@ -1,0 +1,45 @@
+---
+import { Form, Lang, Route, Vite } from 'xph-laravel/TARGET';
+---
+
+<Form>
+	{({ csrf, token, method }) => (
+		<form data-token={token}>
+			<Fragment set:html={csrf} />
+			<Fragment set:html={method('PUT')} />
+			<Fragment set:html={method('"')} />
+		</form>
+	)}
+</Form>
+<Lang>
+	{({ t, choice, locale }) => (
+		<ul lang={locale}>
+			<li>{t('Dashboard')}</li>
+			<li>{t('Welcome back, :name!', { name: 'Taylor' })}</li>
+			<li>{t(':name, :Name, :NAME, :other at 10:30', { name: 'élan <b>' })}</li>
+			<li>{t(':a and :b', { a: ':b', b: 2.5 })}</li>
+			<li>{choice(':count comment|:count comments', 1)}</li>
+			<li>{choice(':count comment|:count comments', 3)}</li>
+			<li>{choice(':who has :count apple|:who has :count apples', 1, { who: 'Sam' })}</li>
+			<li>{choice(':who has :count apple|:who has :count apples', 2, { who: ':count' })}</li>
+			<li>{choice(':count apple|:count apples', 1204, { count: '1,204' })}</li>
+		</ul>
+	)}
+</Lang>
+<Route>
+	{({ url, asset }) => (
+		<p>
+			{url('/')} {url('about/')} {url('/about/?tab=1')} {url('https://laravel.com/docs/')}
+			{asset('images/logo.png')} {asset('/images/')} {asset('https://laravel.com/logo.png')}
+		</p>
+	)}
+</Route>
+<hr />
+<Vite>
+	{({ vite, reactRefresh, nonce }) => (
+		<div data-nonce={nonce}>
+			<Fragment set:html={reactRefresh} />
+			<Fragment set:html={vite(['resources/css/app.css', 'resources/js/app.js'])} />
+		</div>
+	)}
+</Vite>

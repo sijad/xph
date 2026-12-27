@@ -355,6 +355,12 @@ importers:
         specifier: workspace:*
         version: link:../xph
 
+  packages/xph-laravel:
+    devDependencies:
+      xph:
+        specifier: workspace:^
+        version: link:../xph
+
   packages/xph-wordpress:
     dependencies:
       acf-generator:

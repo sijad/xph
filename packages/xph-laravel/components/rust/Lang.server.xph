@@ -1,0 +1,79 @@
+---
+import type { LangHelpers } from '../contracts';
+
+export interface Server extends LangHelpers {}
+---
+
+<script is:server>
+	// The macros of `laravel::lang` need the names of placeholders at compile time, so this fills
+	// them in, as Laravel does.
+	fn fill(text: &str, values: &[(&str, String)]) -> String {
+		let mut output = String::with_capacity(text.len());
+		let mut rest = text;
+		while let Some(start) = rest.find(':') {
+			output.push_str(&rest[..start]);
+			rest = &rest[start + 1..];
+			let end = rest
+				.find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+				.unwrap_or(rest.len());
+			let (name, after) = rest.split_at(end);
+			match value_of(name, values) {
+				Some(value) => output.push_str(&value),
+				None => {
+					output.push(':');
+					output.push_str(name);
+				}
+			}
+			rest = after;
+		}
+		output + rest
+	}
+
+	fn value_of(placeholder: &str, values: &[(&str, String)]) -> Option<String> {
+		if let Some((_, value)) = values.iter().find(|(name, _)| *name == placeholder) {
+			return Some(value.clone());
+		}
+		values.iter().find_map(|(name, value)| {
+			if placeholder == capitalized(name) {
+				Some(capitalized(value))
+			} else if placeholder == name.to_uppercase() {
+				Some(value.to_uppercase())
+			} else {
+				None
+			}
+		})
+	}
+
+	fn capitalized(text: &str) -> String {
+		let mut chars = text.chars();
+		match chars.next() {
+			Some(first) => first.to_uppercase().chain(chars).collect(),
+			None => String::new(),
+		}
+	}
+
+	fn values(replace: Option<&xph::IndexMap<String, xph::Scalar>>) -> Vec<(&str, String)> {
+		replace
+			.into_iter()
+			.flatten()
+			.map(|(name, value)| (name.as_str(), xph::string(value)))
+			.collect()
+	}
+
+	Server {
+		locale: laravel::lang::locale(),
+		t: |key: &str, replace: Option<&xph::IndexMap<String, xph::Scalar>>| {
+			fill(&laravel::lang::get!(key), &values(replace))
+		},
+		choice: |key: &str, count: f64, replace: Option<&xph::IndexMap<String, xph::Scalar>>| {
+			let (singular, plural) = key.split_once('|').unwrap_or((key, key));
+			let mut values = values(replace);
+			// After those of the caller, who may have formatted the number.
+			values.push(("count", count.to_string()));
+			fill(
+				&laravel::lang::choice!(count, singular, plural, count = ":count"),
+				&values,
+			)
+		},
+	}
+</script>

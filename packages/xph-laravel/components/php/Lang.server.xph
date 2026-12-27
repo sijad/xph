@@ -1,0 +1,13 @@
+---
+import type { LangHelpers } from '../contracts';
+
+export interface Server extends LangHelpers {}
+---
+
+<script is:server>
+	return [
+		'locale' => app()->getLocale(),
+		't' => fn (string $key, ?array $replace = null) => __($key, $replace ?? []),
+		'choice' => fn (string $key, int|float $count, ?array $replace = null) => trans_choice($key, $count, $replace ?? []),
+	];
+</script>

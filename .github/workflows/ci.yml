@@ -82,6 +82,25 @@ jobs:
           composer update --no-interaction --prefer-dist
           composer test
 
+  laravel-helpers:
+    name: xph-laravel (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: go
+            test: go test ./...
+          - target: rust
+            test: cargo test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: node packages/xph-laravel/tests/helpers/build.mjs ${{ matrix.target }}
+      - working-directory: packages/xph-laravel/tests/helpers/${{ matrix.target }}
+        run: ${{ matrix.test }}
+
   # Copies packages/xph-laravel to sijad/xph-laravel, which Packagist follows, and releases it there.
   # Runs after the release of xph, since a new version of xph/laravel can need it.
   release-laravel:
@@ -105,7 +124,7 @@ jobs:
       - run: node scripts/release-laravel.mjs
 
   release:
-    needs: [checks, unit, e2e, laravel]
+    needs: [checks, unit, e2e, laravel, laravel-helpers]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     concurrency:

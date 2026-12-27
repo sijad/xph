@@ -1,0 +1,17 @@
+[package]
+name = "helpers"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+laravel-rust = { version = "0.7", default-features = false }
+xph = { path = "../../../../xph-rust" }
+
+[profile.dev]
+debug = false
+
+[workspace]
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }

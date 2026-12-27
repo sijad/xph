@@ -1,0 +1,12 @@
+---
+import type { RouteHelpers } from '../contracts';
+
+export interface Server extends RouteHelpers {}
+---
+
+<script is:server>
+	return [
+		'url' => fn (string $path) => url($path),
+		'asset' => fn (string $path) => asset($path),
+	];
+</script>

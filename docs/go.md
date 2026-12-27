@@ -106,6 +106,9 @@ literal unions, and union tags.
 `npx xph init --template=laravel-go` adds xph to a Laravel Go app (`laravel new --go`), with an
 example page, its routes, and `xph dev` as part of `laravel dev`.
 
+[xph-laravel](https://github.com/sijad/xph/tree/main/packages/xph-laravel#helpers) has helpers for
+components, such as for CSRF fields and translations.
+
 ### Errors
 
 A render error's message names only the outermost component, such as

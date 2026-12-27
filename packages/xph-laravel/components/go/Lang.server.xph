@@ -1,0 +1,37 @@
+---
+import type { LangHelpers } from '../contracts';
+
+export interface Server extends LangHelpers {}
+---
+
+<script is:server>
+	import (
+		"strings"
+
+		"go.laravel.com/lang"
+	)
+
+	pairs := func(replace *xph.Map[xph.Scalar]) []any {
+		var pairs []any
+		if replace != nil {
+			for _, entry := range *replace {
+				pairs = append(pairs, entry.Key, xph.String(entry.Value))
+			}
+		}
+		return pairs
+	}
+
+	return Server{
+		Locale: lang.Locale(ctx),
+		T: func(key string, replace *xph.Map[xph.Scalar]) string {
+			return lang.Get(ctx, key, pairs(replace)...)
+		},
+		Choice: func(key string, count float64, replace *xph.Map[xph.Scalar]) string {
+			singular, plural, ok := strings.Cut(key, "|")
+			if !ok {
+				plural = key
+			}
+			return lang.Choice(ctx, count, singular, plural, pairs(replace)...)
+		},
+	}
+</script>

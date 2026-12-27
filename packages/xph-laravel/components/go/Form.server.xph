@@ -1,0 +1,23 @@
+---
+import type { FormHelpers } from '../contracts';
+
+export interface Server extends FormHelpers {}
+---
+
+<script is:server>
+	import "go.laravel.com/web"
+
+	request, ok := ctx.(*web.Request)
+	if !ok {
+		panic("Form of xph-laravel needs the request: pass it as the context, as in RenderWithContext(r, renderer, props)")
+	}
+	token := request.Session().Token()
+
+	return Server{
+		Csrf:  `<input type="hidden" name="_token" value="` + xph.Escape(token) + `" autocomplete="off">`,
+		Token: token,
+		Method: func(verb string) string {
+			return `<input type="hidden" name="_method" value="` + xph.Escape(verb) + `">`
+		},
+	}
+</script>

@@ -116,6 +116,50 @@ Pass props as arrays and scalars, not Eloquent models.
 Middleware adds the stylesheets and scripts of the rendered components to HTML responses.
 If you cache HTML responses, cache them after this middleware has run.
 
+## Helpers
+
+The npm package `xph-laravel` has Laravel's helpers for components, which work the same in Laravel
+for PHP, Rust and Go:
+
+```sh
+npm install --save-dev xph-laravel
+```
+
+Import them from `xph-laravel/php`, `xph-laravel/rust` or `xph-laravel/go`:
+
+```astro
+---
+import { Form, Lang, Route } from 'xph-laravel/php';
+---
+
+<Form>
+	{({ csrf, method }) => (
+		<Route>
+			{({ url }) => (
+				<form method="post" action={url('/profile')}>
+					<Fragment set:html={csrf} />
+					<Fragment set:html={method('PUT')} />
+					<Lang>{({ t }) => <button>{t('Save')}</button>}</Lang>
+				</form>
+			)}
+		</Route>
+	)}
+</Form>
+```
+
+| Import  | Helpers                                                      |
+| ------- | ------------------------------------------------------------ |
+| `Form`  | `csrf`, `token`, `method(verb)`                              |
+| `Lang`  | `t(key, replace?)`, `choice(key, count, replace?)`, `locale` |
+| `Route` | `url(path)`, `asset(path)`                                   |
+| `Vite`  | `vite(entries)`, `reactRefresh`, `nonce`                     |
+
+- `csrf`, `method()`, `vite()` and `reactRefresh` are HTML, for `set:html`.
+- `Form` needs a session, so use it in routes of the `web` group.
+- In Go, pass the request as the context: `views.Page.RenderWithContext(r, renderer, props)`.
+- `choice` takes both forms, as in `choice(':count comment|:count comments', 2)`. In Rust and Go,
+  `lang/*.json` files translate the second one.
+
 ## Development and deployment
 
 For local development, link the assets instead of publishing them. Add this entry to the
@@ -206,5 +250,8 @@ composer install
 composer test
 ```
 
+The tests of the helpers in Rust and Go are in `tests/helpers`.
+
 To release, add a `## x.y.z` section to the top of `CHANGELOG.md`. CI releases it once it is on
-`main`. Preview it from the repository root with `node scripts/release-laravel.mjs --dry-run`.
+`main`. Preview it from the repository root with `node scripts/release-laravel.mjs --dry-run`. The
+npm package is released by changing the version in `package.json`.

@@ -1,0 +1,27 @@
+---
+import type { ViteHelpers } from '../contracts';
+
+export interface Server extends ViteHelpers {}
+---
+
+<script is:server>
+	import "go.laravel.com/vite"
+
+	assets := vite.From(ctx)
+	var nonce *string
+	if value := vite.CSPNonce(ctx); value != "" {
+		nonce = &value
+	}
+
+	return Server{
+		Nonce:        nonce,
+		ReactRefresh: string(assets.ReactRefresh(ctx)),
+		Vite: func(entries []string) string {
+			tags, err := assets.Tags(ctx, entries...)
+			if err != nil {
+				panic(err)
+			}
+			return string(tags)
+		},
+	}
+</script>
