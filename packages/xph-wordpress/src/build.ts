@@ -311,8 +311,6 @@ async function buildProject(
 	result.revision = revision;
 	const client = revision && options.client && `${options.client}?build=${revision}`;
 	const files = new Map<string, string | Uint8Array>();
-	// Tells the runtime not to rely on OPcache. First, to be there before any other file changes.
-	if (revision) files.set('.xph-dev', '');
 	const manifest = phpManifest({ components: result.components, id }, 'assets/');
 	// Block pages load assets through WordPress's own block registration.
 	if (!theme) for (const entry of Object.values(manifest)) entry.assets = [];
@@ -407,7 +405,7 @@ async function buildProject(
 				phpValue(asset),
 				'get_theme_file_uri(' + phpValue('/' + asset) + ')',
 			);
-		// functions.php and register.php run before the runtime can drop them from OPcache. If either
+		// functions.php and register.php are loaded before register.php drops them from OPcache. If either
 		// is of an earlier build, so is the page, and its tag must not be the one of this build.
 		if (client)
 			manifestPHP = manifestPHP.replaceAll(
@@ -428,13 +426,20 @@ async function buildProject(
 			.replace('namespace Xph;', 'namespace ' + namespace + ';')
 			.replaceAll("'xph_", "'" + namespace + '_'),
 	);
-	if (revision) {
-		// WordPress loads most files itself, so the runtime has to drop them from OPcache.
-		const php = [...files.keys()].filter((path) => path.endsWith('.php'));
-		manifestPHP = manifestPHP.replace('[', () => `['dev' => ${phpValue(php)},`);
-	}
 	files.set('manifest.php', `<?php return ${manifestPHP};\n`);
 	if (revision) {
+		const php = [...files.keys()].filter((path) => path.endsWith('.php'));
+		// WordPress loads most files itself, and OPcache may run those of an earlier build for a few
+		// seconds. Forced, as it compares times in seconds. In a function, to leave the variables of
+		// the including file alone. Hosts can restrict opcache_invalidate, which then warns.
+		files.set(
+			'register.php',
+			String(files.get('register.php')).replace(
+				'<?php\n',
+				() =>
+					`<?php\n(static function () {\n  if (function_exists('opcache_invalidate')) foreach (${phpValue(php)} as $file) @opcache_invalidate(__DIR__ . '/' . $file, true);\n})();\n`,
+			),
+		);
 		// Published last: pages with the new revision must not run the files of an earlier one.
 		const tagged = theme ? 'manifest.php' : 'register.php';
 		const content = files.get(tagged)!;

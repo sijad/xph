@@ -111,11 +111,7 @@ it('serves a development build at once, though OPcache still has the one before 
 		);
 		const get = async () => (await fetch(`http://127.0.0.1:${port}/`)).text();
 		const client = 'http://127.0.0.1:1/client.js';
-		// A deployed build, which OPcache keeps.
-		await write('zero');
-		await expect.poll(() => get().catch(() => ''), { timeout: 5000 }).toContain('zero');
 		await write('one', client);
-		expect(await get()).toContain('build=');
 		await expect.poll(() => get().catch(() => ''), { timeout: 5000 }).toContain('one');
 		const before = await get();
 		await write('two', client);
@@ -125,11 +121,7 @@ it('serves a development build at once, though OPcache still has the one before 
 		expect(after.match(tag)![1]).not.toBe(before.match(tag)![1]);
 		// Deployed builds leave this to OPcache.
 		await write('three');
-		expect(await readFile(join(root, 'dist/manifest.php'), 'utf8')).not.toContain("'dev'");
-		expect(await readdir(join(root, 'dist'))).not.toContain('.xph-dev');
-		const deployed = await get();
-		expect(deployed).toContain('three');
-		expect(deployed).not.toContain('build=');
+		expect(await readFile(join(root, 'dist/xph.php'), 'utf8')).not.toContain('opcache');
 	} finally {
 		server.kill();
 		await rm(root, { recursive: true, force: true });

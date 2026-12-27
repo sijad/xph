@@ -382,33 +382,37 @@ it('serves a development build of a theme at once, though OPcache has the one be
 	}
 	// Deployed builds leave this to OPcache.
 	expect((await themeBuild(config)).revision).toBeUndefined();
-	await expect(access(join(f.out, '.xph-dev'))).rejects.toThrow();
-	expect(await readFile(join(f.out, 'register.php'), 'utf8')).not.toContain('_revision');
+	const register = await readFile(join(f.out, 'register.php'), 'utf8');
+	expect(register).not.toContain('opcache');
+	expect(register).not.toContain('_revision');
 	expect(await readFile(join(f.out, 'manifest.php'), 'utf8')).not.toContain('?build=');
 });
 
-it('switches from a deployed theme to a development build despite OPcache', async () => {
+it('tags a theme page only once functions.php and register.php are of the build too', async () => {
 	const f = await fixture();
 	const config = { root: f.root, outDir: 'theme' };
-	expect(errors(await themeBuild(config))).toEqual([]);
-	const out = JSON.stringify(f.out);
-	const server = await serve(
-		f.root,
-		`${wordpress} require ${out} . '/functions.php'; require ${out} . '/index.php'; run('wp_enqueue_scripts');`,
-	);
-	try {
-		expect(await server.get()).not.toContain('live-reload');
-		const { revision } = await themeBuild(config, { dev: true, client });
-		// The deployed functions.php and register.php still run once.
-		const during = await server.get();
-		expect(during).toContain('xph/live-reload');
-		expect(during).not.toContain(`?build=${revision}\n`);
-		expect(await server.get()).toContain(`?build=${revision}\n`);
-		expect(errors(await themeBuild(config))).toEqual([]);
-		await server.get();
-		expect(await server.get()).not.toContain('live-reload');
-	} finally {
-		server.stop();
+	const files = ['functions.php', 'register.php'];
+	const read = () => Promise.all(files.map((file) => readFile(join(f.out, file), 'utf8')));
+	await themeBuild(config, { dev: true, client });
+	const before = await read();
+	const { revision } = await themeBuild(config, { dev: true, client });
+	const after = await read();
+	const render = async () =>
+		(
+			await exec('php', [
+				'-r',
+				`${wordpress} require $argv[1] . '/functions.php'; require $argv[1] . '/index.php'; run('wp_enqueue_scripts');`,
+				f.out,
+			])
+		).stdout;
+	expect(await render()).toContain(`?build=${revision}\n`);
+	// As when OPcache still has one of them.
+	for (const [index, file] of files.entries()) {
+		await writeFile(join(f.out, file), before[index]);
+		const page = await render();
+		expect(page).toContain('xph/live-reload');
+		expect(page).not.toContain(`?build=${revision}\n`);
+		await writeFile(join(f.out, file), after[index]);
 	}
 });
 

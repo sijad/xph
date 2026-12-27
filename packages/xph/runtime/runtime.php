@@ -35,15 +35,7 @@ final class Undefined implements \ArrayAccess {
 function configure(string $directory, bool $diagnostics = false): void {
   $path = $directory . '/manifest.php';
   if (!is_file($path)) throw new \RuntimeException('Unable to read xph manifest: ' . $path);
-  // Development builds add this file, as OPcache may still have the manifest of a deployed one.
-  $manifest = is_file($directory . '/.xph-dev') ? fresh($path) : require $path;
-  $dev = isset($manifest['dev']);
-  if ($dev) {
-    // Files that are loaded by others than this runtime.
-    foreach ($manifest['dev'] as $file) invalidate($directory . '/' . $file);
-    // OPcache may also have the manifest of a development build after a deployed one.
-    $manifest = fresh($path);
-  }
+  $manifest = require $path;
   $data = $manifest['components'];
   $assets = $manifest['assets'];
   if (isset($manifest['assetTable'])) {
@@ -54,27 +46,8 @@ function configure(string $directory, bool $diagnostics = false): void {
   enableRuntimeDiagnostics($diagnostics);
   $GLOBALS['xph_manifest'] = $data;
   $GLOBALS['xph_directory'] = $directory;
-  $GLOBALS['xph_dev'] = $dev;
   $GLOBALS['xph_closures'] = [];
   $GLOBALS['xph_assets'] = $assets;
-}
-
-/** @internal Drop a file from OPcache, which may run the one of an earlier build for a few seconds. */
-function invalidate(string $path): void {
-  // Hosts can restrict this function, which then warns. Forced, as OPcache compares times in seconds.
-  if (function_exists('opcache_invalidate')) @opcache_invalidate($path, true);
-}
-
-/** @internal Load a file as it is now. */
-function fresh(string $path): mixed {
-  invalidate($path);
-  return require $path;
-}
-
-/** @internal The closure in the file of a component. */
-function load(string $file): \Closure {
-  $path = $GLOBALS['xph_directory'] . '/' . $file;
-  return ($GLOBALS['xph_dev'] ?? false) ? fresh($path) : require $path;
 }
 
 /** Enable private source-location metadata explicitly; disabled until requested. */
@@ -408,13 +381,13 @@ function render(string $component, array $props = [], callable|array|null $slot 
   if ($entry === null) throw new \InvalidArgumentException('Unknown xph component: ' . $component);
   if ($entry['renderless'] ?? false) return '';
   if ($entry['shared'] ?? false) throw new \InvalidArgumentException($component . ' is shared server code, which renders nothing.');
-  $closure = $GLOBALS['xph_closures'][$component] ??= load($entry['file']);
+  $closure = $GLOBALS['xph_closures'][$component] ??= require $GLOBALS['xph_directory'] . '/' . $entry['file'];
   return $closure($props, $slot);
 }
 
 /** What the server block of shared server code returns. */
 function shared(string $id, array $props): array {
-  $closure = $GLOBALS['xph_closures'][$id] ??= load($GLOBALS['xph_manifest'][$id]['file']);
+  $closure = $GLOBALS['xph_closures'][$id] ??= require $GLOBALS['xph_directory'] . '/' . $GLOBALS['xph_manifest'][$id]['file'];
   return $closure($props);
 }
 

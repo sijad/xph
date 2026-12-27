@@ -49,7 +49,6 @@ export async function themeFiles(
 						'runtime.php',
 						'register.php',
 						'dev.json',
-						'.xph-dev',
 					].includes(output) ||
 					(output === 'functions.php' && !['functions.xph', 'functions.php'].includes(name))
 				) {

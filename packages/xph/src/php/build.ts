@@ -37,11 +37,19 @@ export async function writePHP({
 		);
 		await writeFile(
 			join(stage, 'manifest.php'),
-			`<?php\nreturn ${phpLiteral({ ...(dev ? { dev: [] } : {}), ...packManifest(manifest, resolveAssets(manifest)) })};\n`,
+			`<?php\nreturn ${phpLiteral(packManifest(manifest, resolveAssets(manifest)))};\n`,
 		);
+		// OPcache may run the files of an earlier build for a few seconds, so development builds drop
+		// theirs on each request. Forced, as it compares times in seconds. Hosts can restrict the
+		// function, which then warns.
+		const php = ['xph.php', 'manifest.php', ...Object.values(manifest).map(({ file }) => file)];
+		const invalidate = dev
+			? `(static function () {\n  if (function_exists('opcache_invalidate')) foreach (${phpLiteral(php)} as $file) @opcache_invalidate(__DIR__ . '/' . $file, true);\n})();\n`
+			: '';
 		await writeFile(
 			join(stage, 'xph.php'),
-			"<?php\nrequire_once __DIR__ . '/runtime.php';\n\\Xph\\configure(__DIR__);\n",
+			`<?php\n${invalidate}` +
+				"require_once __DIR__ . '/runtime.php';\n\\Xph\\configure(__DIR__);\n",
 		);
 		// Only replace files owned by xph; callers may keep a preview entrypoint in outDir.
 		await mkdir(outDir, { recursive: true });
@@ -66,15 +74,10 @@ export async function writePHP({
 				else await publishFile(from, to);
 			}
 		}
-		// Tells the runtime not to rely on OPcache: there from before the first development file is
-		// published until after the last deployed one is.
-		const marker = join(outDir, '.xph-dev');
-		if (dev) await writeFile(marker, '');
 		for (const name of ['components', 'assets'])
 			await publishDirectory(join(stage, name), join(outDir, name));
 		for (const name of ['runtime.php', 'manifest.php', 'xph.php'])
 			await publishFile(join(stage, name), join(outDir, name));
-		if (!dev) await rm(marker, { force: true });
 		await rm(join(outDir, 'manifest.json'), { force: true });
 	} finally {
 		await rm(stage, { recursive: true, force: true });
