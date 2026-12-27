@@ -243,10 +243,10 @@ export function typeModel(language: string): TypeModel {
 			case 'function':
 				return {
 					k: 'fn',
-					params: c.parameters.map((p) => ({
-						name: p.name,
-						rt: contractType(p.type, hint + pascal(p.name), enums),
-					})),
+					params: c.parameters.map((p) => {
+						const rt = contractType(p.type, hint + pascal(p.name), enums);
+						return { name: p.name, rt: p.optional ? option(rt) : rt };
+					}),
 					returns: contractType(c.returns, hint + 'Result', enums),
 				};
 			case 'object': {
@@ -334,12 +334,16 @@ export function typeModel(language: string): TypeModel {
 				const signature = signatures[0];
 				const parameters = signature.getParameters();
 				const types = checker.getTypesOfSymbols(parameters);
+				const declaration = signature.declaration?.resolve() as ts.SignatureDeclaration | undefined;
 				return {
 					k: 'fn',
-					params: parameters.map((p, i) => ({
-						name: p.name,
-						rt: typeOf(checker, types[i], hint + pascal(p.name), options, next),
-					})),
+					params: parameters.map((p, i) => {
+						const optional = !!declaration?.parameters[i]?.questionToken;
+						// As for an optional field, the type without `undefined` keeps its name.
+						const type = optional ? checker.getNonNullableType(types[i]) : types[i];
+						const rt = typeOf(checker, type, hint + pascal(p.name), options, next);
+						return { name: p.name, rt: optional ? option(rt) : rt };
+					}),
 					returns: typeOf(checker, signature.getReturnType(), hint + 'Result', options, next),
 				};
 			}

@@ -79,7 +79,7 @@ export interface Server {
 
 Declare top-level methods or function properties on `Server`, and return a function
 for each. Parameters and return values need explicit types in the contract;
-optional/rest parameters and nested methods are unsupported.
+rest parameters and nested methods are unsupported.
 
 ```astro js
 ---

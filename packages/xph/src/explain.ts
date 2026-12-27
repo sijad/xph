@@ -189,7 +189,7 @@ const rules: Rule[] = [
 		match:
 			/^(?:Server method|Server methods|Functions are supported only as top-level Server methods)/,
 		hint: () =>
-			'Declare methods at the top level of `Server` with typed, required parameters and an explicit return type, such as `upper(value: string): string;`.',
+			'Declare methods at the top level of `Server` with typed parameters and an explicit return type, such as `upper(value: string, locale?: string): string;`. Rest parameters are unsupported.',
 	},
 	{
 		code: 'undeclared-call',

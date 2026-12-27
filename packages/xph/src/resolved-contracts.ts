@@ -85,6 +85,14 @@ function createResolver(filename: string, code: string) {
 	});
 	const file = program.sourceFile(filename)!;
 	const { checker } = program;
+	/** The type of what is declared with `?`, without the `undefined` that this adds. */
+	function defined(type: ts.Type, seen: Set<ts.Type>): Contract {
+		if (!type.isUnionType()) return convert(type, seen);
+		const types = type.getTypes().filter((t) => !(t.flags & ts.TypeFlags.Undefined));
+		return types.length === 1
+			? convert(types[0], seen)
+			: { kind: 'union', types: types.map((t) => convert(t, seen)) };
+	}
 	function convert(type: ts.Type, seen = new Set<ts.Type>()): Contract {
 		if (type.flags & ts.TypeFlags.StringLiteral)
 			return { kind: 'literal', value: (type as ts.StringLiteralType).value };
@@ -162,17 +170,18 @@ function createResolver(filename: string, code: string) {
 				if (
 					signatures.length !== 1 ||
 					signature.typeParameters?.length ||
-					declaration?.parameters.some((p) => p.questionToken || p.dotDotDotToken || p.initializer)
+					declaration?.parameters.some((p) => p.dotDotDotToken || p.initializer)
 				)
 					throw new Error(
-						'Server methods require one non-generic signature with required parameters.',
+						'Server methods require one non-generic signature, without rest parameters or defaults.',
 					);
 				const callable: Extract<Contract, { kind: 'function' }> = {
 					kind: 'function',
-					parameters: parameters.map((p, i) => ({
-						name: p.name,
-						type: convert(types[i], next),
-					})),
+					parameters: parameters.map((p, i) =>
+						declaration?.parameters[i]?.questionToken
+							? { name: p.name, type: defined(types[i], next), optional: true }
+							: { name: p.name, type: convert(types[i], next) },
+					),
 					returns: convert(signature.getReturnType(), next),
 				};
 				if (callable.parameters.some((p) => hasFunction(p.type)) || hasFunction(callable.returns))
@@ -197,16 +206,10 @@ function createResolver(filename: string, code: string) {
 			for (const [i, property] of properties.entries()) {
 				const optional = !!(property.flags & ts.SymbolFlags.Optional);
 				const value = types[i];
-				if (optional && value.isUnionType()) {
-					const types = value.getTypes().filter((t) => !(t.flags & ts.TypeFlags.Undefined));
-					fields[property.name] = {
-						optional,
-						type:
-							types.length === 1
-								? convert(types[0], next)
-								: { kind: 'union', types: types.map((t) => convert(t, next)) },
-					};
-				} else fields[property.name] = { optional, type: convert(value, next) };
+				fields[property.name] = {
+					optional,
+					type: optional ? defined(value, next) : convert(value, next),
+				};
 			}
 			return {
 				kind: 'object',

@@ -115,6 +115,32 @@ export class PhpExpressions extends Expressions {
 			})
 		);
 	}
+	/** An argument of a server method, whose closure gets `null` for a missing value. */
+	private argument(n: ts.Expression): string {
+		const code = this.emit(n);
+		if (code === '\\Xph\\Undefined::value()') return 'null';
+		return this.maybeMissing(n) ? `\\Xph\\argument(${code})` : code;
+	}
+	/** Whether a value can be undefined, including array and record reads, whose types don't say so. */
+	private maybeMissing(n: ts.Expression): boolean {
+		const type = this.checker.getTypeAtLocation(n);
+		const missing = ts.TypeFlags.Undefined | ts.TypeFlags.Any | ts.TypeFlags.Unknown;
+		if (ts.members(type).some((t) => t.flags & missing)) return true;
+		if (ts.isParenthesizedExpression(n)) return this.maybeMissing(n.expression);
+		if (ts.isConditionalExpression(n))
+			return this.maybeMissing(n.whenTrue) || this.maybeMissing(n.whenFalse);
+		if (
+			ts.isBinaryExpression(n) &&
+			[
+				ts.SyntaxKind.QuestionQuestionToken,
+				ts.SyntaxKind.BarBarToken,
+				ts.SyntaxKind.AmpersandAmpersandToken,
+			].includes(n.operatorToken.kind)
+		)
+			return this.maybeMissing(n.left) || this.maybeMissing(n.right);
+		if (ts.isElementAccessExpression(n)) return true;
+		return ts.isPropertyAccessExpression(n) && !this.checker.getSymbolAtLocation(n.name);
+	}
 	private emitDynamic(n: ts.Expression): string {
 		if (ts.isJsxElement(n) || ts.isJsxSelfClosingElement(n) || ts.isJsxFragment(n)) {
 			if (this.jsxValue) return this.jsxValue(n);
@@ -147,7 +173,7 @@ export class PhpExpressions extends Expressions {
 		const method = ts.isCallExpression(n) ? this.serverMethod(n) : undefined;
 		if (method && ts.isCallExpression(n)) {
 			const base = '$' + (method.shared?.name ?? 'server');
-			const args = n.arguments.map((argument) => this.emit(argument)).join(', ');
+			const args = n.arguments.map((argument) => this.argument(argument)).join(', ');
 			return ts.isPropertyAccessExpression(n.expression) && !method.shared
 				? `(${this.emit(n.expression)})(${args})`
 				: `(${base}[${phpLiteral(method.name)}])(${args})`;

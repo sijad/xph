@@ -647,6 +647,9 @@ export abstract class TypedExpressions<
 			const args = n.arguments.map((argument, i) =>
 				this.argument(argument, fn.params[i]?.rt ?? { k: 'json' }),
 			);
+			// Rust and Go functions take every parameter: an omitted one is an empty optional.
+			for (const { rt } of fn.params.slice(args.length))
+				if (isOption(rt)) args.push(this.value(undefined, rt, n));
 			const ident = this.types.fieldIdents(fields)[index];
 			return this.temporary(this.serverCall(shared?.name ?? 'server', ident, args), fn.returns);
 		}
