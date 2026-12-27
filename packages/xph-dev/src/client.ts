@@ -28,6 +28,8 @@ async function rendered(build) {
   latest = build;
   if (build === null) return {};
   const deadline = Date.now() + 120000;
+  // Node restarts in a moment, while Go and Rust may compile for minutes: ask less and less often.
+  let wait = 50;
   for (;;) {
     if (latest !== build) return;
     try {
@@ -42,7 +44,8 @@ async function rendered(build) {
       // Not listening yet.
     }
     if (Date.now() > deadline) return {};
-    await sleep(250);
+    await sleep(wait);
+    wait = Math.min(wait * 1.2, 250);
   }
 }
 // Set once a reload is under way. A newer build cancels its wait but must still reload the page,
