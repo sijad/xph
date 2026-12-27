@@ -10,6 +10,8 @@ use Xph\Laravel\Renderer;
 use Xph\Laravel\XphServiceProvider;
 
 class IntegrationTest extends TestCase {
+  use LinksRuntime;
+
   private string $build;
   private array $components;
 
@@ -51,8 +53,8 @@ class IntegrationTest extends TestCase {
     parent::setUp();
     $this->build = sys_get_temp_dir() . '/xph-laravel-' . bin2hex(random_bytes(8));
     mkdir($this->build);
-    $runtime = getenv('XPH_RUNTIME_PATH') ?: __DIR__ . '/fixtures/runtime.php';
-    copy($runtime, $this->build . '/runtime.php');
+    $this->linkRuntime($this->build);
+    copy(__DIR__ . '/fixtures/production/xph.php', $this->build . '/xph.php');
     file_put_contents($this->build . '/component.php', <<<'PHP'
 <?php
 return static function (array $props, ?callable $slot = null): string {
@@ -218,6 +220,31 @@ BLADE, ['title' => '<Hello>'])));
     $html = $this->get('/page')->assertOk()->getContent();
     $this->assertSame(1, substr_count($html, '<script type="module" src="' . $client . '"></script>'));
     $this->assertLessThan(strpos($html, '</body>'), strpos($html, $client));
+  }
+
+  public function test_build_entrypoint_runs_once_per_request(): void {
+    // Builds of xph dev drop their files from OPcache in xph.php, so each request has to load it.
+    $log = $this->build . '/loads';
+    file_put_contents($this->build . '/xph.php', <<<'PHP'
+<?php
+(static function () {
+  file_put_contents(__DIR__ . '/loads', 'x', FILE_APPEND);
+})();
+require_once __DIR__ . '/runtime.php';
+\Xph\configure(__DIR__);
+PHP);
+    Route::get('/page', fn() => response(Blade::render("@xph('resources/component')@xph('resources/other')")));
+    foreach (['x', 'xx'] as $loads) {
+      $this->get('/page')->assertOk()->assertSee('<h1>Hello</h1>', false);
+      $this->assertSame($loads, file_get_contents($log));
+    }
+  }
+
+  public function test_build_without_entrypoint_is_reported_as_missing(): void {
+    unlink($this->build . '/xph.php');
+    $this->expectException(\RuntimeException::class);
+    $this->expectExceptionMessage('Run xph build first.');
+    $this->app->make(Renderer::class)->render('resources/component');
   }
 
   public function test_unknown_component_has_a_clear_error(): void {

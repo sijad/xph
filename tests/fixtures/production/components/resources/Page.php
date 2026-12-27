@@ -8,7 +8,7 @@ try {
 $server = [];
 /** @var array{} $server */
 ob_start();
-?><h1><?php echo \Xph\escape(\Xph\get($props, 'title', false));
+?><h1><?php echo (\is_string($__xph_value = ($props['title'] ?? \Xph\get($props, 'title', false))) ? \htmlspecialchars($__xph_value, \ENT_QUOTES | \ENT_SUBSTITUTE, 'UTF-8') : \Xph\escape($__xph_value));
 ?></h1><?php echo \Xph\render('resources/Child', []);
 return ob_get_clean();
 } catch (\Throwable $__xph_error) {

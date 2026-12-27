@@ -57,6 +57,7 @@ Create `xph.config.ts` in the Laravel application root:
 
 ```ts
 export default {
+	target: 'php',
 	srcDir: 'resources',
 	outDir: 'storage/framework/xph',
 	assetBase: '/xph/',

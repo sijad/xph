@@ -17,6 +17,8 @@ use Xph\Laravel\Renderer;
 use Xph\Laravel\XphServiceProvider;
 
 class DebugRendererTest extends TestCase {
+  use LinksRuntime;
+
   private string $directory;
 
   protected function getPackageProviders($app): array {
@@ -35,7 +37,7 @@ class DebugRendererTest extends TestCase {
     $files = new Filesystem;
     $files->copyDirectory(__DIR__ . '/fixtures/debug', $this->directory . '/build');
     $files->copyDirectory(__DIR__ . '/fixtures/source/resources', $this->directory . '/resources');
-    copy(__DIR__ . '/fixtures/runtime.php', $this->directory . '/build/runtime.php');
+    $this->linkRuntime($this->directory . '/build');
   }
 
   protected function tearDown(): void {
@@ -94,7 +96,8 @@ class DebugRendererTest extends TestCase {
     $this->installRenderer();
     $files = new Filesystem;
     $files->copyDirectory(__DIR__ . '/fixtures/server-error', $this->directory . '/server-error');
-    copy(__DIR__ . '/fixtures/runtime.php', $this->directory . '/server-error/runtime.php');
+    copy(__DIR__ . '/fixtures/debug/xph.php', $this->directory . '/server-error/xph.php');
+    $this->linkRuntime($this->directory . '/server-error');
     copy(__DIR__ . '/fixtures/server-error/component.xph', $this->directory . '/resources/component.xph');
     $this->app['config']->set('xph.source_path', $this->directory . '/resources');
     $error = null;
