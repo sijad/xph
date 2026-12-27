@@ -84,25 +84,6 @@ const renderRows = (rows, more, less) => {
 		.join('');
 };
 
-// The headline speedups for the top of the page, largest first.
-export function renderSpeedups(results) {
-	const fixture = results.fixtures.find((candidate) => candidate.name === fixtureName);
-	if (!fixture) throw new Error(`Benchmark results have no ${fixtureName} fixture.`);
-	const items = stacks
-		.map(({ engines: [[, xph], [label, incumbent]] }) => ({
-			label,
-			ratio: median(fixture.render[incumbent]) / median(fixture.render[xph]),
-		}))
-		.filter(({ ratio }) => ratio > 1)
-		.sort((a, b) => b.ratio - a.ratio)
-		.map(
-			({ label, ratio }) =>
-				`<li><strong>${formatRatio(ratio)}</strong> faster than ${escape(label)}</li>`,
-		);
-	return `<ul class="speedups wrap" aria-label="Rendering speed">${items.join('')}</ul>
-<p class="speedups-note wrap">Rendering a nested dashboard. <a href="#performance">See the benchmarks</a></p>`;
-}
-
 export function renderBenchmarks(results, cloudflareResults) {
 	const fixture = results.fixtures.find((candidate) => candidate.name === fixtureName);
 	if (!fixture) throw new Error(`Benchmark results have no ${fixtureName} fixture.`);

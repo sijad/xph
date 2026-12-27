@@ -320,7 +320,7 @@ document.addEventListener('xph:target', () => {
 	benchChart.classList.remove('shows-cloudflare');
 	cloudflareButton.setAttribute('aria-pressed', 'false');
 });
-const countScopes = document.querySelectorAll('.speedups, .bench');
+const countScopes = document.querySelectorAll('.bench');
 if (!lessMotion.matches && countScopes.length) {
 	const inView = new Set();
 	for (const scope of countScopes) {
@@ -334,7 +334,7 @@ if (!lessMotion.matches && countScopes.length) {
 					continue;
 				}
 				inView.add(target);
-				countIn(target.matches('.bench') ? shownBench(target) : target);
+				countIn(shownBench(target));
 			}
 		},
 		{ rootMargin: '0px 0px -15% 0px' },

@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodeHTML } from 'entities';
 import { createHighlighter } from 'shiki';
-import { renderBenchmarks, renderSpeedups } from './benchmarks-chart.mjs';
+import { renderBenchmarks } from './benchmarks-chart.mjs';
 import { readGrammar, targetGrammars } from './grammars.mjs';
 import { llmsFull } from './llms-full.mjs';
 import { renderReference } from './reference.mjs';
@@ -54,9 +54,9 @@ export async function buildWebsite({
 		if (source.includes('<!-- xph:benchmarks -->')) {
 			const results = JSON.parse(await readFile(benchmarksFile, 'utf8'));
 			const cloudflareResults = JSON.parse(await readFile(cloudflareBenchmarksFile, 'utf8'));
-			source = source
-				.replace(/^\t*<!-- xph:benchmarks -->/m, () => renderBenchmarks(results, cloudflareResults))
-				.replace(/^\t*<!-- xph:speedups -->/m, () => renderSpeedups(results));
+			source = source.replace(/^\t*<!-- xph:benchmarks -->/m, () =>
+				renderBenchmarks(results, cloudflareResults),
+			);
 		}
 		let count = 0;
 		const html = source.replace(

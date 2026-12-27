@@ -236,7 +236,7 @@ p code {
 [data-gl-shape='box'] {
 	--size: 380px;
 	left: calc(var(--edge) - var(--frame) * 0.15);
-	top: -20%;
+	top: 0%;
 }
 [data-gl-shape='asterisk'] {
 	--size: min(26vw, 420px);
@@ -440,33 +440,6 @@ html[data-target='go'] [data-only='js'] {
 	width: 8px;
 	height: 8px;
 	background: var(--leaf);
-}
-
-/* Speedups */
-.speedups {
-	display: grid;
-	grid-template-columns: repeat(4, 1fr);
-	gap: 32px;
-	padding: calc(var(--rise) / 2 + 60px) 0 0;
-	list-style: none;
-	color: var(--muted);
-}
-.speedups strong {
-	display: block;
-	font: 800 clamp(56px, 7vw, 100px)/1 var(--display);
-	font-variant-numeric: tabular-nums;
-	letter-spacing: -0.02em;
-	color: var(--ink);
-}
-
-.speedups-note {
-	margin-top: 24px;
-	font-size: 15px;
-	color: var(--muted);
-}
-.speedups-note a {
-	color: var(--leaf);
-	font-weight: 600;
 }
 
 /* Component anatomy */
@@ -759,14 +732,14 @@ html .bench.shows-cloudflare [data-bench='cloudflare'] {
 	display: grid;
 	grid-template-columns: 210px minmax(0, 1fr);
 	column-gap: 56px;
-	/* Room for the heading's blur (32px) and the topic list's (16px), with 16px between them. */
-	margin-top: 64px;
+	/* Room for the heading's blur (32px) and the topic list's (25px), with 16px between them. */
+	margin-top: 73px;
 }
 .syntax-topics {
 	grid-row: 1 / span 20;
 	align-self: start;
 	position: sticky;
-	top: 32px;
+	top: 41px;
 	display: grid;
 	gap: 4px;
 	margin-left: -14px;
@@ -813,11 +786,16 @@ html .bench.shows-cloudflare [data-bench='cloudflare'] {
 	align-items: center;
 	gap: clamp(40px, 6vw, 88px);
 }
-/* Blur the particles behind these blocks, so their text stays readable over them. */
+/* Blur the particles behind these blocks, so their text stays readable over them.
+   Each blur ends 32px above and below the text and 40px beside it, or 24px and 16px on small screens. */
+.anatomy-copy {
+	position: relative;
+}
 .syntax-section .section-heading {
 	position: relative;
 	width: fit-content;
 }
+.anatomy-copy::before,
 .syntax-section .section-heading::before,
 .syntax-topics::before {
 	content: '';
@@ -828,19 +806,27 @@ html .bench.shows-cloudflare [data-bench='cloudflare'] {
 	-webkit-backdrop-filter: blur(6px) saturate(1.05);
 	backdrop-filter: blur(6px) saturate(1.05);
 }
+.anatomy-copy::before {
+	/* The last part has 14px of its own padding. */
+	bottom: -18px;
+}
 .syntax-topics::before {
-	/* The list sits 14px left of the content edge: start the blur where the heading's does. */
-	inset: -16px -12px -16px -26px;
+	/* The links have 7px 14px of their own padding. */
+	inset: -25px -26px;
 }
 @media (max-width: 960px) {
+	.anatomy-copy::before,
 	.syntax-section .section-heading::before {
 		inset: -24px -16px;
 	}
+	.anatomy-copy::before {
+		bottom: -10px;
+	}
 	.syntax-layout {
-		margin-top: 52px;
+		margin-top: 57px;
 	}
 	.syntax-topics::before {
-		inset: -12px -8px -12px -2px;
+		inset: -17px -16px -17px -2px;
 	}
 }
 .lede.small a {
@@ -1174,9 +1160,6 @@ html .bench.shows-cloudflare [data-bench='cloudflare'] {
 	.bench-layout,
 	.syntax-layout {
 		grid-template-columns: minmax(0, 1fr);
-	}
-	.speedups {
-		grid-template-columns: repeat(2, 1fr);
 	}
 	.syntax-topics {
 		position: relative;
