@@ -35,6 +35,15 @@ export interface SharedServer {
 	contract: Contract;
 }
 
+/** Shared server code that templates can read by the name of its import, as `App.name()`. */
+export interface SharedImport extends SharedServer {
+	/** Props that only a tag can pass. */
+	required: string[];
+}
+
+/** What the virtual TypeScript file's own names start with. */
+export const INTERNAL_PREFIX = '__xph_';
+
 /** The function that types the callback of shared server code, in the virtual TypeScript file. */
 export const sharedCallback = (name: string) => `__xph_shared_${name.replaceAll('.', '$')}`;
 
@@ -293,7 +302,7 @@ export abstract class Expressions {
 		for (const d of [...syntax, ...types]) {
 			const m = this.mappings.find((m) => d.pos >= m.generatedStart && d.pos <= m.generatedEnd);
 			const diagnostic: Diagnostic = {
-				message: ts.message(d),
+				message: ts.message(d).replaceAll(INTERNAL_PREFIX, ''),
 				severity: 'error',
 				source: 'typescript',
 				code: `TS${d.code}`,
@@ -386,8 +395,74 @@ export abstract class Expressions {
 	/** The parameters that hold what shared server code returned; lowering adds them. */
 	readonly shared = new Map<ts.Node, SharedServer>();
 
+	/** Imports of shared server code, by name. */
+	sharedImports = new Map<string, SharedImport>();
+	/** Those that the template reads without a callback. */
+	readonly sharedImportsUsed = new Map<string, { start: number; end: number }>();
+
+	/** The import of shared server code that an identifier names, unless it is a tag. */
+	sharedImport(n: ts.Node): SharedImport | undefined {
+		if (!ts.isIdentifier(n)) return;
+		const found = this.sharedImports.get(n.text);
+		if (
+			!found ||
+			!(ts.isPropertyAccessExpression(n.parent) || ts.isElementAccessExpression(n.parent)) ||
+			n.parent.expression !== n
+		)
+			return;
+		const declaration = this.checker.declaration(this.checker.getSymbolAtLocation(n));
+		return declaration && isLocal(declaration) ? undefined : found;
+	}
+
+	/** The variables of the shared server code that an expression reads by import. */
+	protected sharedImportsIn(node: ts.Node): string[] {
+		const names = new Set<string>();
+		const visit = (n: ts.Node) => {
+			const found = this.sharedImport(n);
+			if (found) names.add(found.name);
+			ts.forEachChild(n, visit);
+		};
+		visit(node);
+		return [...names];
+	}
+
+	/** The variables that markup needs as a function of its own, outside of the template. */
+	markupParameters(node: ts.Node): string[] {
+		const parameters: string[] = [];
+		for (let parent: ts.Node | undefined = node.parent; parent; parent = parent.parent)
+			if (ts.isArrowFunction(parent))
+				for (const parameter of parent.parameters) parameters.push(this.parameterName(parameter));
+		return [...parameters, ...this.sharedImportsIn(node)];
+	}
+
+	private readImport(n: ts.Identifier, found: SharedImport): SharedServer {
+		if (found.required.length)
+			return this.fail(
+				n,
+				`${n.text} needs props (${found.required.join(', ')}): use <${n.text}> with a callback.`,
+			);
+		const { contract } = found;
+		const access = n.parent as ts.PropertyAccessExpression | ts.ElementAccessExpression;
+		const [at, key] = ts.isPropertyAccessExpression(access)
+			? [access.name, access.name.text]
+			: [access.argumentExpression, this.staticValue(access.argumentExpression)?.value];
+		// TypeScript also knows the members of functions, such as `call`.
+		if (
+			typeof key === 'string' &&
+			contract.kind === 'object' &&
+			contract.index?.key !== 'string' &&
+			!Object.hasOwn(contract.fields, key) &&
+			this.checker.getPropertyOfType(this.checker.getTypeAtLocation(n), key)
+		)
+			return this.fail(at, `${n.text} has no '${key}' in its Server contract.`);
+		if (!this.sharedImportsUsed.has(n.text)) this.sharedImportsUsed.set(n.text, this.range(n));
+		return found;
+	}
+
 	/** The shared server code an identifier reads: all it returned, or the field `key` of it. */
 	protected sharedBinding(n: ts.Identifier): (SharedServer & { key?: string }) | undefined {
+		const imported = this.sharedImport(n);
+		if (imported) return this.readImport(n, imported);
 		const declaration = this.checker.declaration(this.bindingSymbol(n));
 		if (!declaration) return;
 		const whole = this.shared.get(declaration);
@@ -403,7 +478,7 @@ export abstract class Expressions {
 
 	/**
 	 * A call of a declared `Server` method: the component's own, as `server.price(1)`, or one of
-	 * shared server code, as `price(1)` or `format.price(1)`.
+	 * shared server code, as `price(1)`, `format.price(1)` or, by its import, `Format.price(1)`.
 	 */
 	protected serverMethod(
 		n: ts.CallExpression,

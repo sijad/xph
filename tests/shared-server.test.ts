@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -185,6 +185,32 @@ export interface Props { title: string; items: { name: string; amount: number }[
 {props.items.map((item) => <Format currency={item.name}>{(format) => <em>{format.price(item.amount)}{format.sizes.length}</em>}</Format>)}
 <style>em { color: red }</style>
 `;
+/** The same without callbacks: in text, attributes, loops, slots, markup values and callbacks. */
+const direct = `---
+import Format from './Format.server.xph';
+import Stamp from './Stamp.server.xph';
+import Card from './Card.xph';
+import Lead from './Lead.xph';
+export interface Props { title: string; items: { name: string; amount: number }[]; tags: string[] }
+const shout = (text: string) => text.toUpperCase();
+---
+<h1 title={Format.mark}>{Format.price(2)} {Format.note ?? 'none'} {shout('a')}</h1>
+{props.items.map((item) => <p>{Format.price(item.amount)} {Format.label({ name: item.name }, props.tags)}</p>)}
+{Format.sizes.map((size) => <i>{size.id}{size.on && Format.price(1)}</i>)}
+{Format.sizes.length > 1 ? <b>{Format.sizes[0]?.id}</b> : null}
+<Card head={<b>{Stamp.stamp(Format.price(3))}</b>}>
+  <u>{Stamp.stamp(props.title)}</u>
+  <Lead slot="foot" lead={<em>{props.items.map((item) => <Lead lead={<s>{Stamp.stamp(item.name)}</s>} />)}</em>} />
+</Card>
+<Format currency="E">{(Stamp) => <q>{Stamp.price(1)} {Format.price(1)}</q>}</Format>
+`;
+const directHtml = [
+	'<h1 title="&lt;$&gt;">$2.00 none A</h1>',
+	'<p>$1.00 x - q</p><p>$2.50 y - q</p>',
+	'<i>a$1.00</i><i>b</i><b>a</b>',
+	'<div><b>[$3.00]</b><u>[T]</u><em><s>[x]</s><s>[y]</s></em></div>',
+	'<q>E1.00 $1.00</q>',
+].join('');
 const card = `---
 export interface Props { head: string }
 ---
@@ -228,6 +254,10 @@ describe.each(Object.keys(languages) as Target[])('shared server code in %s', (t
 			'components/Broken.server.xph': stamp + block(language.failing),
 			'components/Card.xph': card,
 			'components/Page.xph': page,
+			'components/Lead.xph':
+				'---\nexport interface Props { lead: string }\n---\n<Fragment set:html={props.lead} /><slot />',
+			'components/Direct.xph': direct,
+			'components/Fails2.xph': `---\nimport Broken from './Broken.server.xph';\n---\n<p>{Broken.stamp('a')}</p>`,
 			'components/Fails.xph': `---\nimport Broken from './Broken.server.xph';\n---\n<Broken>{({ stamp }) => <p>{stamp('a')}</p>}</Broken>`,
 		});
 	});
@@ -236,11 +266,19 @@ describe.each(Object.keys(languages) as Target[])('shared server code in %s', (t
 		const result = await renderComponent(config(), 'Page', { props, slots: { default: 'SLOT' } });
 		expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
 		expect(plain(result.html)).toBe(html);
-		const failure = await renderComponent(config(), 'Fails');
-		expect(failure.html).toBeUndefined();
-		const message = failure.diagnostics.map((d) => d.message).join('\n');
-		expect(message).toContain('no stamps');
-		expect(message).toContain('Broken.server');
+		for (const id of ['Fails', 'Fails2']) {
+			const failure = await renderComponent(config(), id);
+			expect(failure.html).toBeUndefined();
+			const message = failure.diagnostics.map((d) => d.message).join('\n');
+			expect(message).toContain('no stamps');
+			expect(message).toContain('Broken.server');
+		}
+	});
+
+	it.runIf(language.available)('is read by its import', { timeout: 180_000 }, async () => {
+		const result = await renderComponent(config(), 'Direct', { props });
+		expect(result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+		expect(plain(result.html)).toBe(directHtml);
 	});
 });
 
@@ -271,7 +309,7 @@ async function errors(template: string, files: Record<string, string> = {}) {
 			const root = await project({
 				'src/Stamp.server.xph': stamp + block(languages[target].stamp),
 				'src/Card.xph': '<div><slot /></div>',
-				'src/Page.xph': `---\nimport Stamp from './Stamp.server.xph';\nimport Card from './Card.xph';\nexport interface Props { a: string }\n---\n${template}`,
+				'src/Page.xph': `---\nimport Stamp from './Stamp.server.xph';\nimport Card from './Card.xph';\n${files['src/Money.server.xph'] ? "import Money from './Money.server.xph';\n" : ''}export interface Props { a: string }\n---\n${template}`,
 				...files,
 			});
 			const { diagnostics } = await build({ root, target }, { write: false, check: false });
@@ -333,8 +371,35 @@ it.each([
 		'<Stamp>{({ stamp }) => <p>{stamp}</p>}</Stamp>',
 		'Only scalar values can be rendered as text or attributes.',
 	],
+	[
+		'an unknown name of an import',
+		'{Stamp.stmp()}',
+		"Property 'stmp' does not exist on type 'Stamp'. Did you mean 'stamp'?",
+	],
+	['a member of functions', '{Stamp.length}', "Stamp has no 'length' in its Server contract."],
+	[
+		'a wrong argument of an import',
+		'{Stamp.stamp(1)}',
+		"Argument of type 'number' is not assignable to parameter of type 'string'.",
+	],
+	[
+		'a member of functions in brackets',
+		"{Stamp['length']}",
+		"Stamp has no 'length' in its Server contract.",
+	],
+	['an import as a value', '{Stamp}', 'Only scalar values can be rendered as text or attributes.'],
+	[
+		'an import without its props',
+		'{Money.price(1)}',
+		'Money needs props (currency): use <Money> with a callback.',
+	],
 ])('rejects %s', async (_label, template, message) => {
-	expect(await errors(template)).toContainEqual(message);
+	const files = {
+		'src/Money.server.xph':
+			'---\nexport interface Props { currency: string }\nexport interface Server { price(amount: number): string }\n---\n' +
+			block(''),
+	};
+	expect(await errors(template, files)).toContainEqual(message);
 });
 
 it.each([
@@ -527,4 +592,97 @@ it('completes no internal names in the editor', async () => {
 	const names = await labels('head={st');
 	expect(names).toContain('stamp');
 	expect([...attributes, ...names].filter((name) => name.startsWith('__xph'))).toEqual([]);
+});
+
+it('is read by the name of an import from an index file', async () => {
+	const root = await project({
+		'src/lib/Stamp.server.xph': stamp + block(languages.js.stamp),
+		'src/lib/index.ts': "export { default as Stamp } from './Stamp.server.xph';",
+		'src/Page.xph': `---\nimport { Stamp as Mark } from './lib';\n---\n<p>{Mark.stamp('a')}</p>`,
+	});
+	const { html, diagnostics } = await renderComponent({ root, target: 'js' }, 'Page');
+	expect(diagnostics).toEqual([]);
+	expect(html).toBe('<p>[a]</p>');
+});
+
+it('runs once for all reads of an import', async () => {
+	const root = await project({
+		'src/Stamp.server.xph': stamp + block(languages.js.stamp),
+		'src/Page.xph': `---\nimport Stamp from './Stamp.server.xph';\n---\n<p>{Stamp.stamp('a')}</p>{[1, 2].map((n) => <i>{Stamp.stamp('b')}</i>)}`,
+	});
+	const { outDir, diagnostics } = await build({ root, target: 'js' }, { check: false });
+	expect(diagnostics).toEqual([]);
+	const file = await readFile(join(outDir, 'components/Page.js'), 'utf8');
+	expect(file.split('$.shared(')).toHaveLength(2);
+});
+
+it('completes and finds the members of an import in the editor', async () => {
+	const source = `---\nimport Stamp from './Stamp.server.xph';\n---\n<p>{Stamp.stamp('a')}</p>`;
+	const root = await project({
+		'src/Stamp.server.xph': stamp + block(languages.php.stamp),
+		'src/Page.xph': source,
+	});
+	const server = new LanguageServer(() => {}, { root });
+	const uri = pathToFileURL(join(root, 'src/Page.xph')).href;
+	server.documents.set(uri, { text: source, version: 1 });
+	const at = (character: number) => ({
+		textDocument: { uri },
+		position: { line: 3, character },
+	});
+	const { items } = (await server.query('textDocument/completion', at(10))) as any;
+	expect(items.map((item: any) => item.label)).toContain('stamp');
+	// The name of the import finds the file, and a member its declaration.
+	for (const [character, line] of [
+		[4, 0],
+		[6, 0],
+		[10, 1],
+		[12, 1],
+	]) {
+		const found = [await server.query('textDocument/definition', at(character))].flat() as any[];
+		expect(found.map(({ uri, range }) => [uri, range.start.line])).toEqual([
+			[pathToFileURL(join(root, 'src/Stamp.server.xph')).href, line],
+		]);
+	}
+});
+
+it.each([
+	['App', 'type App = { title: string };', '{props.a.title}', 'App'],
+	['App', 'interface App { title: string; name: number }', '{props.a.title}', 'App'],
+	['Server', '', '', 'string'],
+	['Props', '', '', 'string'],
+])('can be imported as %s beside %s', async (name, declaration, read, type) => {
+	const root = await project({
+		'src/App.server.xph': `---\nexport interface Server { name: string }\n---\n${block("return { name: 'N' };")}`,
+		'src/Page.xph': `---
+import ${name} from './App.server.xph';
+${declaration}
+export interface Props { a: ${type}; name?: number }
+export interface Server { own: string }
+---
+<p>{server.own}{${name}.name}${read}</p><${name}>{({ name }) => <b>{name}</b>}</${name}>
+${block("return { own: 'o' };")}`,
+	});
+	const { html, diagnostics } = await renderComponent({ root, target: 'js' }, 'Page', {
+		props: {
+			a: type === 'App' ? { title: 'T', ...(declaration.includes('name') && { name: 1 }) } : 'a',
+		},
+	});
+	expect(diagnostics).toEqual([]);
+	expect(html).toContain(`<p>oN${read && 'T'}</p><b>N</b>`);
+});
+
+it('shows no internal names in the hover of an import', async () => {
+	const source = `---\nimport Stamp from './Stamp.server.xph';\n---\n<p>{Stamp.stamp('a')}</p>`;
+	const root = await project({
+		'src/Stamp.server.xph': stamp + block(languages.php.stamp),
+		'src/Page.xph': source,
+	});
+	const server = new LanguageServer(() => {}, { root });
+	const uri = pathToFileURL(join(root, 'src/Page.xph')).href;
+	server.documents.set(uri, { text: source, version: 1 });
+	const hover = (await server.query('textDocument/hover', {
+		textDocument: { uri },
+		position: { line: 3, character: 5 },
+	})) as any;
+	expect(hover.contents.value).toContain('const Stamp: Stamp');
 });

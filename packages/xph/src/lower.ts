@@ -645,6 +645,25 @@ export abstract class Lowering {
 		};
 	}
 
+	/** The template inside the shared server code that it reads by import, which runs once, first. */
+	withSharedImports(nodes: IR[]): IR[] {
+		const { sharedImports, sharedImportsUsed } = this.expressions;
+		return [...sharedImportsUsed].reduceRight<IR[]>(
+			(children, [name, range]) => [
+				{
+					kind: 'shared',
+					component: this.componentId(name)!,
+					name,
+					binding: sharedImports.get(name)!.name,
+					attributes: [],
+					children,
+					...range,
+				},
+			],
+			nodes,
+		);
+	}
+
 	/**
 	 * An island: an `<xph-island>` element holding what its browser script needs, with the
 	 * fallback and slots inside. `publicClientData` is all of the component's data that leaves the server.

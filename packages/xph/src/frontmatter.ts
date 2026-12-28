@@ -30,7 +30,12 @@ import {
 	realComponent,
 	resolveModule,
 } from './packages.js';
-import { sharedCallback, type Expressions } from './expressions.js';
+import {
+	INTERNAL_PREFIX,
+	sharedCallback,
+	type Expressions,
+	type SharedImport,
+} from './expressions.js';
 import { isCSSModule, isRemote, isStylesheet } from './bundle.js';
 import { readCSSModule } from './styles.js';
 import { ISLAND_FILE, islandName, islandPath, rendererFor, type Island } from './islands.js';
@@ -61,6 +66,8 @@ export interface Frontmatter {
 	/** The names bound to all the classes of a CSS module, and whether the classes are known. */
 	cssModules: Map<string, boolean>;
 	svgImports: Map<string, SvgImport>;
+	/** Shared server code that the template can read without a callback, by name. */
+	sharedImports: Map<string, SharedImport>;
 	/** Components of other frameworks, by the name they are used as. */
 	islands: Map<string, Island>;
 	/** What the frontmatter imports each value from, to say why it is no component. */
@@ -94,6 +101,7 @@ export async function analyzeFrontmatter(
 		cssModules: new Map(),
 		svgImports: new Map(),
 		islands: new Map(),
+		sharedImports: new Map(),
 		valueImports: new Map(),
 	};
 	// Its aliases decide what imports mean, those of the component's scripts and types too.
@@ -265,7 +273,9 @@ async function analyzeImport(
 		const real = realComponent(file, directory, resolve(root));
 		const component = packaged ?? (real === file ? (missing ?? path) : real);
 		const signature = bindComponent(ctx, fm, n, sf, name, component);
-		fm.prefix += `declare function ${name}${signature}\n`;
+		fm.prefix += typeOnly
+			? `declare function ${name}${signature}\n`
+			: declareComponent(ctx, fm, name, signature);
 		if (typeOnly && tagMembers(ctx, fm, name).length)
 			throw new Error(
 				`<${name}> cannot be rendered because it was imported using 'import type'. Remove "type".`,
@@ -339,6 +349,28 @@ function bindComponent(
 	return `(props: (${directiveProps}) & { slot?: string }): JSX.Element;`;
 }
 
+/**
+ * Declare the function of a component. Shared server code also has what its server block returns,
+ * for `App.name()`. The interface has a name of its own, as the frontmatter can declare a type
+ * `App`; messages leave out its prefix.
+ */
+function declareComponent(ctx: CompileContext, fm: Frontmatter, name: string, signature: string) {
+	const { props, server } = ctx.options.components?.[name] ?? {};
+	if (server?.kind !== 'object') return `declare function ${name}${signature}\n`;
+	fm.sharedImports.set(name, {
+		name: `__xph_import_${fm.sharedImports.size}`,
+		tag: name,
+		contract: server,
+		required:
+			props?.kind === 'object'
+				? Object.keys(props.fields).filter((key) => !props.fields[key].optional)
+				: [],
+	});
+	const members = typeScriptType(server).slice(1);
+	const type = INTERNAL_PREFIX + name;
+	return `interface ${type} { ${signature}${members}\ndeclare const ${name}: ${type};\n`;
+}
+
 /** The members that a template renders of an import: `.Item` for `<Menu.Item>`, or none for `<Menu>`. */
 function tagMembers(ctx: CompileContext, fm: Frontmatter, name: string): string[] {
 	const template = ctx.source.slice(fm.start + fm.code.length);
@@ -401,7 +433,7 @@ function analyzeIndex(
 	const members: TagMembers = new Map();
 	for (const [name, file] of components)
 		addMember(members, name, bindComponent(ctx, fm, n, sf, name, file));
-	declareMemberTypes(fm, n, sf, members, [
+	declareMemberTypes(ctx, fm, n, sf, members, [
 		...bindings,
 		...(namespace ? [{ name: namespace, exported: undefined }] : []),
 	]);
@@ -782,6 +814,7 @@ function declareMember(
  * namespaces: `UI.Size` beside `<UI.Button>`.
  */
 function declareMemberTypes(
+	ctx: CompileContext,
 	fm: Frontmatter,
 	n: ts.ImportDeclaration,
 	sf: ts.SourceFile,
@@ -807,7 +840,11 @@ function declareMemberTypes(
 	}
 	if (aliases.length) fm.prefix += `import * as ${module} from ${n.moduleSpecifier.getText(sf)};\n`;
 	const start = fm.prefix.length;
-	for (const [name, member] of members) fm.prefix += `declare ${declareMember(name, member)}\n`;
+	for (const [name, member] of members)
+		fm.prefix +=
+			member.signature && !member.members.size
+				? declareComponent(ctx, fm, name, member.signature)
+				: `declare ${declareMember(name, member)}\n`;
 	// A type that the index file does not export is an error where the frontmatter uses it.
 	const mappings = aliases.map(({ alias, name }) => {
 		const generatedEnd = fm.prefix.indexOf(` = ${alias};`, start) + 3 + alias.length;

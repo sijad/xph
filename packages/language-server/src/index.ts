@@ -385,7 +385,7 @@ export class LanguageServer {
 						mapping.sourceEnd,
 						start + Math.max(1, diagnostic.end - diagnostic.pos),
 					);
-					const message = ts.message(diagnostic);
+					const message = ts.message(diagnostic).replaceAll('__xph_', '');
 					if (
 						!result.diagnostics.some(
 							(item) =>
@@ -417,7 +417,12 @@ export class LanguageServer {
 				files.set(ts.typescriptName(fileURLToPath(uri)), text);
 		return files;
 	}
-	private async propDefinitions(uri: string, component: string, name: string) {
+	private async contractDefinitions(
+		uri: string,
+		component: string,
+		contract: 'props' | 'server',
+		name: string,
+	) {
 		const targetUri = pathToFileURL(resolve(dirname(fileURLToPath(uri)), component)).href;
 		const text =
 			this.documents.get(targetUri)?.text ??
@@ -426,15 +431,15 @@ export class LanguageServer {
 		const result = await this.component(targetUri, text);
 		const { program, file } = typeProgram(targetUri, result, this.unsaved());
 		const { checker } = program;
-		const props = file.statements
+		const value = file.statements
 			.flatMap((statement) =>
 				ts.isVariableStatement(statement) ? [...statement.declarationList.declarations] : [],
 			)
 			.find(
-				(declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === 'props',
+				(declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === contract,
 			);
-		if (!props) return [];
-		const property = checker.getPropertyOfType(checker.getTypeAtLocation(props), name);
+		if (!value) return [];
+		const property = checker.getPropertyOfType(checker.getTypeAtLocation(value), name);
 		return declarationsOf(property).flatMap((declaration) => {
 			const target = declaration.getSourceFile();
 			const node =
@@ -943,7 +948,9 @@ export class LanguageServer {
 		if (method === 'textDocument/completion') return this.templateCompletion(query, at);
 		if (method === 'textDocument/definition') return this.templateDefinition(query, at);
 		const info = await ask();
-		return info ? { contents: info.contents } : null;
+		if (!info) return null;
+		const { contents } = info;
+		return { contents: { ...contents, value: contents.value.replaceAll('__xph_', '') } };
 	}
 	/** The file of a component by the name that the template calls it. */
 	private componentLocation({ uri, result }: TemplateQuery, name: string) {
@@ -994,7 +1001,8 @@ export class LanguageServer {
 					node.kind === 'element' && (node.name === 'svg' || node.name === 'math')
 						? node.name
 						: parentNamespace;
-				if (node.kind === 'element' || node.kind === 'shared') {
+				// Shared server code that is read by its import has no tag.
+				if (node.kind === 'element' || (node.kind === 'shared' && doc.text[node.start] === '<')) {
 					const opening = node.start + 1;
 					// An island is an `<xph-island>`, which the source calls by the component's name.
 					const name =
@@ -1193,9 +1201,10 @@ export class LanguageServer {
 		if (attribute) {
 			const tag = (attribute.parent.parent as ts.JsxOpeningElement).tagName.getText(file);
 			if (result.imports[tag]) {
-				const locations = await this.propDefinitions(
+				const locations = await this.contractDefinitions(
 					uri,
 					result.imports[tag],
+					'props',
 					attribute.name.getText(file),
 				);
 				if (locations.length) return locations;
@@ -1204,7 +1213,37 @@ export class LanguageServer {
 				if (location) return [location];
 			}
 		}
-		const locations = [];
+		let member: ts.PropertyAccessExpression | undefined;
+		const findMember = (node: ts.Node) => {
+			if (
+				ts.isPropertyAccessExpression(node) &&
+				pos >= node.name.getStart(file) &&
+				pos <= node.name.end
+			)
+				member = node;
+			ts.forEachChild(node, findMember);
+		};
+		findMember(file);
+		if (member && ts.isIdentifier(member.expression)) {
+			// A method of shared server code, as `App.name()`.
+			const { text } = member.expression;
+			const declaration = checker.declaration(checker.getSymbolAtLocation(member.expression));
+			if (
+				result.imports[text] &&
+				declaration &&
+				!ts.isParameterDeclaration(declaration) &&
+				!ts.isBindingElement(declaration)
+			) {
+				const found = await this.contractDefinitions(
+					uri,
+					result.imports[text],
+					'server',
+					member.name.text,
+				);
+				if (found.length) return found;
+			}
+		}
+		const locations: { uri: string; range: unknown }[] = [];
 		for (const definition of (await ask()) ?? []) {
 			if (definition.uri !== pathToFileURL(filename).href) {
 				locations.push({ uri: definition.uri, range: definition.range });
@@ -1216,7 +1255,9 @@ export class LanguageServer {
 			);
 			if (!target) {
 				const location = this.componentLocation(query, code.slice(at, at + length));
-				if (location) locations.push(location);
+				// TypeScript finds an import of shared server code and its call signature.
+				if (location && !locations.some(({ uri }) => uri === location.uri))
+					locations.push(location);
 				continue;
 			}
 			const start = target.sourceStart + at - target.generatedStart;

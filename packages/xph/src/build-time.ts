@@ -42,6 +42,7 @@ export function buildTimeCalls(
 		)
 			root = root.expression;
 		if (!ts.isIdentifier(root) || root.text === 'xph' || isArrayMap(node)) return false;
+		if (expressions.sharedImport(root)) return false;
 		const binding = checker.firstDeclaration(checker.getSymbolAtLocation(root));
 		// The callee must be declared by the frontmatter part of the virtual file.
 		if (!binding || binding.end >= prefixLength) return false;
@@ -53,6 +54,7 @@ export function buildTimeCalls(
 				const symbol = ts.isShorthandPropertyAssignment(child.parent)
 					? checker.getShorthandAssignmentValueSymbol(child.parent)
 					: checker.getSymbolAtLocation(child);
+				if (expressions.sharedImport(child)) result = false;
 				const declaration = checker.declaration(symbol);
 				if (declaration) {
 					// props, server and xph are declared without initializers: request-time values.
