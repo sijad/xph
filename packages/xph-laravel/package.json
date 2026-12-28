@@ -1,6 +1,6 @@
 {
 	"name": "xph-laravel",
-	"version": "0.0.0",
+	"version": "0.1.0",
 	"description": "Laravel helpers for xph components, for Laravel in PHP, Rust and Go",
 	"license": "MIT",
 	"repository": {
