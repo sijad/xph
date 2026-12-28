@@ -150,6 +150,7 @@ export async function prepare(
 		methods,
 		shared,
 	);
+	expressions.sharedImports = fm.sharedImports;
 	return { result, done: false, ctx, ast, fm, extracted, refs, expressions, target };
 }
 
@@ -196,6 +197,7 @@ async function finishPrepared(
 		}
 		validateSlots(result.ir, error);
 		for (const helper of lowering.markupHelpers) validateSlots(helper.nodes, error);
+		result.ir = lowering.withSharedImports(result.ir);
 	} catch (e) {
 		if (!(e instanceof Error)) throw e;
 		if (!(e instanceof ReportedError)) error(e.message);

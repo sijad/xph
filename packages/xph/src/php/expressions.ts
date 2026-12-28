@@ -209,6 +209,7 @@ export class PhpExpressions extends Expressions {
 		if (n.kind === ts.SyntaxKind.NullKeyword) return 'null';
 		if (ts.isIdentifier(n)) {
 			const shared = this.sharedBinding(n);
+			if (shared && !shared.key) return '$' + shared.name;
 			if (shared?.key) {
 				const key = phpLiteral(shared.key);
 				return `($${shared.name}[${key}] ?? \\Xph\\get($${shared.name}, ${key}, false))`;

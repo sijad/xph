@@ -29,11 +29,7 @@ export class JsLowering extends Lowering {
 	protected override markupValue(node: ts.JsxElement | ts.JsxSelfClosingElement | ts.JsxFragment) {
 		const cached = this.markupCache.get(node);
 		if (cached) return cached;
-		const parameters: string[] = [];
-		for (let parent: ts.Node | undefined = node.parent; parent; parent = parent.parent)
-			if (ts.isArrowFunction(parent))
-				for (const parameter of parent.parameters)
-					parameters.push(this.expressions.parameterName(parameter));
+		const parameters = this.expressions.markupParameters(node);
 		const nodes = this.expressionIR(node);
 		const name = '__xph_markup_' + this.markupHelpers.length;
 		this.markupHelpers.push({ name, nodes, parameters });
