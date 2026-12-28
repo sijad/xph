@@ -118,8 +118,7 @@ If you cache HTML responses, cache them after this middleware has run.
 
 ## Helpers
 
-The npm package `xph-laravel` has Laravel's helpers for components, which work the same in Laravel
-for PHP, Rust and Go:
+The npm package `xph-laravel` has Laravel's helpers for components, in PHP, Rust and Go:
 
 ```sh
 npm install --save-dev xph-laravel
@@ -155,11 +154,9 @@ import { Form, Lang, Route } from 'xph-laravel/php';
 | `Route` | `url(path)`, `asset(path)`                                   |
 | `Str`   | `words(text, count)`                                         |
 
-- `csrf` and `method()` are HTML, for `set:html`.
-- `Form` needs a session, so use it in routes of the `web` group.
 - In Go, pass the request as the context: `views.Page.RenderWithContext(r, renderer, props)`.
 - `choice` takes both forms, as in `choice(':count comment|:count comments', 2)`. In Rust and Go,
-  `lang/*.json` files translate the second one.
+  the second one is its key in `lang/*.json`.
 
 ## Development and deployment
 
