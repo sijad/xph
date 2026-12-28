@@ -19,5 +19,8 @@ async fn helpers_match_the_other_targets() {
             .replace("ROOT", root)
             .replace("ASSETS", assets_root);
         assert_eq!(body.trim(), expected.trim());
+
+        let unsafe_link = app.get("/unsafe").await;
+        assert!(!unsafe_link.assert_status(500).text().contains("alert(1)"));
     }
 }

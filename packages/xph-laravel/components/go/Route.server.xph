@@ -6,14 +6,15 @@ export interface Server extends RouteHelpers {}
 
 <script is:server>
 	import (
+		"regexp"
 		"strings"
 
 		"go.laravel.com/config"
 		"go.laravel.com/urls"
 	)
 
-	// urls.To returns full URLs as they are.
-	isURL := func(path string) bool { return urls.To(ctx, path) == path }
+	// What Laravel for PHP and Rust return as it is. urls.To also does for others, such as `javascript:`.
+	isURL := regexp.MustCompile(`^(#|//|(mailto|tel|sms):|[a-zA-Z0-9+.-]+://)`).MatchString
 	root := strings.TrimRight(urls.To(ctx, ""), "/")
 	assets := strings.TrimRight(config.From(ctx).App.AssetURL, "/")
 	if assets == "" {

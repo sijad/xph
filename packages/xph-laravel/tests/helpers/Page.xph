@@ -1,5 +1,10 @@
 ---
 import { App, Form, Lang, Route, Str } from 'xph-laravel/TARGET';
+
+export interface Props {
+	evil: string;
+	link: string;
+}
 ---
 
 <Form>
@@ -34,7 +39,7 @@ import { App, Form, Lang, Route, Str } from 'xph-laravel/TARGET';
 		</p>
 	)}
 </Route>
-<App>{({ name, env }) => <p>{name} {env}</p>}</App>
+<App>{({ name, env }) => <p title={name}>{name} {env}</p>}</App>
 <Str>
 	{({ words }) => (
 		<ul>
@@ -45,3 +50,23 @@ import { App, Form, Lang, Route, Str } from 'xph-laravel/TARGET';
 		</ul>
 	)}
 </Str>
+<Form>{({ method }) => <Fragment set:html={method(props.evil)} />}</Form>
+<Lang>
+	{({ t, choice }) => (
+		<ul>
+			<li title={t(props.evil)}>{t(props.evil)}</li>
+			<li title={t(':name :NAME', { name: props.evil })}>{t(':name :NAME', { name: props.evil })}</li>
+			<li title={choice(props.evil, 1)}>{choice(':who|:who', 2, { who: props.evil })}</li>
+		</ul>
+	)}
+</Lang>
+<Route>
+	{({ url, asset }) => (
+		<p>
+			<a href={url(props.link)}>{url(props.link)}</a>
+			<a href={url(props.evil)}>{url(props.evil)}</a>
+			<img src={asset(props.evil)} alt={asset(props.link)} />
+		</p>
+	)}
+</Route>
+<Str>{({ words }) => <p title={words(props.evil, 1)}>{words(props.evil, 1)}</p>}</Str>

@@ -19,9 +19,11 @@ import (
 	"helpers/views"
 )
 
+const evil = `"'><script>alert(1)</script> &amp; <img src=x onerror=alert(1)>`
+
 func page(r *web.Request) *web.Response {
 	r = r.WithContext(lang.WithLocale(r, "es"))
-	html, err := views.Page.RenderWithContext(r, xph.NewRenderer(views.Manifest), views.PageProps{})
+	html, err := views.Page.RenderWithContext(r, xph.NewRenderer(views.Manifest), views.PageProps{Evil: evil, Link: r.URL.Query().Get("link")})
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -41,10 +43,10 @@ func TestHelpers(t *testing.T) {
 			}},
 			Translations: os.DirFS("../lang"),
 		}, laraveltest.Env(map[string]string{
-			"APP_NAME": "Acme & Co", "APP_BASE_PATH": "..", "APP_DEBUG": "false", "APP_URL": root, "ASSET_URL": assetURL,
+			"APP_NAME": `Acme & <b>"Co"`, "APP_BASE_PATH": "..", "APP_DEBUG": "false", "APP_URL": root, "ASSET_URL": assetURL,
 		}))
 
-		body := client.Get("/").AssertOK().Body
+		body := client.Get("/?link=javascript:alert(1)").AssertOK().Body
 		token := regexp.MustCompile(`data-token="(\w+)"`).FindStringSubmatch(body)
 		if token == nil {
 			t.Fatalf("no token in %s", body)
@@ -54,6 +56,11 @@ func TestHelpers(t *testing.T) {
 		).Replace(string(template)))
 		if html := strings.TrimSpace(body); html != expected {
 			t.Errorf("got  %s\nwant %s", html, expected)
+		}
+
+		unsafe := client.Get("/?link=javascript://%250aalert(1)").AssertStatus(500)
+		if strings.Contains(unsafe.Body, "alert(1)") {
+			t.Errorf("the unsafe link is in %s", unsafe.Body)
 		}
 	}
 }
