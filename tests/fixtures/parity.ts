@@ -49,6 +49,28 @@ const Tag = 'section';
 export interface Props { items: { id: number; kind: 'a' | 'b'; note?: string }[]; names?: string[]; icons?: string[] }
 ---
 <ol class:list={props.items.map((item) => item.kind)}>{props.items.map((item) => <li data-note={item.note}>{item.id}{item.kind}</li>)}{(props.names ?? []).map((name) => <b>{name}</b>)}{(props.icons ?? []).map((icon) => <i set:html={icon} />)}</ol>`,
+	'SafeBox.xph': `
+---
+export interface Props { header: SafeHTML; footer?: SafeHTML; items?: SafeHTML[] }
+---
+<header>{props.header}</header>{props.footer || 'no <footer>'}{(props.items ?? []).map((item) => <li>{item}</li>)}`,
+	'Safe.xph': `
+---
+import SafeBox from './SafeBox.xph';
+export interface Props { on: boolean; text: string; html: SafeHTML; maybe?: SafeHTML; none?: string; row: { html: SafeHTML }; list: SafeHTML[] }
+const icon = '<svg></svg>' as SafeHTML;
+const icons = { a: '<i>a</i>' as SafeHTML };
+---
+<p title={props.html}>{props.text}{props.html}{props.maybe}{props.row.html}{icon}{icons.a}</p>
+<p>{props.text as SafeHTML}{(props.none ?? '<hr>') as SafeHTML}{props.none as SafeHTML | undefined}{\`<b>\${props.text}</b>\` as SafeHTML}{'<u>' as SafeHTML}</p>
+<p>{props.html + '<b>'}{\`\${props.html}<b>\`}<i set:text={props.html} /><i set:html={props.html} /></p>
+<p>{props.on ? props.html : '<no>'}{props.on && props.html}{props.maybe || '<no>'}{props.maybe ?? icon}{props.html === '' ? 'empty' : 'full'}{props.html && 'yes'}</p>
+<pre>{props.html}</pre>
+{props.list.map((item) => item)}{props.list.map((item) => <li>{item}</li>)}
+<SafeBox header={props.html} footer={props.maybe} items={props.list} />
+<SafeBox header={<b>{props.text}</b>} items={[icon, props.text as SafeHTML]}/>
+<SafeBox header={props.text as SafeHTML} footer={props.on ? props.html : undefined} />
+`,
 	'Name.xph': `
 ---
 export interface Props { name: string }
@@ -580,6 +602,17 @@ export const cases: [string, Record<string, unknown>][] = [
 		},
 	],
 	['Empty', {}],
+	...[true, false].map((on): [string, Record<string, unknown>] => [
+		'Safe',
+		{
+			on,
+			text: `<a title="x">&'`,
+			html: on ? '<em>1  2</em>' : '',
+			...(on ? { maybe: '<s>m</s>', none: '<n>' } : {}),
+			row: { html: '<r></r>' },
+			list: on ? ['<x></x>', '&amp;'] : [],
+		},
+	]),
 	['MarkupSpread', { rest: { title: '<T>' } }],
 	['Written', { on: true }],
 	...[true, false].map((on): [string, Record<string, unknown>] => [

@@ -126,7 +126,8 @@ export class PhpExpressions extends Expressions {
 		const type = this.checker.getTypeAtLocation(n);
 		const missing = ts.TypeFlags.Undefined | ts.TypeFlags.Any | ts.TypeFlags.Unknown;
 		if (ts.members(type).some((t) => t.flags & missing)) return true;
-		if (ts.isParenthesizedExpression(n)) return this.maybeMissing(n.expression);
+		if (ts.isParenthesizedExpression(n) || ts.isAsExpression(n))
+			return this.maybeMissing(n.expression);
 		if (ts.isConditionalExpression(n))
 			return this.maybeMissing(n.whenTrue) || this.maybeMissing(n.whenFalse);
 		if (
@@ -179,6 +180,7 @@ export class PhpExpressions extends Expressions {
 				: `(${base}[${phpLiteral(method.name)}])(${args})`;
 		}
 		if (ts.isParenthesizedExpression(n)) return '(' + this.emit(n.expression) + ')';
+		if (ts.isAsExpression(n)) return this.emit(this.marked(n));
 		if (ts.isCallExpression(n)) {
 			const evaluate = this.buildTimeCalls.get(n);
 			if (evaluate) {

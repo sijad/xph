@@ -18,6 +18,9 @@ const props = `interface Props {
   nick?: string;
   list?: string[];
   opt?: { id: string };
+  html: SafeHTML;
+  maybe?: SafeHTML;
+  either: SafeHTML | string;
 }`;
 
 // Each template expression rule applies to every target, with the same message.
@@ -86,6 +89,27 @@ it.each([
 	['optional object spread', '<p {...props.opt} />', undefined],
 	['optional list spread', '<p {...props.list} />', 'Spread attributes require an object.'],
 	['optional string spread', '<p {...props.nick} />', 'Spread attributes require an object.'],
+	['SafeHTML', '{props.html}{props.maybe}{props.name as SafeHTML}', undefined],
+	[
+		'SafeHTML or text',
+		"{props.maybe ?? 'None'}",
+		'This can be SafeHTML or another type, which render differently. Use a condition or `||` to render each on its own.',
+	],
+	[
+		'optional string as SafeHTML',
+		'{props.nick as SafeHTML}',
+		'This string can be missing: use `as SafeHTML | undefined`.',
+	],
+	[
+		'another type assertion',
+		'{props.name as string}',
+		'Templates can only assert that a string is SafeHTML.',
+	],
+	[
+		'length of SafeHTML',
+		'{props.html.length}',
+		'String length is unsupported because PHP and JavaScript use different encodings.',
+	],
 	['shorthand property', '{props.items.map((name) => <i {...{ name }} />)}', undefined],
 ])('%s: %s', async (_label, template, expected) => {
 	const source = `---\n${props}\n---\n${template}`;

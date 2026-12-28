@@ -4,6 +4,8 @@ import type { RustTypeDef } from './rust/types.js';
 import type { TypeDef } from './typed/types.js';
 import type { TargetBackend } from './target.js';
 import type { Plugin } from 'rolldown';
+/** A string of trusted or sanitized HTML, which templates write without escaping. */
+export type SafeHTML = string & { readonly [Symbol.toStringTag]: 'SafeHTML' };
 export interface Diagnostic {
 	message: string;
 	severity: 'error' | 'warning';
@@ -23,8 +25,11 @@ export interface Mapping {
 	sourceEnd: number;
 }
 export type Contract =
-	/** `pattern` keeps a template literal type, such as `` `a_${string}` ``, for type-checking. */
-	| { kind: 'string'; pattern?: string }
+	/**
+	 * `pattern` keeps a template literal type, such as `` `a_${string}` ``, for type-checking. `html`
+	 * is for `SafeHTML`.
+	 */
+	| { kind: 'string'; pattern?: string; html?: true }
 	| { kind: 'number' | 'boolean' | 'null' }
 	| { kind: 'literal'; value: string | number | boolean }
 	| { kind: 'array'; element: Contract }

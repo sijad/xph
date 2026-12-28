@@ -1,6 +1,7 @@
 import * as ts from './ts.js';
 import { builtinOf, isStringify } from './builtins.js';
 import { serializable } from './literal.js';
+import { isSafeHTML } from './safe-html.js';
 import { publicData, type PublicData } from './public-data.js';
 import { dirname, resolve } from 'node:path';
 import { expressionOptionsIn, type SharedExpressionPrograms } from './typescript-host.js';
@@ -96,7 +97,8 @@ export abstract class Expressions {
 	buildTimeValues = new Map<ts.CallExpression, { value: unknown }>();
 	staticValue(n: ts.Expression): { value: unknown } | undefined {
 		const known = (value: unknown) => ({ value });
-		if (ts.isParenthesizedExpression(n)) return this.staticValue(n.expression);
+		if (ts.isParenthesizedExpression(n) || ts.isAsExpression(n))
+			return this.staticValue(n.expression);
 		if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) return known(n.text);
 		if (ts.isTemplateExpression(n)) {
 			let text = n.head.text;
@@ -520,7 +522,9 @@ export abstract class Expressions {
 
 	/** `a.name`: only objects, dictionaries, unions, `any`/`unknown` and array `.length`. */
 	protected checkPropertyAccess(n: ts.PropertyAccessExpression) {
-		const t = this.checker.getNonNullableType(this.checker.getTypeAtLocation(n.expression));
+		const t = ts.unbranded(
+			this.checker.getNonNullableType(this.checker.getTypeAtLocation(n.expression)),
+		);
 		if (t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return;
 		this.checkBuiltin(n, t);
 		if (n.name.text === 'length') {
@@ -793,6 +797,37 @@ export abstract class Expressions {
 	style(node: ts.Expression): string {
 		this.styleType(this.checker.getTypeAtLocation(node), node);
 		return this.emit(node);
+	}
+	/** The string that `html as SafeHTML` marks, the only type assertion in templates. */
+	protected marked(n: ts.AsExpression): ts.Expression {
+		const { StringLike, Null, Undefined } = ts.TypeFlags;
+		const type = this.checker.getTypeAtLocation(n);
+		const present = ts.unbranded(this.checker.getNonNullableType(type));
+		if (
+			!isSafeHTML(this.checker, this.checker.getNonNullableType(type)) ||
+			!(present.flags & StringLike) ||
+			!this.is(n.expression, StringLike | Null | Undefined)
+		)
+			return this.fail(n, 'Templates can only assert that a string is SafeHTML.');
+		const missing = (type: ts.Type) => ts.members(type).some((t) => t.flags & (Null | Undefined));
+		if (missing(this.checker.getTypeAtLocation(n.expression)) && !missing(type))
+			return this.fail(n, 'This string can be missing: use `as SafeHTML | undefined`.');
+		return n.expression;
+	}
+	/** Whether an expression renders as HTML, without escaping: its type is SafeHTML. */
+	isHTML(node: ts.Expression): boolean {
+		const type = this.checker.getTypeAtLocation(node);
+		const { Null, Undefined } = ts.TypeFlags;
+		const present = (type.isUnionType() ? type.getTypes() : [type]).filter(
+			(t) => !(t.flags & (Null | Undefined)),
+		);
+		const html = present.filter((t) => isSafeHTML(this.checker, t));
+		if (html.length && html.length < present.length)
+			this.fail(
+				node,
+				'This can be SafeHTML or another type, which render differently. Use a condition or `||` to render each on its own.',
+			);
+		return !!html.length;
 	}
 	scalar(node: ts.Expression) {
 		if (

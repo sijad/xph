@@ -55,6 +55,7 @@ export class JsExpressions extends Expressions {
 		if (ts.isJsxElement(n) || ts.isJsxSelfClosingElement(n) || ts.isJsxFragment(n))
 			return this.jsxValue?.(n) ?? this.fail(n, 'JSX values require a component prop.');
 		if (ts.isParenthesizedExpression(n)) return `(${this.emit(n.expression)})`;
+		if (ts.isAsExpression(n)) return this.emit(this.marked(n));
 		if (ts.isCallExpression(n)) return this.call(n);
 		if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) return jsLiteral(n.text);
 		if (ts.isTemplateExpression(n))

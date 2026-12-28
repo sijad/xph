@@ -4,6 +4,7 @@ import { pathOptions } from './aliases.js';
 import * as ts from './ts.js';
 import type { Contract } from './types.js';
 import { builtinOf } from './builtins.js';
+import { isSafeHTML } from './safe-html.js';
 import { hasFunction } from './contracts.js';
 
 type Resolver = (name: string) => Contract;
@@ -108,6 +109,7 @@ function createResolver(filename: string, code: string) {
 		if (type.flags & ts.TypeFlags.Boolean) return { kind: 'boolean' };
 		if (type.flags & ts.TypeFlags.Null) return { kind: 'null' };
 		// Symbol-only brands carry TypeScript metadata, not runtime object fields.
+		if (isSafeHTML(checker, type)) return { kind: 'string', html: true };
 		if (type.isIntersectionType()) {
 			const primitive = type
 				.getTypes()

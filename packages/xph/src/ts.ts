@@ -35,6 +35,7 @@ import {
 	type Snapshot,
 	type Symbol,
 	type Type,
+	TypeFlags,
 	type TypeReference,
 	type RetainedSourceFile,
 } from 'typescript/sync';
@@ -108,9 +109,14 @@ export const syntaxErrors = (text: string): readonly Diagnostic[] =>
 
 export const message = (diagnostic: Diagnostic) => flattenDiagnosticMessage(diagnostic, '\n');
 
-/** The types of a union, or the type itself. */
+/** A branded primitive, such as `string & { [brand]: true }`, as the primitive; others as they are. */
+export const unbranded = (type: Type): Type =>
+	(type.isIntersectionType() && type.getTypes().find((part) => part.flags & PRIMITIVE)) || type;
+const PRIMITIVE = TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BooleanLike;
+
+/** The types of a union, or the type itself, without the brands of primitives. */
 export const members = (type: Type): readonly Type[] =>
-	type.isUnionType() ? type.getTypes() : [type];
+	(type.isUnionType() ? type.getTypes() : [type]).map(unbranded);
 
 /** The name TypeScript uses for a file: it requests and stores names with `/` separators on
  * every platform, so a virtual file must be named this way to be matched by name. */

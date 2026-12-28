@@ -15,10 +15,12 @@ import {
 	contract,
 	hasFunction,
 	interfaceContract,
+	SAFE_HTML,
 	SyntaxOnlyContractError,
 	typeScriptType,
 } from './contracts.js';
 import { contractResolver } from './resolved-contracts.js';
+import { SAFE_HTML_TYPE } from './safe-html.js';
 import { literalValue, serializable } from './literal.js';
 import { addInputs, isDependency, type CompileContext } from './context.js';
 import { isShared } from './components.js';
@@ -74,10 +76,13 @@ export interface Frontmatter {
 	valueImports: Map<string, string>;
 }
 
+/** `SafeHTML` in the virtual file, where the component may use that name for something else. */
+const SAFE_HTML_NAME = INTERNAL_PREFIX + 'SafeHTML';
+
 // The JSX namespace is module-local, found through the `@jsx` pragma, rather than global:
 // virtual files that share a program (e.g. open files in one tsgo project) would otherwise
 // redeclare each other's JSX types and see each other's element attributes.
-const JSX_PRELUDE = `/** @jsx __xph */\nexport {};\ndeclare namespace __xph { namespace JSX { type Element = string & { readonly __xphMarkup: unique symbol }; type ElementType = string | ((props: any) => Element); interface IntrinsicElements { [name: string]: any } } }\nimport JSX = __xph.JSX;\n`;
+const JSX_PRELUDE = `/** @jsx __xph */\nexport {};\ntype ${SAFE_HTML_NAME} = ${SAFE_HTML_TYPE};\ndeclare namespace __xph { namespace JSX { type Element = string & { readonly __xphMarkup: unique symbol } & ${SAFE_HTML_NAME}; type ElementType = string | ((props: any) => Element); interface IntrinsicElements { [name: string]: any } } }\nimport JSX = __xph.JSX;\n`;
 
 /** Classify frontmatter statements, resolve Props/Server contracts and declare template globals. */
 export async function analyzeFrontmatter(
@@ -191,6 +196,12 @@ export async function analyzeFrontmatter(
 		if (ts.isInterfaceDeclaration(n)) aliases.set(n.name.text, n);
 		if (ts.isTypeAliasDeclaration(n)) aliases.set(n.name.text, n.type);
 	}
+	// Built in, unless the component binds that name itself, such as by importing it from `xph`.
+	const safeHTML = !aliases.has('SafeHTML') && !imports(sf, 'SafeHTML');
+	if (safeHTML) {
+		aliases.set('SafeHTML', SAFE_HTML);
+		fm.prefix += `type SafeHTML = ${SAFE_HTML_NAME};\n`;
+	}
 	let resolveContract: ReturnType<typeof contractResolver> | undefined;
 	for (const name of ['Props', 'Server'] as const) {
 		const n = aliases.get(name);
@@ -206,7 +217,10 @@ export async function analyzeFrontmatter(
 					: contract(n, aliases);
 			} catch (e) {
 				if (!(e instanceof SyntaxOnlyContractError)) throw e;
-				resolveContract ??= contractResolver(filename + '.ts', code);
+				resolveContract ??= contractResolver(
+					filename + '.ts',
+					safeHTML ? `${code}\ntype SafeHTML = ${SAFE_HTML_TYPE};\n` : code,
+				);
 				try {
 					schema = resolveContract(name);
 				} catch (resolvedError) {
@@ -222,6 +236,21 @@ export async function analyzeFrontmatter(
 	fm.prefix += 'declare const props: Props; declare const server: Server;\n';
 	fm.prefix += `declare const xph: { slots: { render(name: string, args?: unknown[]): string }; self: (props: Props & { slot?: string }) => JSX.Element };\n`;
 	return fm;
+}
+
+/** Whether the frontmatter imports something by this name. */
+function imports(sf: ts.SourceFile, name: string) {
+	return sf.statements.some((n) => {
+		if (!ts.isImportDeclaration(n)) return false;
+		const { name: main, namedBindings } = n.importClause ?? {};
+		return (
+			main?.text === name ||
+			(!!namedBindings &&
+				(ts.isNamedImports(namedBindings)
+					? namedBindings.elements.some((binding) => binding.name.text === name)
+					: namedBindings.name.text === name))
+		);
+	});
 }
 
 /** `<Fragment>` is built in unless the component binds that name itself. */
@@ -338,14 +367,14 @@ function bindComponent(
 		end: fm.start + n.end,
 	};
 	const target = ctx.options.components?.[name];
-	const propsType = target ? typeScriptType(target.props) : '{}';
+	const propsType = target ? typeScriptType(target.props, SAFE_HTML_NAME) : '{}';
 	const acceptsClass = target?.props.kind === 'object' && target.props.fields.class;
 	const directiveProps = acceptsClass
 		? `(${propsType} | (Omit<${propsType}, 'class'> & { class?: string; 'class:list': unknown })) & { 'class:list'?: unknown }`
 		: propsType;
 	// The callback of shared server code gets what its server block returns.
 	if (isShared(file))
-		fm.prefix += `declare function ${sharedCallback(name)}(callback: (server: ${target?.server ? typeScriptType(target.server) : 'any'}) => unknown): unknown;\n`;
+		fm.prefix += `declare function ${sharedCallback(name)}(callback: (server: ${target?.server ? typeScriptType(target.server, SAFE_HTML_NAME) : 'any'}) => unknown): unknown;\n`;
 	return `(props: (${directiveProps}) & { slot?: string }): JSX.Element;`;
 }
 
@@ -366,7 +395,7 @@ function declareComponent(ctx: CompileContext, fm: Frontmatter, name: string, si
 				? Object.keys(props.fields).filter((key) => !props.fields[key].optional)
 				: [],
 	});
-	const members = typeScriptType(server).slice(1);
+	const members = typeScriptType(server, SAFE_HTML_NAME).slice(1);
 	const type = INTERNAL_PREFIX + name;
 	return `interface ${type} { ${signature}${members}\ndeclare const ${name}: ${type};\n`;
 }
