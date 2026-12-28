@@ -131,19 +131,11 @@ Import them from `xph-laravel/php`, `xph-laravel/rust` or `xph-laravel/go`:
 import { Form, Lang, Route } from 'xph-laravel/php';
 ---
 
-<Form>
-	{({ csrf, method }) => (
-		<Route>
-			{({ url }) => (
-				<form method="post" action={url('/profile')}>
-					<Fragment set:html={csrf} />
-					<Fragment set:html={method('put')} />
-					<Lang>{({ t }) => <button>{t('Save')}</button>}</Lang>
-				</form>
-			)}
-		</Route>
-	)}
-</Form>
+<form method="post" action={Route.url('/profile')}>
+	<Fragment set:html={Form.csrf} />
+	<Fragment set:html={Form.method('put')} />
+	<button>{Lang.t('Save')}</button>
+</form>
 ```
 
 | Import  | Helpers                                                      |
@@ -155,7 +147,7 @@ import { Form, Lang, Route } from 'xph-laravel/php';
 | `Str`   | `words(text, count)`                                         |
 
 - In Go, pass the request as the context: `views.Page.RenderWithContext(r, renderer, props)`.
-- `choice` takes both forms, as in `choice(':count comment|:count comments', 2)`. In Rust and Go,
+- `choice` takes both forms: `Lang.choice(':count comment|:count comments', 2)`. In Rust and Go,
   the second one is its key in `lang/*.json`.
 
 ## Development and deployment

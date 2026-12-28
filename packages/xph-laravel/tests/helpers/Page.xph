@@ -7,67 +7,43 @@ export interface Props {
 }
 ---
 
-<Form>
-	{({ csrf, token, method }) => (
-		<form data-token={token}>
-			<Fragment set:html={csrf} />
-			<Fragment set:html={method('put')} />
-			<Fragment set:html={method('"')} />
-		</form>
-	)}
-</Form>
-<Lang>
-	{({ t, choice, locale }) => (
-		<ul lang={locale}>
-			<li>{t('Dashboard')}</li>
-			<li>{t('Welcome back, :name!', { name: 'Taylor' })}</li>
-			<li>{t(':name, :Name, :NAME, :other at 10:30', { name: 'élan <b>' })}</li>
-			<li>{t(':a and :b', { a: ':b', b: 2.5 })}</li>
-			<li>{choice(':count comment|:count comments', 1)}</li>
-			<li>{choice(':count comment|:count comments', 3)}</li>
-			<li>{choice(':who has :count apple|:who has :count apples', 1, { who: 'Sam' })}</li>
-			<li>{choice(':who has :count apple|:who has :count apples', 2, { who: ':count' })}</li>
-			<li>{choice(':count apple|:count apples', 1204, { count: '1,204' })}</li>
-			<li>{t('auth')} {choice('auth', 1)}</li>
-		</ul>
-	)}
-</Lang>
-<Route>
-	{({ url, asset }) => (
-		<p>
-			{url('/')} {url('about/')} {url('/about/?tab=1')} {url('https://laravel.com/docs/')}
-			{asset('images/logo.png')} {asset('/images/')} {asset('https://laravel.com/logo.png')}
-		</p>
-	)}
-</Route>
-<App>{({ name, env }) => <p title={name}>{name} {env}</p>}</App>
-<Str>
-	{({ words }) => (
-		<ul>
-			<li>{words('Perfectly balanced, as all things should be.', 3)}</li>
-			<li>{words('  Two  words ', 2)}</li>
-			<li>{words('日本語 👍 é\nend', 2.5)}</li>
-			<li>{words('At least one', 0)}</li>
-		</ul>
-	)}
-</Str>
-<Form>{({ method }) => <Fragment set:html={method(props.evil)} />}</Form>
-<Lang>
-	{({ t, choice }) => (
-		<ul>
-			<li title={t(props.evil)}>{t(props.evil)}</li>
-			<li title={t(':name :NAME', { name: props.evil })}>{t(':name :NAME', { name: props.evil })}</li>
-			<li title={choice(props.evil, 1)}>{choice(':who|:who', 2, { who: props.evil })}</li>
-		</ul>
-	)}
-</Lang>
-<Route>
-	{({ url, asset }) => (
-		<p>
-			<a href={url(props.link)}>{url(props.link)}</a>
-			<a href={url(props.evil)}>{url(props.evil)}</a>
-			<img src={asset(props.evil)} alt={asset(props.link)} />
-		</p>
-	)}
-</Route>
-<Str>{({ words }) => <p title={words(props.evil, 1)}>{words(props.evil, 1)}</p>}</Str>
+<form data-token={Form.token}>
+	<Fragment set:html={Form.csrf} />
+	<Fragment set:html={Form.method('put')} />
+	<Fragment set:html={Form.method('"')} />
+</form>
+<ul lang={Lang.locale}>
+	<li>{Lang.t('Dashboard')}</li>
+	<li>{Lang.t('Welcome back, :name!', { name: 'Taylor' })}</li>
+	<li>{Lang.t(':name, :Name, :NAME, :other at 10:30', { name: 'élan <b>' })}</li>
+	<li>{Lang.t(':a and :b', { a: ':b', b: 2.5 })}</li>
+	<li>{Lang.choice(':count comment|:count comments', 1)}</li>
+	<li>{Lang.choice(':count comment|:count comments', 3)}</li>
+	<li>{Lang.choice(':who has :count apple|:who has :count apples', 1, { who: 'Sam' })}</li>
+	<li>{Lang.choice(':who has :count apple|:who has :count apples', 2, { who: ':count' })}</li>
+	<li>{Lang.choice(':count apple|:count apples', 1204, { count: '1,204' })}</li>
+	<li>{Lang.t('auth')} {Lang.choice('auth', 1)}</li>
+</ul>
+<p>
+	{Route.url('/')} {Route.url('about/')} {Route.url('/about/?tab=1')} {Route.url('https://laravel.com/docs/')}
+	{Route.asset('images/logo.png')} {Route.asset('/images/')} {Route.asset('https://laravel.com/logo.png')}
+</p>
+<p title={App.name}>{App.name} {App.env}</p>
+<ul>
+	<li>{Str.words('Perfectly balanced, as all things should be.', 3)}</li>
+	<li>{Str.words('  Two  words ', 2)}</li>
+	<li>{Str.words('日本語 👍 é\nend', 2.5)}</li>
+	<li>{Str.words('At least one', 0)}</li>
+</ul>
+<Fragment set:html={Form.method(props.evil)} />
+<ul>
+	<li title={Lang.t(props.evil)}>{Lang.t(props.evil)}</li>
+	<li title={Lang.t(':name :NAME', { name: props.evil })}>{Lang.t(':name :NAME', { name: props.evil })}</li>
+	<li title={Lang.choice(props.evil, 1)}>{Lang.choice(':who|:who', 2, { who: props.evil })}</li>
+</ul>
+<p>
+	<a href={Route.url(props.link)}>{Route.url(props.link)}</a>
+	<a href={Route.url(props.evil)}>{Route.url(props.evil)}</a>
+	<img src={Route.asset(props.evil)} alt={Route.asset(props.link)} />
+</p>
+<p title={Str.words(props.evil, 1)}>{Str.words(props.evil, 1)}</p>
