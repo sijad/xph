@@ -46,13 +46,23 @@ expect('/ui/Card.xph', '/app', 'js')
 expect('/other/Page.xph', '/other', 'php')
 vim.cmd.buffer(vim.fn.bufnr(root .. '/app/Page.xph'))
 expect('/ui/Input.xph', '/app', 'js')
+-- Dependencies of the package, by way of it.
+expect('/ui/node_modules/own/Text.xph', '/app', 'js')
+-- A project with a config above its node_modules is found by it.
+expect('/app/node_modules/dep/node_modules/deeper/Text.xph', '/app', 'js')
 -- A package with a config keeps it.
 expect('/own/Button.xph', '/own', 'php')
 assert(#vim.lsp.get_clients() == 3)
--- A component that is in no package of the project is not the project's.
-vim.cmd.edit(root .. '/unrelated/Page.xph')
-assert(vim.b.xph_root == nil and vim.b.xph_target == nil)
-for _, client in ipairs(vim.lsp.get_clients({ bufnr = 0 })) do
-  assert(client.root_dir == root .. '/unrelated')
+-- A component that is in no package of the project is not the project's, also when it is installed.
+for path, directory in pairs({
+  ['/unrelated/Page.xph'] = '/unrelated',
+  ['/unrelated/node_modules/dep/Text.xph'] = '/unrelated/node_modules/dep',
+}) do
+  vim.cmd.buffer(vim.fn.bufnr(root .. '/app/Page.xph'))
+  vim.cmd.edit(root .. path)
+  assert(vim.b.xph_root == nil and vim.b.xph_target == nil, path)
+  for _, client in ipairs(vim.lsp.get_clients({ bufnr = 0 })) do
+    assert(client.root_dir == root .. directory, client.root_dir)
+  end
 end
 vim.cmd('qa!')

@@ -41,13 +41,17 @@ local function config_saved(path, name, treesitter)
   end
 end
 
----Whether files in a directory can import those of a file's package: one in node_modules, or one
----that node_modules links to, as in a workspace.
+---Whether files in a directory can import those of a file's package: one in a node_modules above
+---the directory, or one that such a node_modules links to, as in a workspace.
 ---@param directory string
 ---@param file string
 ---@return boolean
 local function has_package(directory, file)
-  if file:find('[/\\]node_modules[/\\]') then
+  -- The outermost one: packages can have a node_modules of their own.
+  local installed = vim.fs.normalize(file):match('^(.-)/node_modules/')
+  installed = installed and vim.uv.fs_realpath(installed)
+  local from = vim.uv.fs_realpath(directory)
+  if installed and from and vim.fs.relpath(installed, from) then
     return true
   end
   local package = vim.fs.root(file, 'package.json')

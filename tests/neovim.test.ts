@@ -69,6 +69,13 @@ it.skipIf(!hasNeovim)(
 			'ui/Text.xph': '<i></i>',
 			'unrelated/package.json': '{"name":"unrelated"}',
 			'unrelated/Page.xph': mistake,
+			'unrelated/node_modules/dep/package.json': '{"name":"dep"}',
+			'unrelated/node_modules/dep/Text.xph': mistake,
+			'app/node_modules/dep/package.json': '{"name":"dep"}',
+			'app/node_modules/dep/node_modules/deeper/package.json': '{"name":"deeper"}',
+			'app/node_modules/dep/node_modules/deeper/Text.xph': mistake,
+			'ui/node_modules/own/package.json': '{"name":"own"}',
+			'ui/node_modules/own/Text.xph': mistake,
 		};
 		try {
 			for (const [name, text] of Object.entries(files)) {
@@ -76,7 +83,7 @@ it.skipIf(!hasNeovim)(
 				await writeFile(join(root, name), text);
 			}
 			for (const name of ['app', 'other']) {
-				await mkdir(join(root, name, 'node_modules'));
+				await mkdir(join(root, name, 'node_modules'), { recursive: true });
 				await symlink(join(root, 'ui'), join(root, name, 'node_modules/ui'), 'junction');
 			}
 			execFileSync(
