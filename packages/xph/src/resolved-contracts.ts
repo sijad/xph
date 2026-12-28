@@ -130,7 +130,6 @@ function createResolver(filename: string, code: string) {
 						!brand.getCallSignatures().length &&
 						!brand.getConstructSignatures().length &&
 						!checker.getIndexInfosOfType(brand).length &&
-						brand.getProperties().length > 0 &&
 						brand.getProperties().every((property) =>
 							property.declarations.every((handle) => {
 								const { name } = handle.resolve() as { name?: ts.Node };
@@ -143,7 +142,11 @@ function createResolver(filename: string, code: string) {
 						),
 				)
 			)
-				return convert(primitive, seen);
+				// `string & {}` keeps the literals next to it in a union, for completions.
+				return primitive.flags & ts.TypeFlags.String &&
+					brands.every((brand) => !brand.getProperties().length)
+					? { kind: 'string', pattern: '(string & {})' }
+					: convert(primitive, seen);
 		}
 
 		if (seen.has(type)) throw new Error('Recursive contracts are unsupported.');

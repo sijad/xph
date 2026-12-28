@@ -912,6 +912,25 @@ export interface Props { field: PhpFunction<{ title: string }> }
 	});
 });
 
+it.each(['php', 'js', 'go', 'rust'] as const)(
+	'takes `string & {}` as a string on the %s target',
+	async (target) => {
+		const { diagnostics, server } = await compile(
+			`---
+type Other = string & {};
+export interface Server { method(verb: 'put' | 'delete' | (string & {})): string }
+export interface Props { size: 'small' | Other; other: string }
+---
+<script is:server>
+</script>
+<p title={server.method('put')}>{server.method(props.size)}{server.method(props.other)}</p>`,
+			{ target, contractsOnly: true },
+		);
+		expect(diagnostics).toEqual([]);
+		expect(JSON.stringify(server)).toContain('{"kind":"string","pattern":"(string & {})"}');
+	},
+);
+
 it('does not erase runtime members from primitive intersections', async () => {
 	const result = await compile(
 		`---
