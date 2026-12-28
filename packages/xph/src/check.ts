@@ -1,4 +1,5 @@
-import { basename, dirname, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { build } from './build.js';
 import { eachScript } from './importers.js';
 import { resolveModule } from './packages.js';
@@ -45,11 +46,14 @@ async function builtFiles(files: string[], root: string): Promise<Set<string>> {
  * TypeScript takes any path to an `.xph` file.
  */
 async function missingComponents(config: Config, outDir: string): Promise<Diagnostic[]> {
-	const { root } = projectPaths(config);
+	const { root, srcDir } = projectPaths(config);
 	const found: Diagnostic[] = [];
 	// Composer and Cargo keep dependencies and builds there.
 	const ignore = (path: string) =>
-		isInside(outDir, path) || ['vendor', 'target'].includes(basename(path));
+		isInside(outDir, path) ||
+		['vendor', 'target'].includes(basename(path)) ||
+		// Another project, such as an example, whose dependencies may not be installed.
+		(!isInside(path, srcDir) && !isInside(srcDir, path) && existsSync(join(path, 'package.json')));
 	await eachScript(root, ignore, (file, code) => {
 		if (!/\.xph['"]/.test(code)) return;
 		const source = ts.parse(file, code);

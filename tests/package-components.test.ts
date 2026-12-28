@@ -5,6 +5,7 @@ import {
 	mkdir,
 	mkdtemp,
 	readFile,
+	readdir,
 	realpath,
 	rm,
 	symlink,
@@ -473,6 +474,25 @@ import Other from '~/Other.xph';
 		expect(found.map(({ filename }) => filename)).toEqual([join(root, 'index.js')]);
 	});
 
+	it('are not checked in index files of other projects', async () => {
+		const index = `export { default as A } from 'missing/A.xph';`;
+		const root = await project({
+			'package.json': '{"name":"app"}',
+			'examples/demo/package.json': '{"name":"demo"}',
+			'examples/demo/index.ts': index,
+			'lib/index.ts': index,
+			// The project may be in one of its workspace's packages.
+			'packages/site/package.json': '{"name":"site"}',
+			'packages/site/src/index.ts': index,
+			'packages/site/src/Page.xph': '<b></b>',
+		});
+		const found = await check({ ...js(root), srcDir: 'packages/site/src', outDir: 'out' });
+		expect(found.map(({ filename }) => filename)).toEqual([
+			join(root, 'lib/index.ts'),
+			join(root, 'packages/site/src/index.ts'),
+		]);
+	});
+
 	it('can be in one namespace with types', async () => {
 		const root = await project({
 			...inside('node_modules/@acme/ui', {
@@ -653,6 +673,47 @@ export interface Props { a?: UI.Form.Field<number>; b?: Field; c?: typeof UI.ver
 		expect(await errors()).toContain(join(root, 'node_modules/ui/T.xph'));
 	});
 
+	it('are not type checked in browser scripts', async () => {
+		const script = (code: string) => `<b></b><script>${code}</script>`;
+		const root = await project({
+			...inside('node_modules/ui', {
+				'package.json': '{"name":"ui"}',
+				'a.js': 'export const a = (x) => x;',
+				'T.xph': script(
+					`import { a } from './a.js';\ndocument.querySelector('b').click();\nfunction f(x) { a(x); }\nf(1);`,
+				),
+			}),
+			...page(`import T from 'ui/T.xph';`, '<T />'),
+		});
+		const errors = async () =>
+			(await build(js(root), { write: false })).diagnostics.map((d) => d.filename);
+		expect(await errors()).toEqual([]);
+		await write(root, { 'src/Own.xph': script(`document.querySelector('b').click();`) });
+		expect(await errors()).toEqual([join(root, 'src/Own.xph')]);
+	});
+
+	it.each(['php', 'rust', 'go', 'js'] as Target[])(
+		'can import JavaScript without types: %s',
+		async (target) => {
+			const root = await project({
+				...inside('node_modules/ui', {
+					'package.json': '{"name":"ui","type":"module"}',
+					'Button.xph': `---\nimport { label } from './label.js';\nimport { mark } from 'mark';\n---\n<button>{label}{mark}</button>`,
+					'label.js': `export { label } from './text.js';`,
+					'text.js': `export const label = 'a';`,
+				}),
+				...inside('node_modules/mark', {
+					'package.json': '{"name":"mark","type":"module","main":"index.js"}',
+					'index.js': `export const mark = '!';`,
+				}),
+				...page(`import Button from 'ui/Button.xph';`, '<Button />'),
+			});
+			const { diagnostics } = await build({ root, target, outDir: 'out' }, { write: false });
+			expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+			if (target === 'js') expect(await render(root)).toBe('<button>a!</button>');
+		},
+	);
+
 	it('use the build of their dependencies for the runtime', async () => {
 		const root = await project({
 			...inside('node_modules/ui', {
@@ -697,6 +758,27 @@ export interface Props { a?: UI.Form.Field<number>; b?: Field; c?: typeof UI.ver
 		expect(await readFile(join(root, 'out/manifest.php'), 'utf8')).toContain(
 			'../node_modules/@acme/ui/src/Card.xph',
 		);
+	});
+
+	it('do not change the Go names of the project', async () => {
+		const button = `---\nexport interface Props { a: string }\n---\n<b>{props.a}</b>`;
+		const root = await project({
+			...inside('node_modules/ui', { 'package.json': '{"name":"ui"}', 'Button.xph': button }),
+			'src/forms/Button.xph': button,
+			...page(`import Button from 'ui/Button.xph';`, '<Button a="a" />'),
+		});
+		await build({ root, target: 'go', outDir: 'views' });
+		const files = await Promise.all(
+			(await readdir(join(root, 'views')))
+				.filter((name) => name.endsWith('.go'))
+				.map((name) => readFile(join(root, 'views', name), 'utf8')),
+		);
+		const props = files.flatMap((code) => [...code.matchAll(/^type (\w+Props) /gm)]);
+		expect(props.map(([, name]) => name).sort()).toEqual([
+			'ButtonProps',
+			'NpmUIButtonProps',
+			'PageProps',
+		]);
 	});
 
 	it('have the same Go files in the editor as in a build', async () => {

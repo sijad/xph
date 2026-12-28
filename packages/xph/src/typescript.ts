@@ -2,6 +2,7 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SVG_TYPE } from './images.js';
 import { pathOptions } from './aliases.js';
+import { isDependency } from './context.js';
 import * as ts from './ts.js';
 import type { Diagnostic } from './types.js';
 /**
@@ -46,7 +47,9 @@ declare module '*.${extension}' {}\n`,
 		},
 	);
 	const { syntax, types } = program.diagnostics(name, []);
-	const diagnostics = [...syntax, ...types].map((d): Diagnostic => ({
+	// As in server blocks, type errors of packages are not the project's.
+	const reported = isDependency(filename) ? syntax : [...syntax, ...types];
+	const diagnostics = reported.map((d): Diagnostic => ({
 		message: ts.message(d),
 		severity: 'error',
 		source: 'typescript',

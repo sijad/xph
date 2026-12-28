@@ -297,6 +297,8 @@ async function compileComponents(
 	// program type-checks them all. Child props are known from discovery; whether a child
 	// renders nothing is only known once it is compiled, and only lowering reads it.
 	const shared = new SharedExpressionPrograms();
+	// Components of packages have other options.
+	const sharedByPackages = new SharedExpressionPrograms();
 	const prepared = new Map<string, Prepared>();
 	for (const file of order) {
 		const bindings: Record<string, ComponentBinding> = {};
@@ -306,7 +308,11 @@ async function compileComponents(
 		if (reusable(file) && previous?.typeBindings === signatureOf(bindings)) continue;
 		prepared.set(
 			file,
-			await prepare(sourceText.get(file)!, compileOptions(file, bindings), shared),
+			await prepare(
+				sourceText.get(file)!,
+				compileOptions(file, bindings),
+				isDependency(file) ? sharedByPackages : shared,
+			),
 		);
 	}
 
@@ -357,6 +363,7 @@ async function compileComponents(
 		});
 	}
 	shared.dispose();
+	sharedByPackages.dispose();
 	return { compiled, entries };
 }
 
