@@ -1,5 +1,5 @@
 ---
-import { Form, Lang, Route, Vite } from 'xph-laravel/TARGET';
+import { Form, Lang, Route } from 'xph-laravel/TARGET';
 ---
 
 <Form>
@@ -34,12 +34,3 @@ import { Form, Lang, Route, Vite } from 'xph-laravel/TARGET';
 		</p>
 	)}
 </Route>
-<hr />
-<Vite>
-	{({ vite, reactRefresh, nonce }) => (
-		<div data-nonce={nonce}>
-			<Fragment set:html={reactRefresh} />
-			<Fragment set:html={vite(['resources/css/app.css', 'resources/js/app.js'])} />
-		</div>
-	)}
-</Vite>

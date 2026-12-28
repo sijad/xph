@@ -25,12 +25,3 @@ export interface RouteHelpers {
 	/** The full URL of a file in `public`. */
 	asset(path: string): string;
 }
-
-export interface ViteHelpers {
-	/** The nonce of the Content Security Policy, if the request has one. */
-	nonce?: string;
-	/** The script that React needs before `vite()` while Vite's dev server runs, as HTML. */
-	reactRefresh: string;
-	/** The tags that load Vite entry points, such as `resources/js/app.ts`, as HTML. */
-	vite(entries: string[]): string;
-}

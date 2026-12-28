@@ -7,7 +7,6 @@ mod views;
 
 async fn page() -> laravel::Result<Html> {
     laravel::lang::set_locale("es");
-    laravel::view::use_csp_nonce("abc");
     let mut renderer = xph::Renderer::new(&views::MANIFEST);
     let html = renderer
         .render::<views::Page>(&views::page::Props::default())

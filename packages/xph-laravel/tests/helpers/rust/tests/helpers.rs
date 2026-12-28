@@ -14,19 +14,10 @@ async fn helpers_match_the_other_targets() {
             .and_then(|(_, rest)| rest.split_once('"'))
             .expect("a token")
             .0;
-        let (html, assets) = body.split_once("<hr>").expect("a separator");
         let expected = include_str!("../../expected.txt")
             .replace("TOKEN", token)
             .replace("ROOT", root)
             .replace("ASSETS", assets_root);
-        assert_eq!(html.trim(), expected.trim());
-        for part in [
-            "data-nonce=\"abc\"",
-            "/build/assets/app-1.css",
-            "/build/assets/app-2.js",
-            " nonce=\"abc\"",
-        ] {
-            assert!(assets.contains(part), "{part} is not in {assets}");
-        }
+        assert_eq!(body.trim(), expected.trim());
     }
 }

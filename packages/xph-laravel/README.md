@@ -152,9 +152,8 @@ import { Form, Lang, Route } from 'xph-laravel/php';
 | `Form`  | `csrf`, `token`, `method(verb)`                              |
 | `Lang`  | `t(key, replace?)`, `choice(key, count, replace?)`, `locale` |
 | `Route` | `url(path)`, `asset(path)`                                   |
-| `Vite`  | `vite(entries)`, `reactRefresh`, `nonce`                     |
 
-- `csrf`, `method()`, `vite()` and `reactRefresh` are HTML, for `set:html`.
+- `csrf` and `method()` are HTML, for `set:html`.
 - `Form` needs a session, so use it in routes of the `web` group.
 - In Go, pass the request as the context: `views.Page.RenderWithContext(r, renderer, props)`.
 - `choice` takes both forms, as in `choice(':count comment|:count comments', 2)`. In Rust and Go,
