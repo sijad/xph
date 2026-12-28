@@ -20,8 +20,16 @@ import {
 } from './contracts.js';
 import { contractResolver } from './resolved-contracts.js';
 import { literalValue, serializable } from './literal.js';
-import { addInputs, type CompileContext } from './context.js';
+import { addInputs, isDependency, type CompileContext } from './context.js';
 import { isShared } from './components.js';
+import {
+	exportedComponent,
+	isBare,
+	packageComponent,
+	packageInputs,
+	realComponent,
+	resolveModule,
+} from './packages.js';
 import { sharedCallback, type Expressions } from './expressions.js';
 import { isCSSModule, isRemote, isStylesheet } from './bundle.js';
 import { readCSSModule } from './styles.js';
@@ -90,6 +98,8 @@ export async function analyzeFrontmatter(
 	};
 	// Its aliases decide what imports mean, those of the component's scripts and types too.
 	if (/\bimport\b/.test(source)) addInputs(ctx, aliasesOf(dirname(filename)).files);
+	// An update can change what a package's component imports, but not the component.
+	if (isDependency(filename)) watchPackages(ctx);
 	const report = (e: unknown, node: ts.Node) =>
 		ctx.error((e as Error).message, start + node.getStart(sf), start + node.end);
 	// Copy a statement into the virtual file, mapping it back to its frontmatter source.
@@ -237,26 +247,29 @@ async function analyzeImport(
 	const path = withoutAlias(specifier, directory);
 	const clause = n.importClause;
 	const typeOnly = clause?.phaseModifier === ts.SyntaxKind.TypeKeyword;
-	if (path.endsWith('.xph')) {
+	const { root = process.cwd() } = ctx.options;
+	// Where the alias says, if the file is missing.
+	const missing = aliasTargets(path, directory)[0];
+	// Also while the package is missing: installing it is what fixes the import.
+	if (clause && (!typeOnly || path.endsWith('.xph')) && isBare(path)) watchPackages(ctx);
+	const packaged =
+		clause && !clause.name
+			? undefined
+			: packageComponent(path, directory, root, missing !== undefined);
+	if (packaged || path.endsWith('.xph')) {
+		if (packaged) watchPackages(ctx);
 		const name = clause?.name?.text;
 		if (!name || clause?.namedBindings)
 			throw new Error('Component imports require a default binding.');
-		// Where the alias says, if the file is missing.
-		ctx.result.imports[name] = aliasTargets(path, directory)[0] ?? path;
-		(ctx.result.importSpans ??= {})[name] = {
-			start: fm.start + n.getStart(sf),
-			end: fm.start + n.end,
-		};
-		const target = ctx.options.components?.[name];
-		const propsType = target ? typeScriptType(target.props) : '{}';
-		const acceptsClass = target?.props.kind === 'object' && target.props.fields.class;
-		const directiveProps = acceptsClass
-			? `(${propsType} | (Omit<${propsType}, 'class'> & { class?: string; 'class:list': unknown })) & { 'class:list'?: unknown }`
-			: propsType;
-		fm.prefix += `declare function ${name}(props: (${directiveProps}) & { slot?: string }): JSX.Element;\n`;
-		// The callback of shared server code gets what its server block returns.
-		if (isShared(path))
-			fm.prefix += `declare function ${sharedCallback(name)}(callback: (server: ${target?.server ? typeScriptType(target.server) : 'any'}) => unknown): unknown;\n`;
+		const file = resolve(directory, missing ?? path);
+		const real = realComponent(file, directory, resolve(root));
+		const component = packaged ?? (real === file ? (missing ?? path) : real);
+		const signature = bindComponent(ctx, fm, n, sf, name, component);
+		fm.prefix += `declare function ${name}${signature}\n`;
+		if (typeOnly && tagMembers(ctx, fm, name).length)
+			throw new Error(
+				`<${name}> cannot be rendered because it was imported using 'import type'. Remove "type".`,
+			);
 	} else if (path.endsWith('.svg')) {
 		const name = clause?.name?.text;
 		if (!name || clause?.namedBindings || typeOnly)
@@ -270,6 +283,8 @@ async function analyzeImport(
 				'CSS imports must use side-effect syntax: import "./styles.css"; Only a CSS module, such as "./styles.module.css", exports its classes.',
 			);
 		fm.cssImports.push({ path });
+	} else if (!typeOnly && clause && analyzeIndex(ctx, fm, n, sf, uses, root)) {
+		return;
 	} else if (!typeOnly && (await analyzeIsland(ctx, fm, n, path, uses))) {
 		// A component used only in a type is checked, but not run.
 		declareTypes(fm, n, sf, (name) => uses.type(name) && !fm.islands.has(name));
@@ -290,6 +305,129 @@ async function analyzeImport(
 		if (names.length || !clause) needsRuntime(`import '${specifier}'`);
 		execute(n.getText(sf), n);
 	}
+}
+
+/** Rebuild the component when packages are installed or updated. */
+function watchPackages(ctx: CompileContext) {
+	const inputs = (ctx.result.inputs ??= []);
+	for (const file of packageInputs(ctx.filename)) if (!inputs.includes(file)) inputs.push(file);
+}
+
+/** Bind a tag to the component in `file`, and return the parameters and result of its function. */
+function bindComponent(
+	ctx: CompileContext,
+	fm: Frontmatter,
+	n: ts.ImportDeclaration,
+	sf: ts.SourceFile,
+	name: string,
+	file: string,
+): string {
+	ctx.result.imports[name] = file;
+	(ctx.result.importSpans ??= {})[name] = {
+		start: fm.start + n.getStart(sf),
+		end: fm.start + n.end,
+	};
+	const target = ctx.options.components?.[name];
+	const propsType = target ? typeScriptType(target.props) : '{}';
+	const acceptsClass = target?.props.kind === 'object' && target.props.fields.class;
+	const directiveProps = acceptsClass
+		? `(${propsType} | (Omit<${propsType}, 'class'> & { class?: string; 'class:list': unknown })) & { 'class:list'?: unknown }`
+		: propsType;
+	// The callback of shared server code gets what its server block returns.
+	if (isShared(file))
+		fm.prefix += `declare function ${sharedCallback(name)}(callback: (server: ${target?.server ? typeScriptType(target.server) : 'any'}) => unknown): unknown;\n`;
+	return `(props: (${directiveProps}) & { slot?: string }): JSX.Element;`;
+}
+
+/** The members that a template renders of an import: `.Item` for `<Menu.Item>`, or none for `<Menu>`. */
+function tagMembers(ctx: CompileContext, fm: Frontmatter, name: string): string[] {
+	const template = ctx.source.slice(fm.start + fm.code.length);
+	const tag = new RegExp(`<${name.replaceAll('$', '\\$')}((?:\\.[\\w$]+)*)(?=[\\s/>])`, 'g');
+	return [...new Set([...template.matchAll(tag)].map(([, members]) => members))];
+}
+
+/**
+ * An import of components from an index file, such as `import { Button } from 'ui'`. What else it
+ * imports stays a value or a type. Returns false when it imports no component.
+ */
+function analyzeIndex(
+	ctx: CompileContext,
+	fm: Frontmatter,
+	n: ts.ImportDeclaration,
+	sf: ts.SourceFile,
+	uses: BindingUses,
+	root: string,
+): boolean {
+	const specifier = (n.moduleSpecifier as ts.StringLiteral).text;
+	const { name: main, namedBindings } = n.importClause!;
+	const named =
+		namedBindings && ts.isNamedImports(namedBindings)
+			? namedBindings.elements.filter((binding) => !binding.isTypeOnly)
+			: [];
+	const bindings = [
+		...(main ? [{ name: main.text, exported: 'default' }] : []),
+		...named.map((binding) => ({
+			name: binding.name.text,
+			exported: (binding.propertyName ?? binding.name).text,
+		})),
+	];
+	const namespace =
+		namedBindings && ts.isNamespaceImport(namedBindings) ? namedBindings.name.text : undefined;
+	// Only capitalized names can be tags, and any with a member: `<ui.Button>`.
+	const isTag = (name: string, member = '') => !!member || /^[A-Z]/.test(name);
+	const names = [...(namespace ? [namespace] : []), ...bindings.map(({ name }) => name)];
+	if (!names.some((name) => isTag(name) || tagMembers(ctx, fm, name).some(Boolean))) return false;
+	const index = resolveModule(specifier, dirname(ctx.filename), root).file;
+	if (!index) return false;
+	const read = new Set<string>();
+	const find = (path: string[]) => exportedComponent(index, path, root, read);
+	const components = new Map<string, string>();
+	for (const { name, exported } of bindings) {
+		// One that no tag uses yet is still no value.
+		for (const member of new Set(['', ...tagMembers(ctx, fm, name)])) {
+			const file = isTag(name, member) && find([exported, ...member.split('.').slice(1)]);
+			if (file) components.set(name + member, file);
+		}
+	}
+	if (namespace)
+		for (const member of tagMembers(ctx, fm, namespace)) {
+			const file = member && find(member.split('.').slice(1));
+			if (file) components.set(namespace + member, file);
+		}
+	if (!components.size) return false;
+	addInputs(ctx, read);
+	if (isDependency(index)) watchPackages(ctx);
+
+	const members: TagMembers = new Map();
+	for (const [name, file] of components)
+		addMember(members, name, bindComponent(ctx, fm, n, sf, name, file));
+	declareMemberTypes(fm, n, sf, members, [
+		...bindings,
+		...(namespace ? [{ name: namespace, exported: undefined }] : []),
+	]);
+	if (namespace && members.has(namespace) && uses.value(namespace))
+		throw new Error('Import components separately from values that the frontmatter uses.');
+
+	// The import's types, and its other values.
+	const types = new Set(
+		namedBindings && ts.isNamedImports(namedBindings)
+			? namedBindings.elements.filter((b) => b.isTypeOnly).map((b) => b.name.text)
+			: [],
+	);
+	declareTypes(fm, n, sf, (name) => types.has(name));
+	const values = bindings.filter(({ name }) => !members.has(name));
+	if (values.length) {
+		const names = new Set(values.map(({ name }) => name));
+		const start = fm.prefix.length;
+		declareTypes(fm, n, sf, (name) => names.has(name), 'import');
+		fm.executable += fm.prefix.slice(start);
+		for (const { name } of values) {
+			fm.constantNames.push(name);
+			fm.valueImports.set(name, specifier);
+		}
+		fm.runtime ??= `import '${specifier}'`;
+	}
+	return true;
 }
 
 /** The type that Vite and Astro give a CSS module. Every target can index it by a prop. */
@@ -416,6 +554,8 @@ function bindingUses(source: string, ast: TemplateRoot, sf: ts.SourceFile): Bind
 	const visit = (node: ts.Node, names: Set<string>) => {
 		if (ts.isImportDeclaration(node)) return;
 		const property = propertyName(node);
+		// Tags are not values, nor are the names of attributes.
+		if (ts.isJsxClosingElement(node)) return;
 		if (ts.isIdentifier(node)) names.add(node.text);
 		const isType =
 			ts.isTypeNode(node) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node);
@@ -426,23 +566,36 @@ function bindingUses(source: string, ast: TemplateRoot, sf: ts.SourceFile): Bind
 	for (const statement of sf.statements) visit(statement, values);
 	const expressions: string[] = [];
 	const collect = (node: TemplateNode) => {
-		if (node.type === 'expression') expressions.push(source.slice(node.start, node.end));
+		// Without the braces of `{…}`.
+		if (node.type === 'expression') expressions.push(source.slice(node.start + 1, node.end - 1));
 		if (isTemplateElement(node))
 			for (const { kind, name, value } of node.attributes)
 				if (kind === 'shorthand') expressions.push(name);
+				else if (kind === 'template-literal') expressions.push('`' + value + '`');
 				else if (kind !== 'quoted' && kind !== 'empty') expressions.push(value);
 		templateChildren(node).forEach(collect);
 	};
 	collect(ast);
 	// Tags are not values.
 	const code = expressions.join('\n').replace(/<\/?[\w$.]+/g, '<');
+	/** The names that expressions use, without those in their strings and text. */
+	let used: Set<string> | undefined;
+	const usedNames = () => {
+		const names = new Set<string>();
+		for (const text of expressions) visit(ts.parse('/expression.tsx', `(${text}\n)`), names);
+		return names;
+	};
 	return {
 		value(name) {
 			if (values.has(name)) return true;
 			const text = name.replaceAll('$', '\\$');
 			// Nor are the names in `a.name` and `{ name: 1 }`.
 			const key = `(?<=[{,]\\s*)${text}\\s*:`;
-			return new RegExp(`(?<![\\w$]|(?<!\\.\\.)\\.)(?!${key})${text}(?![\\w$])`).test(code);
+			// Most names are not there at all, which needs no parser to tell.
+			return (
+				new RegExp(`(?<![\\w$]|(?<!\\.\\.)\\.)(?!${key})${text}(?![\\w$])`).test(code) &&
+				(used ??= usedNames()).has(name)
+			);
 		},
 		type: (name) => types.has(name),
 	};
@@ -450,6 +603,8 @@ function bindingUses(source: string, ast: TemplateRoot, sf: ts.SourceFile): Bind
 
 /** The identifier in a node that names a property, and so refers to no binding. */
 function propertyName(node: ts.Node): ts.Node | undefined {
+	if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) return node.tagName;
+	if (ts.isJsxAttribute(node)) return node.name;
 	if (ts.isQualifiedName(node)) return node.right;
 	if (ts.isBindingElement(node))
 		return node.propertyName && ts.isIdentifier(node.propertyName) ? node.propertyName : undefined;
@@ -463,12 +618,13 @@ function propertyName(node: ts.Node): ts.Node | undefined {
 		return ts.isIdentifier(node.name) ? node.name : undefined;
 }
 
-/** Declare the bindings of an import that `wanted` picks, for use in types only. */
+/** Declare the bindings of an import that `wanted` picks, by default for use in types only. */
 function declareTypes(
 	fm: Frontmatter,
 	n: ts.ImportDeclaration,
 	sf: ts.SourceFile,
 	wanted: (name: string) => boolean,
+	keyword: 'import type' | 'import' = 'import type',
 ) {
 	const { name, namedBindings } = n.importClause ?? {};
 	const copy = (from: ts.Node, to: ts.Node = from) => {
@@ -483,7 +639,7 @@ function declareTypes(
 		});
 	};
 	const statement = (bindings: () => void) => {
-		fm.prefix += 'import type ';
+		fm.prefix += keyword + ' ';
 		bindings();
 		fm.prefix += ' from ';
 		copy(n.moduleSpecifier);
@@ -539,18 +695,15 @@ async function analyzeIsland(
 			exported: (binding.propertyName ?? binding.name).text,
 		})),
 	];
-	const template = ctx.source.slice(fm.start + fm.code.length);
-	// `<Menu>`, or `<Menu.Item>` for a member of what is imported.
-	const tags = bindings.flatMap(({ name, exported }) => {
-		const tag = new RegExp(`<${name.replaceAll('$', '\\$')}((?:\\.[\\w$]+)*)(?=[\\s/>])`, 'g');
-		return [...new Set([...template.matchAll(tag)].map(([, members]) => members))]
+	const tags = bindings.flatMap(({ name, exported }) =>
+		tagMembers(ctx, fm, name)
 			.filter((members) => members || exported)
 			.map((members) => ({
 				binding: name,
 				name: name + members,
 				exported: ((exported ?? '') + members).replace(/^\./, ''),
-			}));
-	});
+			})),
+	);
 	const values = bindings.filter(
 		({ name }) => !tags.some((tag) => tag.binding === name) && uses.value(name),
 	);
@@ -562,7 +715,7 @@ async function analyzeIsland(
 		throw new Error('Import islands separately from values that the frontmatter uses.');
 	const renderer = rendererFor(path, ctx.filename, renderers, resolve(root));
 	if (!fm.islands.size) fm.prefix += ISLAND_PROPS;
-	const members: IslandMembers = new Map();
+	const members: TagMembers = new Map();
 	for (const { name, exported } of tags) {
 		const props = renderer.typed
 			? `__XphComponentProps<typeof import(${JSON.stringify(path)}).${exported}>`
@@ -578,21 +731,31 @@ async function analyzeIsland(
 		});
 		// Lowering reports other attributes, with a hint.
 		const signature = `(props: __XphIslandProps<${renderer.typed ? `__XphSlottedProps<${props}>` : props}> & { [name: string]: unknown }): JSX.Element;`;
-		const [first, ...rest] = name.split('.');
-		if (!members.has(first)) members.set(first, { members: new Map() });
-		let member = members.get(first)!;
-		for (const part of rest) {
-			if (!member.members.has(part)) member.members.set(part, { members: new Map() });
-			member = member.members.get(part)!;
-		}
-		member.signature = signature;
+		addMember(members, name, signature);
 	}
 	for (const [name, member] of members) fm.prefix += `declare ${declareMember(name, member)}\n`;
 	return true;
 }
 
 /** The components that a template uses of an import, by name: `Menu`, and in it `Item`. */
-type IslandMembers = Map<string, { signature?: string; members: IslandMembers }>;
+type TagMembers = Map<string, TagMember>;
+interface TagMember {
+	signature?: string;
+	members: TagMembers;
+	/** What it stands for, if it is no component but a type that the frontmatter uses. */
+	alias?: string;
+}
+
+function addMember(members: TagMembers, name: string, signature: string) {
+	const [first, ...rest] = name.split('.');
+	if (!members.has(first)) members.set(first, { members: new Map() });
+	let member = members.get(first)!;
+	for (const part of rest) {
+		if (!member.members.has(part)) member.members.set(part, { members: new Map() });
+		member = member.members.get(part)!;
+	}
+	member.signature = signature;
+}
 
 /**
  * A component and its members as a function and a namespace of one name, which TypeScript merges.
@@ -600,10 +763,11 @@ type IslandMembers = Map<string, { signature?: string; members: IslandMembers }>
  */
 function declareMember(
 	name: string,
-	{ signature, members }: { signature?: string; members: IslandMembers },
+	{ signature, members }: TagMember,
 	modifier = 'declare ',
 ): string {
 	const inner = [...members].map(([member, of], i) => {
+		if (of.alias) return `export import ${member} = ${of.alias};`;
 		const local = `__xph_member_${i}`;
 		return `${declareMember(local, of, '')} export { ${local} as ${member} };`;
 	});
@@ -611,6 +775,78 @@ function declareMember(
 		...(signature ? [`function ${name}${signature}`] : []),
 		...(inner.length ? [`namespace ${name} { ${inner.join(' ')} }`] : []),
 	].join(` ${modifier}`);
+}
+
+/**
+ * Declare the components of an index file, with the types that the frontmatter uses of the same
+ * namespaces: `UI.Size` beside `<UI.Button>`.
+ */
+function declareMemberTypes(
+	fm: Frontmatter,
+	n: ts.ImportDeclaration,
+	sf: ts.SourceFile,
+	members: TagMembers,
+	bindings: { name: string; exported?: string }[],
+) {
+	const module = `__xph_module_${n.getStart(sf)}`;
+	const aliases: { alias: string; name: ts.Identifier }[] = [];
+	for (const names of typePaths(sf)) {
+		const path = names.map(({ text }) => text);
+		const binding = bindings.find(({ name }) => name === path[0]);
+		let member = binding && members.get(path[0]);
+		for (let i = 1; member && i < path.length; i++) {
+			const known: TagMember | undefined = member.members.get(path[i]);
+			if (!known) {
+				const from = binding!.exported ? [module, binding!.exported] : [module];
+				const alias = [...from, ...path.slice(1, i + 1)].join('.');
+				member.members.set(path[i], { members: new Map(), alias });
+				aliases.push({ alias, name: names[i] });
+			}
+			member = known?.alias ? undefined : known;
+		}
+	}
+	if (aliases.length) fm.prefix += `import * as ${module} from ${n.moduleSpecifier.getText(sf)};\n`;
+	const start = fm.prefix.length;
+	for (const [name, member] of members) fm.prefix += `declare ${declareMember(name, member)}\n`;
+	// A type that the index file does not export is an error where the frontmatter uses it.
+	const mappings = aliases.map(({ alias, name }) => {
+		const generatedEnd = fm.prefix.indexOf(` = ${alias};`, start) + 3 + alias.length;
+		return {
+			generatedStart: generatedEnd - name.text.length,
+			generatedEnd,
+			sourceStart: fm.start + name.getStart(sf),
+			sourceEnd: fm.start + name.end,
+		};
+	});
+	fm.prefixMappings.push(...mappings.sort((a, b) => a.generatedStart - b.generatedStart));
+}
+
+/** The types of namespaces that a file uses, such as `UI` and `Size` for `UI.Size`. */
+function typePaths(sf: ts.SourceFile): ts.Identifier[][] {
+	const found: ts.Identifier[][] = [];
+	const pathOf = (node: ts.Node): ts.Identifier[] | undefined => {
+		if (ts.isIdentifier(node)) return [node];
+		const [left, right] = ts.isQualifiedName(node)
+			? [node.left, node.right]
+			: ts.isPropertyAccessExpression(node)
+				? [node.expression, node.name]
+				: [];
+		const path = left && pathOf(left);
+		return path && right && ts.isIdentifier(right) ? [...path, right] : undefined;
+	};
+	const visit = (node: ts.Node) => {
+		// `extends UI.Props` has an expression.
+		const name = ts.isExpressionWithTypeArguments(node)
+			? node.expression
+			: ts.isQualifiedName(node)
+				? node
+				: undefined;
+		const path = name && pathOf(name);
+		if (path && path.length > 1) found.push(path);
+		if (name !== node) ts.forEachChild(node, visit);
+	};
+	for (const statement of sf.statements) visit(statement);
+	return found;
 }
 
 async function readSvg(file: string): Promise<SvgImport> {

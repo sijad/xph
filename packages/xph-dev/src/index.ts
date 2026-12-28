@@ -1,6 +1,6 @@
 import { lstat, readdir, stat } from 'node:fs/promises';
 import { createServer, type ServerResponse } from 'node:http';
-import { join, relative, resolve, sep } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { watch } from 'chokidar';
 import { client } from './client.js';
 import { createLogger, type Logger } from './logger.js';
@@ -65,6 +65,9 @@ export interface DevServer {
 }
 
 const excluded = /(?:^|[/\\])(?:node_modules|\.git|\.xph)(?:[/\\]|$)/;
+// Components in packages, and what package managers write on every install.
+const packaged =
+	/[/\\]node_modules[/\\](?:.*\.xph|\.(?:package-lock\.json|modules\.yaml|yarn-state\.yml|yarn-integrity)|\.pnpm[/\\]lock\.yaml)$/;
 // Editors write backups, swap files and Vim's 4913 write probe next to the file being saved.
 const scratch = /(?:~|\.sw[nop]|[/\\]4913|[/\\]\.#[^/\\]*)$/;
 
@@ -144,12 +147,24 @@ export async function dev(options: DevOptions): Promise<DevServer> {
 	let closed = false;
 	const watched = (options.paths ?? [root]).map((path) => resolve(root, path));
 	const inputs = new Set<string>();
+	/** Files of packages that a build read. */
+	const named = new Set<string>();
+	/** The directories of those files, which the watcher has to see to find files created later. */
+	const leading = new Set<string>();
 	/** Watch the files a build reported; a successful build also drops the ones it no longer read. */
 	function track(files: Set<string>, complete: boolean) {
 		if (closed) return;
+		for (const file of files) {
+			if (!packaged.test(file) || named.has(file)) continue;
+			named.add(file);
+			for (let at = dirname(file); excluded.test(at) && !leading.has(at); at = dirname(at))
+				leading.add(at);
+		}
 		const wanted = new Set(
 			[...files].filter(
-				(file) => !ignored(file) && !watched.some((directory) => inside(directory, file)),
+				(file) =>
+					!ignored(file) &&
+					(named.has(file) || !watched.some((directory) => inside(directory, file))),
 			),
 		);
 		const added = [...wanted].filter((file) => !inputs.has(file));
@@ -238,12 +253,17 @@ export async function dev(options: DevOptions): Promise<DevServer> {
 	const changed = new Set<string>();
 	const ignored = (path: string) => {
 		const file = resolve(path);
-		return excluded.test(file) || scratch.test(file) || options.ignore?.(file) === true;
+		// Files of packages are watched only when the build names them.
+		return (
+			(excluded.test(file) && !named.has(file)) ||
+			scratch.test(file) ||
+			options.ignore?.(file) === true
+		);
 	};
 	const watcher = watch(watched, {
 		ignoreInitial: true,
 		followSymlinks: false,
-		ignored,
+		ignored: (path) => ignored(path) && !leading.has(resolve(path)),
 	});
 	/** Files the watcher reported before `sweep`. */
 	let reported: Set<string> | undefined = new Set();

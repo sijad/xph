@@ -1,5 +1,6 @@
 import { dirname, resolve } from 'node:path';
 import { pathOptions } from './aliases.js';
+import { isDependency } from './context.js';
 import * as ts from './ts.js';
 
 /** Compiler options of every template expression program. */
@@ -17,10 +18,14 @@ export const expressionOptions: ts.CompilerOptions = {
 	lib: ['lib.es2022.d.ts'],
 };
 
-/** The options for expressions of a component in `directory`: with the aliases of its project. */
+/**
+ * The options for expressions of a component in `directory`: with the aliases of its project. In a
+ * package, TypeScript only reads JavaScript, such as a helper of the component, up to a depth.
+ */
 export const expressionOptionsIn = (directory: string): ts.CompilerOptions => ({
 	...expressionOptions,
 	...pathOptions(directory),
+	...(isDependency(directory) ? { maxNodeModuleJsDepth: 10 } : {}),
 });
 
 /**

@@ -27,6 +27,7 @@ import {
 	type TextEdit,
 } from './edits.js';
 import { GeneratedClient } from './generated.js';
+import type { GeneratedComponent } from './project.js';
 import type { Virtual, VirtualDocument } from './proxy.js';
 import type { CheckedComponent } from './server-language.js';
 
@@ -49,11 +50,11 @@ export class GoClient extends GeneratedClient {
 	protected codeOf(result: CompileResult) {
 		return result.go?.code;
 	}
-	protected linkFiles(components: { id: string; result: CompileResult }[]) {
-		const srcDir = resolve(this.root, this.project.srcDir ?? 'src');
+	protected linkFiles(components: GeneratedComponent[]) {
+		const sources = new Map(components.map(({ id, file }) => [id, file]));
 		return linkGo(components, {
 			package: goPackageName(this.outDir),
-			source: (id) => pathFrom(this.outDir, join(srcDir, id + '.xph')),
+			source: (id) => pathFrom(this.outDir, sources.get(id)!),
 		});
 	}
 

@@ -24,6 +24,8 @@ export type Manifest = Record<
 		shared?: true;
 		assets: { type: string; url: string; leading?: true }[];
 		dependencies: string[];
+		/** In PHP debug builds, the file of a package's component, relative to outDir. */
+		source?: string;
 	}
 >;
 

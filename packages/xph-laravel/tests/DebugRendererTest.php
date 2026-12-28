@@ -127,6 +127,24 @@ class DebugRendererTest extends TestCase {
     $this->assertStringContainsString("throw 'failure';", $frame->snippet());
   }
 
+  public function test_debug_page_shows_the_source_of_package_components(): void {
+    $this->installRenderer();
+    // Workspaces install packages above the application.
+    $package = $this->directory . '-package';
+    mkdir($package);
+    rename($this->directory . '/resources/Broken.xph', $package . '/Broken.xph');
+    $path = $this->directory . '/build/manifest.php';
+    $manifest = require $path;
+    $manifest['components']['resources/Broken']['source'] = '../../' . basename($package) . '/Broken.xph';
+    file_put_contents($path, '<?php return ' . var_export($manifest, true) . ';');
+    try {
+      $html = $this->app->make(LaravelRenderer::class)->render(Request::create('/broken'), $this->failure());
+      $this->assertTrue($this->showsSource($html));
+    } finally {
+      (new Filesystem)->deleteDirectory($package);
+    }
+  }
+
   public function test_production_response_does_not_expose_component_source(): void {
     $this->installRenderer();
     $error = $this->failure();

@@ -21,6 +21,13 @@ export const projectRoot = (config: Partial<Config>, rootUri?: string) =>
 export const componentId = (config: Partial<Config>, root: string, file: string) =>
 	idFromPath(resolve(root, config.srcDir ?? 'src'), file);
 
+/** A compiled component, and the file it is in: a package's is not where its id says. */
+export interface GeneratedComponent {
+	id: string;
+	file: string;
+	result: CompileResult;
+}
+
 /**
  * The generated files of a project as a build would write them now, with the components open in
  * the editor as they are there. Languages that check a component together with its package or
@@ -29,16 +36,16 @@ export const componentId = (config: Partial<Config>, root: string, file: string)
 export class GeneratedProject {
 	private builder?: ReturnType<typeof createBuilder>;
 	/** The components on disk, by id. */
-	private saved?: Promise<Map<string, CompileResult>>;
+	private saved?: Promise<Map<string, GeneratedComponent>>;
 	/** The last version of each open component that compiled to code, by id. */
-	private open = new Map<string, CompileResult>();
+	private open = new Map<string, GeneratedComponent>();
 
 	constructor(
 		private config: Config,
 		private root: string,
 		/** The code of a component; undefined when it has errors that leave none. */
 		private code: (result: CompileResult) => string | undefined,
-		private linkFiles: (components: { id: string; result: CompileResult }[]) => Map<string, string>,
+		private linkFiles: (components: GeneratedComponent[]) => Map<string, string>,
 	) {}
 
 	id(uri: string) {
@@ -47,14 +54,14 @@ export class GeneratedProject {
 
 	/** The project's generated files; undefined when it cannot be compiled. */
 	async link(uri: string, result: CompileResult): Promise<Map<string, string> | undefined> {
-		if (this.code(result)) this.open.set(this.id(uri), result);
+		const id = this.id(uri);
+		if (this.code(result)) this.open.set(id, { id, file: fileURLToPath(uri), result });
 		this.saved ??= this.compile();
 		try {
 			const components = new Map([...(await this.saved), ...this.open]);
 			return this.linkFiles(
-				[...components]
-					.filter(([, component]) => this.code(component))
-					.map(([id, component]) => ({ id, result: component }))
+				[...components.values()]
+					.filter((component) => this.code(component.result))
 					.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
 			);
 		} catch {
@@ -76,7 +83,10 @@ export class GeneratedProject {
 
 	private byId(components: Map<string, CompileResult>) {
 		return new Map(
-			[...components].map(([file, result]) => [componentId(this.config, this.root, file), result]),
+			[...components].map(([file, result]) => {
+				const id = componentId(this.config, this.root, file);
+				return [id, { id, file, result }];
+			}),
 		);
 	}
 

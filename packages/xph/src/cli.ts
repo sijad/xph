@@ -5,7 +5,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { build, createBuilder, outDirOf, updateOf, type BuildResult } from './build.js';
+import { build, createBuilder, inputsOf, outDirOf, updateOf, type BuildResult } from './build.js';
 import { check } from './check.js';
 import { configPath, configReloader } from './cli-config.js';
 import { loadConfig } from './config.js';
@@ -355,6 +355,9 @@ async function develop(config: Config, path: string, load: () => Promise<Config>
 				sourceOnly,
 				changed,
 				...(cargo ? { write: false, dev: true } : { client }),
+			}).catch((error) => {
+				watch(inputsOf(error));
+				throw error;
 			});
 			watch(result.inputs);
 			const errors = reportInProject(result.diagnostics, root, (message) => logger.warn(message));

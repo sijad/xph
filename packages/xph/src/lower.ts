@@ -99,7 +99,7 @@ const WHITESPACE_SENSITIVE = ['pre', 'textarea', 'script', 'style', 'listing', '
 /** The callbacks of shared server code in the markup of an expression. */
 function nestedCallbacks(text: string, isShared: (name: string) => boolean) {
 	const wraps: NonNullable<ExpressionInput['wraps']> = [];
-	if (![...text.matchAll(/<([A-Za-z_$][\w$]*)/g)].some(([, name]) => isShared(name))) return wraps;
+	if (![...text.matchAll(/<([A-Za-z_$][\w$.]*)/g)].some(([, name]) => isShared(name))) return wraps;
 	const file = ts.parse('/expression.tsx', `(${text})`);
 	const visit = (n: ts.Node) => {
 		if (ts.isJsxElement(n) && isShared(n.openingElement.tagName.getText(file)))

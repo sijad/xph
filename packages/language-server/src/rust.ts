@@ -16,6 +16,7 @@ import {
 } from 'xph';
 import { applyEdits, indentationUnit, insertImports, type Range, type TextEdit } from './edits.js';
 import { GeneratedClient } from './generated.js';
+import type { GeneratedComponent } from './project.js';
 import type { ProxyClient, Virtual, VirtualDocument } from './proxy.js';
 
 /** How long to wait for rust-analyzer to load the crate before the first request. */
@@ -46,7 +47,7 @@ export class RustClient extends GeneratedClient {
 	protected codeOf(result: CompileResult) {
 		return result.rust?.code;
 	}
-	protected linkFiles(components: { id: string; result: CompileResult }[]) {
+	protected linkFiles(components: GeneratedComponent[]) {
 		return linkRust(components, { serde: this.project.rust?.serde });
 	}
 

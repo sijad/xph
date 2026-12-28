@@ -1,4 +1,4 @@
-import { dirname } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import * as ts from '../ts.js';
 import type { CompileContext } from '../context.js';
 import type { MarkupHelper } from '../lower.js';
@@ -16,6 +16,8 @@ import { jsLiteral, type JsExpressions } from './expressions.js';
 import { attributeProps, type JsLowering } from './lower.js';
 import { splitImports } from './server-block.js';
 import { moduleAlias } from '../aliases.js';
+import { ownDependency } from '../packages.js';
+import { importPath } from '../paths.js';
 
 type Element = Extract<IR, { kind: 'element' }>;
 type Range = { start?: number; end?: number };
@@ -95,8 +97,13 @@ function emitServer(ctx: CompileContext, block: ServerBlock): { code: string; ma
 	const { source } = ctx;
 	const directory = dirname(ctx.filename);
 	const { imports, body } = splitImports(block.code, (specifier) => {
-		const path = /^\.\.?(?:\/|$)/.test(specifier) ? specifier : moduleAlias(specifier, directory);
-		return path === undefined ? specifier : RELATIVE + path;
+		if (/^\.\.?(?:\/|$)/.test(specifier)) return RELATIVE + specifier;
+		const path = moduleAlias(specifier, directory);
+		if (path !== undefined) return RELATIVE + path;
+		// The module is not in the component's package, where the runtime would look for its dependencies.
+		const { root = process.cwd(), conditions } = ctx.options;
+		const file = ownDependency(specifier, directory, root, conditions);
+		return file ? RELATIVE + importPath(resolve(directory), file) : specifier;
 	});
 	const at = position(source, block.contentStart);
 	const start = `async function ${SERVER_FUNCTION}(props) {`;

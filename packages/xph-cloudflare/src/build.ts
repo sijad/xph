@@ -32,6 +32,9 @@ const backends = new Map<string, Backend>([
 	['rust', rust],
 ]);
 
+/** The export conditions of packages in Workers, as in Cloudflare's Vite plugin, and so in Astro. */
+const CONDITIONS = ['workerd', 'worker', 'module', 'browser'];
+
 /** Where the static files go: Workers Static Assets serves this directory. */
 export const CLIENT_DIR = 'dist/client';
 
@@ -140,7 +143,10 @@ export async function build(config: Config, options: Options = {}): Promise<Resu
 		);
 
 	const write = options.write !== false;
-	const result: Result = { ...(await buildXph(config, { write })), routes: [] };
+	const result: Result = {
+		...(await buildXph(config, { write, conditions: CONDITIONS })),
+		routes: [],
+	};
 	let routes: Route[];
 	try {
 		routes = await scanRoutes(pagesDir, srcDir, backend.endpoints);

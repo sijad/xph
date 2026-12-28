@@ -36,17 +36,28 @@ const RESERVED = new Set(
 	),
 );
 
+/** Whether a component is a package's, by its id. */
+const isPackages = (id: string) => id.startsWith('npm/');
+
 /**
- * Go names of components: their file name, or their whole path when two share a file name. Adds
- * them to `used`, with those of the types they declare.
+ * Go names of components: their file name, or their whole path when two share a file name. Those
+ * of packages do not change the names of the project's own, which its code uses. Adds them to
+ * `used`, with those of the types they declare.
  */
 function nameComponents(ids: string[], used: Set<string>): Map<string, string> {
-	const counts = new Map<string, number>();
-	for (const id of ids) counts.set(componentName(id), (counts.get(componentName(id)) ?? 0) + 1);
+	const own = ids.filter((id) => !isPackages(id)).sort();
+	const packages = ids.filter(isPackages).sort();
+	const count = (ids: string[]) => {
+		const counts = new Map<string, number>();
+		for (const id of ids) counts.set(componentName(id), (counts.get(componentName(id)) ?? 0) + 1);
+		return counts;
+	};
+	const [ownCounts, allCounts] = [count(own), count(ids)];
 	const names = new Map<string, string>();
-	for (const id of [...ids].sort()) {
+	for (const id of [...own, ...packages]) {
 		let base = componentName(id);
-		if (counts.get(base)! > 1) base = exported(id.replace(/\//g, ' '));
+		if ((isPackages(id) ? allCounts : ownCounts).get(base)! > 1)
+			base = exported(id.replace(/\//g, ' '));
 		if (RESERVED.has(base)) base += 'Component';
 		// A component also declares `<Name>Props` and `<Name>Server`.
 		const free = (name: string) =>

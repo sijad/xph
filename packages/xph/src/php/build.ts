@@ -1,10 +1,10 @@
 import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { phpLiteral } from '../contracts.js';
 import { phpManifest, packManifest } from '../output.js';
-import { assetBaseOf } from '../paths.js';
+import { assetBaseOf, pathFrom, projectPaths } from '../paths.js';
 import type { Manifest, WriteInput } from '../target.js';
 
 /**
@@ -20,6 +20,12 @@ export async function writePHP({
 	dev,
 }: WriteInput): Promise<Manifest> {
 	const manifest = phpManifest({ components, id }, assetBaseOf(config));
+	// Error pages find the others by their ids.
+	const { srcDir } = projectPaths(config);
+	if (config.debug)
+		for (const file of components.keys())
+			if (resolve(srcDir, id(file) + '.xph') !== file)
+				manifest[id(file)].source = pathFrom(outDir, file);
 	const stage = outDir + '.xph-' + randomUUID();
 	await mkdir(join(stage, 'components'), { recursive: true });
 	await mkdir(join(stage, 'assets'), { recursive: true });

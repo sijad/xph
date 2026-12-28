@@ -31,6 +31,8 @@ import {
 	position,
 	offsetAt as sourceOffset,
 	extractServerScript,
+	forgetPackages,
+	resolveModule,
 	findFrontmatter,
 	componentImports,
 	bindingOf,
@@ -318,6 +320,8 @@ export class LanguageServer {
 		const root = projectRoot(this.config, this.rootUri);
 		const { renderers } = this.config;
 		const id = (file: string) => componentId(this.config, root, file);
+		// Packages may have been installed since.
+		forgetPackages();
 		const first = await compile(source, {
 			filename,
 			contractsOnly: true,
@@ -984,13 +988,13 @@ export class LanguageServer {
 		const findTag = (
 			nodes: IR[],
 			parentNamespace = 'html',
-		): Extract<IR, { kind: 'element' }> | undefined => {
+		): Extract<IR, { kind: 'element' | 'shared' }> | undefined => {
 			for (const node of nodes) {
 				const currentNamespace =
 					node.kind === 'element' && (node.name === 'svg' || node.name === 'math')
 						? node.name
 						: parentNamespace;
-				if (node.kind === 'element') {
+				if (node.kind === 'element' || node.kind === 'shared') {
 					const opening = node.start + 1;
 					// An island is an `<xph-island>`, which the source calls by the component's name.
 					const name =
@@ -1022,24 +1026,39 @@ export class LanguageServer {
 		const tag = findTag(result.ir);
 		if (island) return this.islandLocations(query, island);
 		if (tag?.component) return this.componentLocation(query, tag.name);
-		if (tag && !tag.tag && !tag.fragment) return nativeTagDefinition(tag.name, namespace);
+		if (tag?.kind === 'element' && !tag.tag && !tag.fragment)
+			return nativeTagDefinition(tag.name, namespace);
 		const front = findFrontmatter(doc.text);
 		if (front) {
 			const { start } = front;
 			const file = ts.parse('/frontmatter.ts', front.code);
 			for (const statement of file.statements) {
 				if (!ts.isImportDeclaration(statement)) continue;
-				const name = statement.importClause?.name;
-				if (
-					name &&
-					result.imports[name.text] &&
-					(contains(start + name.getStart(file), start + name.end) ||
-						contains(
-							start + statement.moduleSpecifier.getStart(file),
-							start + statement.moduleSpecifier.end,
-						))
-				)
+				const { name, namedBindings } = statement.importClause ?? {};
+				const at = (node: ts.Node) => contains(start + node.getStart(file), start + node.end);
+				const inPath = at(statement.moduleSpecifier);
+				if (name && result.imports[name.text] && (at(name) || inPath))
 					return this.componentLocation(query, name.text);
+				if (!namedBindings) continue;
+				const names = ts.isNamespaceImport(namedBindings) ? [] : [...namedBindings.elements];
+				const named = names.find((binding) => result.imports[binding.name.text] && at(binding));
+				if (named) return this.componentLocation(query, named.name.text);
+				// The index file of components.
+				const local = ts.isNamespaceImport(namedBindings)
+					? [namedBindings.name.text]
+					: names.map((binding) => binding.name.text);
+				if (
+					(inPath || (ts.isNamespaceImport(namedBindings) && at(namedBindings))) &&
+					Object.keys(result.imports).some((tag) => local.includes(tag.split('.')[0]))
+				) {
+					const { file: index } = resolveModule(
+						(statement.moduleSpecifier as ts.StringLiteral).text,
+						dirname(fileURLToPath(uri)),
+						projectRoot(this.config, this.rootUri),
+					);
+					const top = { line: 0, character: 0 };
+					if (index) return [{ uri: pathToFileURL(index).href, range: { start: top, end: top } }];
+				}
 			}
 		}
 		// Imports that the virtual file has, such as those of helpers and types, are TypeScript's.

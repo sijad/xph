@@ -327,7 +327,9 @@ export function checkServerBlocks(
 		if (run) for (const path of importedBy(program, members)) run.add(resolve(path));
 		for (const { index, module, block } of members) {
 			const { syntax, types } = program.diagnostics(module.file, blocks);
-			for (const d of syntax.length ? syntax : types)
+			// As in Astro, type errors of packages are not the project's, whose options may be stricter.
+			const reported = syntax.length ? syntax : inPackage(module.file) ? [] : types;
+			for (const d of reported)
 				if (isReported(d, options)) diagnostics[index].push(mapDiagnostic(d, module, block));
 		}
 	}

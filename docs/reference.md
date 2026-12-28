@@ -420,6 +420,26 @@ import Card from './Card.xph';
 <Card title="Hello" />
 ```
 
+### Components from packages
+
+Import components of npm packages by path, or by name from an index file, which can also be your
+own. It exports them with `export { default as Button } from './Button.xph';`. Packages publish
+their `.xph` files without a build.
+
+```astro
+---
+import Card from 'ui/Card.xph';
+import { Button } from 'ui';
+import * as UI from 'ui';
+---
+
+<Card title="Hello" />
+<Button />
+<UI.Button />
+```
+
+If TypeScript rejects the imports in an index file, add `"xph/client"` to `types` in `tsconfig.json`.
+
 ### Recursive components
 
 Use `<xph.self>` to render the current component without an import. Add a

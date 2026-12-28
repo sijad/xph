@@ -30,7 +30,7 @@ local function config_saved(path, name, treesitter)
   for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_loaded(bufnr)
       and vim.bo[bufnr].filetype == 'xph'
-      and vim.fs.root(bufnr, 'xph.config.ts') == root
+      and (vim.fs.root(bufnr, 'xph.config.ts') or vim.b[bufnr].xph_root) == root
       and vim.b[bufnr].xph_target ~= current then
       vim.b[bufnr].xph_target = current
       if treesitter then
@@ -38,6 +38,40 @@ local function config_saved(path, name, treesitter)
         require('xph.treesitter').start(bufnr)
       end
     end
+  end
+end
+
+---Whether files in a directory can import those of a file's package: one in a node_modules above
+---the directory, or one that such a node_modules links to, as in a workspace.
+---@param directory string
+---@param file string
+---@return boolean
+local function has_package(directory, file)
+  -- The outermost one: packages can have a node_modules of their own.
+  local installed = vim.fs.normalize(file):match('^(.-)/node_modules/')
+  installed = installed and vim.uv.fs_realpath(installed)
+  local from = vim.uv.fs_realpath(directory)
+  if installed and from and vim.fs.relpath(installed, from) then
+    return true
+  end
+  local package = vim.fs.root(file, 'package.json')
+  local ok, manifest = pcall(function()
+    return vim.json.decode(table.concat(vim.fn.readfile(package .. '/package.json'), '\n'))
+  end)
+  local name = ok and type(manifest) == 'table' and manifest.name
+  if type(name) ~= 'string' or name == '' then
+    return false
+  end
+  local real = vim.uv.fs_realpath(package)
+  while true do
+    if vim.uv.fs_realpath(directory .. '/node_modules/' .. name) == real then
+      return true
+    end
+    local parent = vim.fs.dirname(directory)
+    if parent == directory then
+      return false
+    end
+    directory = parent
   end
 end
 
@@ -55,11 +89,33 @@ function M.setup(opts)
   lsp_opts.rust = nil
   lsp_opts.go = nil
   local group = vim.api.nvim_create_augroup('xph_lsp', { clear = true })
+  ---The project of the component that was open last, and the component's directory.
+  local last_root, last_directory
+  ---The directory of a component's config. One of a package has none, and is the project's that uses it.
+  local function project(bufnr)
+    local own = vim.fs.root(bufnr, 'xph.config.ts')
+    if own then
+      return own
+    end
+    local file = vim.api.nvim_buf_get_name(bufnr)
+    if last_root and (has_package(last_root, file) or has_package(last_directory, file)) then
+      return last_root
+    end
+    local cwd_root = vim.fs.root(vim.fn.getcwd(), 'xph.config.ts')
+    return cwd_root and has_package(cwd_root, file) and cwd_root or nil
+  end
+  local function entered(bufnr)
+    if vim.b[bufnr].xph_root then
+      last_root = vim.b[bufnr].xph_root
+      last_directory = vim.fs.dirname(vim.api.nvim_buf_get_name(bufnr))
+    end
+  end
   local function attach(bufnr)
     if vim.bo[bufnr].filetype ~= 'xph' or vim.api.nvim_buf_get_name(bufnr) == '' then
       return
     end
-    local config_root = vim.fs.root(bufnr, 'xph.config.ts')
+    local config_root = project(bufnr)
+    vim.b[bufnr].xph_root = config_root
     local root = config_root
       or vim.fs.root(bufnr, { 'package.json', '.git' })
       or vim.fs.dirname(vim.api.nvim_buf_get_name(bufnr))
@@ -94,6 +150,12 @@ function M.setup(opts)
       attach(event.buf)
     end,
   })
+  vim.api.nvim_create_autocmd('BufEnter', {
+    group = group,
+    callback = function(event)
+      entered(event.buf)
+    end,
+  })
   vim.api.nvim_create_autocmd('BufWritePost', {
     group = group,
     pattern = 'xph.config.ts',
@@ -107,6 +169,7 @@ function M.setup(opts)
       attach(bufnr)
     end
   end
+  entered(vim.api.nvim_get_current_buf())
 end
 
 return M

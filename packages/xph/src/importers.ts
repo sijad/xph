@@ -11,6 +11,27 @@ const IMPORT = /\b(?:from|import|require)\s*\(?\s*(?:'([^'\n]+)'|"([^"\n]+)")/g;
 const moduleName = (path: string) => path.replace(SCRIPT, '').replace(/[/\\]index$/, '');
 
 /**
+ * Visit the project's scripts, without tests, dependencies and what `ignore` picks. Directories and
+ * files that cannot be read, such as a database's, are skipped.
+ */
+export async function eachScript(
+	directory: string,
+	ignore: (path: string) => boolean,
+	visit: (file: string, code: string) => void,
+): Promise<void> {
+	await Promise.all(
+		(await readdir(directory, { withFileTypes: true }).catch(() => [])).map(async (entry) => {
+			const file = join(directory, entry.name);
+			if (entry.name === 'node_modules' || entry.name.startsWith('.') || ignore(file)) return;
+			if (entry.isDirectory()) return eachScript(file, ignore, visit);
+			if (!entry.isFile() || !SCRIPT.test(file) || TEST.test(file)) return;
+			const code = await readFile(file, 'utf8').catch(() => undefined);
+			if (code !== undefined) visit(file, code);
+		}),
+	);
+}
+
+/**
  * Those of `files` that the project's scripts outside `bundle` import, directly or through files
  * of the bundle: an app's server, for one, which xph knows nothing else about.
  */
@@ -23,26 +44,16 @@ export async function importedElsewhere(
 	if (!files.length) return [];
 	/** What each script imports: paths, and the last part of what may be an alias. */
 	const scripts = new Map<string, { paths: Set<string>; aliases: Set<string> }>();
-	const read = async (directory: string): Promise<void> => {
-		await Promise.all(
-			(await readdir(directory, { withFileTypes: true })).map(async (entry) => {
-				const file = join(directory, entry.name);
-				if (entry.name === 'node_modules' || entry.name.startsWith('.') || ignore(file)) return;
-				if (entry.isDirectory()) return read(file);
-				if (!entry.isFile() || !SCRIPT.test(file) || TEST.test(file)) return;
-				const paths = new Set<string>();
-				const aliases = new Set<string>();
-				const code = (await readFile(file, 'utf8')).replace(TYPE_IMPORT, '');
-				for (const [, single, double] of code.matchAll(IMPORT)) {
-					const specifier = single ?? double;
-					if (specifier.startsWith('.')) paths.add(moduleName(resolve(dirname(file), specifier)));
-					else if (/^[^\w]|\//.test(specifier)) aliases.add(basename(moduleName(specifier)));
-				}
-				scripts.set(file, { paths, aliases });
-			}),
-		);
-	};
-	await read(root);
+	await eachScript(root, ignore, (file, code) => {
+		const paths = new Set<string>();
+		const aliases = new Set<string>();
+		for (const [, single, double] of code.replace(TYPE_IMPORT, '').matchAll(IMPORT)) {
+			const specifier = single ?? double;
+			if (specifier.startsWith('.')) paths.add(moduleName(resolve(dirname(file), specifier)));
+			else if (/^[^\w]|\//.test(specifier)) aliases.add(basename(moduleName(specifier)));
+		}
+		scripts.set(file, { paths, aliases });
+	});
 	const isImported = (file: string, seen: Set<string>): boolean => {
 		if (seen.has(file)) return false;
 		seen.add(file);

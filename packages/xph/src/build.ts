@@ -13,7 +13,8 @@ import { devOutput, islandPlugins, type Revisions } from './islands.js';
 import { explainAll } from './explain.js';
 import { importedElsewhere } from './importers.js';
 import { resolveAssets } from './output.js';
-import { idFromPath, isInside, projectPaths } from './paths.js';
+import { componentStubs, forgetPackages } from './packages.js';
+import { idFromPath, isInside, isPackageFile, projectPaths } from './paths.js';
 import type { Manifest, TargetBackend } from './target.js';
 import { targetOf } from './targets.js';
 import type { Asset, CompileResult, Config, Diagnostic, Target } from './types.js';
@@ -36,6 +37,11 @@ export interface BuildOptions {
 	dev?: boolean;
 	/** Internal: what earlier development builds of the page's scripts were; updated by the build. */
 	revisions?: Revisions;
+	/**
+	 * Internal: the export conditions of the runtime that the server code is for, such as `workerd`,
+	 * if not Node.
+	 */
+	conditions?: string[];
 	/** Internal: compile with this backend instead of the target's own; nothing is written. */
 	backend?: TargetBackend;
 }
@@ -109,6 +115,10 @@ export function updateOf(
 
 /** The output directory: the config's, or the target's default. */
 export const outDirOf = (config: Config) => config.outDir ?? targetOf(config.target).defaultOutDir;
+
+/** The files that a build read before it threw `error`, to watch for a change that fixes it. */
+export const inputsOf = (error: unknown): string[] =>
+	(error as { inputs?: string[] } | undefined)?.inputs ?? [];
 
 export async function build(config: Config, options: BuildOptions = {}): Promise<BuildResult> {
 	return buildProject(config, options);
@@ -193,24 +203,37 @@ async function compileComponents(
 	const changed = new Set(options.changed);
 	const discovered = new Set(sources);
 	const sourceText = new Map<string, string>();
+	/** The files of components by id: a package's could have that of another. */
+	const ids = new Map<string, string>();
 	const unchangedOf = (file: string) => {
 		const previous = cache?.get(file);
 		return (
 			previous?.source === sourceText.get(file) &&
+			// As in Vite, failures are not kept: what was missing may be there now.
+			!hasErrors(previous!.result.diagnostics) &&
 			!previous!.result.inputs?.some((input) => changed.has(input))
 		);
 	};
 	// 1. Discover components in dependency order from their imports and contracts.
+	const read = new Set<string>();
 	const firsts = new Map<string, CompileResult>(),
 		order: string[] = [],
 		active = new Set<string>();
 	async function visit(file: string): Promise<void> {
 		if (active.has(file)) throw new Error('Circular component dependency: ' + file);
 		if (firsts.has(file)) return;
-		if (!discovered.has(file) || !isInside(realSource, await realpath(file)))
+		const own = discovered.has(file) && isInside(realSource, await realpath(file));
+		if (!own) read.add(file);
+		if (!own && !isPackageFile(root, srcDir, file))
 			throw new Error(
 				'Components must be .xph files inside srcDir and outside excluded directories: ' + file,
 			);
+		const other = ids.get(id(file));
+		if (other)
+			throw new Error(
+				`Two components have the id ${id(file)}: ${other} and ${file}. Use one version of the package, or rename the component.`,
+			);
+		ids.set(id(file), file);
 		active.add(file);
 		const source = await readFile(file, 'utf8');
 		sourceText.set(file, source);
@@ -224,12 +247,18 @@ async function compileComponents(
 					renderers: config.renderers,
 					root,
 				});
+		for (const input of first.inputs ?? []) read.add(input);
 		for (const { file: child } of componentImports(file, first)) await visit(child);
 		firsts.set(file, first);
 		order.push(file);
 		active.delete(file);
 	}
-	for (const file of sources) await visit(file);
+	try {
+		for (const file of sources) await visit(file);
+	} catch (error) {
+		// Changes to these, such as an install, may fix it.
+		throw Object.assign(error as Error, { inputs: [...read] });
+	}
 
 	// Styles can depend on PostCSS configuration and plugin inputs outside the component. An import
 	// through an alias may not say that it is one, but what it compiled to does.
@@ -246,6 +275,7 @@ async function compileComponents(
 		filename: file,
 		target: config.target,
 		backend: options.backend,
+		conditions: options.conditions,
 		rust: config.rust,
 		go: config.go,
 		renderers: config.renderers,
@@ -267,6 +297,8 @@ async function compileComponents(
 	// program type-checks them all. Child props are known from discovery; whether a child
 	// renders nothing is only known once it is compiled, and only lowering reads it.
 	const shared = new SharedExpressionPrograms();
+	// Components of packages have other options.
+	const sharedByPackages = new SharedExpressionPrograms();
 	const prepared = new Map<string, Prepared>();
 	for (const file of order) {
 		const bindings: Record<string, ComponentBinding> = {};
@@ -276,7 +308,11 @@ async function compileComponents(
 		if (reusable(file) && previous?.typeBindings === signatureOf(bindings)) continue;
 		prepared.set(
 			file,
-			await prepare(sourceText.get(file)!, compileOptions(file, bindings), shared),
+			await prepare(
+				sourceText.get(file)!,
+				compileOptions(file, bindings),
+				isDependency(file) ? sharedByPackages : shared,
+			),
 		);
 	}
 
@@ -327,6 +363,7 @@ async function compileComponents(
 		});
 	}
 	shared.dispose();
+	sharedByPackages.dispose();
 	return { compiled, entries };
 }
 
@@ -366,6 +403,7 @@ async function bundleScripts(
 			platform: 'browser',
 			logLevel: 'silent',
 			plugins: [
+				componentStubs({ dev: options.dev ?? !!options.client }),
 				aliasPlugin(browserInputs, (importer) =>
 					importer.startsWith('\0') ? entries.get(importer.slice(1))?.file : undefined,
 				),
@@ -499,6 +537,7 @@ async function buildProject(
 	const paths = await checkedPaths(config);
 	const { root, srcDir, outDir, realRoot } = paths;
 	const sources = await findSources(paths);
+	forgetPackages();
 	const { compiled, entries } = await compileComponents(
 		config,
 		options,
@@ -515,7 +554,11 @@ async function buildProject(
 	const found: Diagnostic[] = [...components].flatMap(([file, result]) =>
 		result.diagnostics.map((d) => ({ ...d, filename: file })),
 	);
-	const inputs = [...components.values()].flatMap((result) => result.inputs ?? []);
+	const own = new Set(sources);
+	const inputs = [...components].flatMap(([file, result]) => [
+		...(own.has(file) ? [] : [file]),
+		...(result.inputs ?? []),
+	]);
 	const browserInputs = new Set<string>();
 	const digest = new Map<string, string>();
 	if (options.bundle !== false && !hasErrors(found))
@@ -545,7 +588,7 @@ async function buildProject(
 		d.filename ? entries.get(d.filename)?.source : undefined,
 	);
 	const failed = hasErrors(diagnostics);
-	const fingerprint = failed ? undefined : outputFingerprint(root, config, components, digest);
+	const fingerprint = failed ? undefined : outputFingerprint(srcDir, config, components, digest);
 	const client = options.client && `${options.client}?build=${fingerprint}`;
 	const manifest =
 		options.write === false || failed
@@ -578,7 +621,7 @@ const hasErrors = (diagnostics: Diagnostic[]) => diagnostics.some((d) => d.sever
  * script that compile the same sources get the same fingerprint.
  */
 function outputFingerprint(
-	root: string,
+	srcDir: string,
 	config: Config,
 	components: Map<string, CompileResult>,
 	/** The code in development scripts, whose names and content depend on earlier builds. */
@@ -588,9 +631,12 @@ function outputFingerprint(
 	const hash = createHash('sha256').update(
 		JSON.stringify([config.assetBase ?? null, ...[...digest].sort()]),
 	);
-	for (const file of [...components.keys()].sort()) {
-		const component = components.get(file)!;
-		hash.update(`\0${relative(root, file)}\0${output(component)}`);
+	// By id, as the order of paths depends on where packages are installed.
+	const byId = [...components]
+		.map(([file, component]) => ({ id: idFromPath(srcDir, file), component }))
+		.sort((a, b) => (a.id < b.id ? -1 : 1));
+	for (const { id, component } of byId) {
+		hash.update(`\0${id}\0${output(component)}`);
 		for (const asset of component.assets)
 			if (!digest.size || asset.type === 'css')
 				hash.update(`\0${asset.type}\0${asset.filename}\0`).update(asset.content);
