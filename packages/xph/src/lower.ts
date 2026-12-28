@@ -939,9 +939,9 @@ export abstract class Lowering {
 			const { setup, test, value } = this.logicalTest(n);
 			const constant = expressions.staticValue(n.left);
 			if (constant) expressions.staticValues.set(test, { value: !!constant.value });
-			const left: IR[] = [
-				{ kind: 'expression', code: constant ? this.constantCode(constant.value) : value, ...r },
-			];
+			const code = constant ? this.constantCode(constant.value) : value;
+			// `&&` renders its left operand only when it is falsy, which has no text to escape.
+			const left: IR[] = [and ? { kind: 'expression', code, ...r } : this.valueIR(n.left, code, r)];
 			const right = this.expressionIR(n.right);
 			return [
 				...setup.map((code): IR => ({ kind: 'statement', code, ...r })),
@@ -994,7 +994,21 @@ export abstract class Lowering {
 				},
 			];
 		}
-		return [{ kind: 'expression', code: expressions.scalar(n), ...r }];
+		return [this.valueIR(n, expressions.scalar(n), r)];
+	}
+
+	/** An expression's value as text, or as it is if it is SafeHTML. */
+	private valueIR(n: ts.Expression, code: string, range: Range): IR {
+		if (!this.expressions.isHTML(n)) return { kind: 'expression', code, ...range };
+		return {
+			kind: 'element',
+			name: 'Fragment',
+			fragment: true,
+			html: code,
+			attributes: [],
+			children: [],
+			...range,
+		};
 	}
 
 	protected jsxChild(n: ts.JsxChild): IR[] {

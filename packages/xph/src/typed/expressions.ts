@@ -735,6 +735,7 @@ export abstract class TypedExpressions<
 			return this.fail(n, 'JSX values require a component prop.');
 		}
 		if (ts.isParenthesizedExpression(n)) return this.typed(n.expression);
+		if (ts.isAsExpression(n)) return this.typed(this.marked(n));
 		if (ts.isCallExpression(n)) return this.call(n);
 		if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) return this.literal(n.text);
 		if (ts.isTemplateExpression(n)) {

@@ -144,7 +144,7 @@ export async function writeJS({
 			path.replace(/js$/, 'd.ts'),
 			result.shared
 				? '// Shared server code, which components use.\nexport {};\n'
-				: `import type { Component } from ${JSON.stringify(specifier(path, join(outDir, 'xph.js')))};\n` +
+				: `import type { Component${/\bSafeHTML\b/.test(props) ? ', SafeHTML' : ''} } from ${JSON.stringify(specifier(path, join(outDir, 'xph.js')))};\n` +
 						`export type Props = ${props === '{}' ? 'Record<string, never>' : props};\n` +
 						'declare const component: Component<Props>;\nexport default component;\n',
 		);

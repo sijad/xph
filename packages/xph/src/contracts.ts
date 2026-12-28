@@ -1,6 +1,8 @@
 import * as ts from './ts.js';
 import type { Contract } from './types.js';
 export const emptyContract: Contract = { kind: 'object', fields: {} };
+/** Stands for the built-in `SafeHTML` among a component's types. */
+export const SAFE_HTML = {} as ts.TypeNode;
 /** The syntactic reader cannot express this type, but the type-checker resolver may. */
 export class SyntaxOnlyContractError extends Error {}
 export function contract(
@@ -38,6 +40,7 @@ export function contract(
 			return { kind: 'array', element: contract(node.typeArguments[0], aliases, seen) };
 		if (seen.has(name)) throw new Error(`Recursive contract ${name} is unsupported.`);
 		const ref = aliases.get(name);
+		if (ref === SAFE_HTML) return { kind: 'string', html: true };
 		if (!ref) throw new SyntaxOnlyContractError(`Unknown contract ${name}.`);
 		if (node.typeArguments?.length)
 			throw new SyntaxOnlyContractError('Contract generics are unsupported.');
@@ -224,16 +227,23 @@ export function phpLiteral(value: unknown): string {
 	throw new Error('Value must be a serializable constant.');
 }
 /** The parameters of a function contract in TypeScript. */
-const typeScriptParameters = ({ parameters }: Extract<Contract, { kind: 'function' }>) =>
-	parameters.map((p) => `${p.name}${p.optional ? '?' : ''}: ${typeScriptType(p.type)}`).join(', ');
-/** A contract as a TypeScript type. */
-export function typeScriptType(type: Contract): string {
+const typeScriptParameters = (
+	{ parameters }: Extract<Contract, { kind: 'function' }>,
+	safeHTML: string,
+) =>
+	parameters
+		.map((p) => `${p.name}${p.optional ? '?' : ''}: ${typeScriptType(p.type, safeHTML)}`)
+		.join(', ');
+/** A contract as a TypeScript type, in which `safeHTML` names the type of safe HTML. */
+export function typeScriptType(type: Contract, safeHTML = 'SafeHTML'): string {
 	const key = (name: string) => (/^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name));
 	const inner = (t: Contract) =>
-		t.kind === 'union' || t.kind === 'function' ? `(${typeScriptType(t)})` : typeScriptType(t);
+		t.kind === 'union' || t.kind === 'function'
+			? `(${typeScriptType(t, safeHTML)})`
+			: typeScriptType(t, safeHTML);
 	switch (type.kind) {
 		case 'string':
-			return type.pattern ?? 'string';
+			return type.html ? safeHTML : (type.pattern ?? 'string');
 		case 'number':
 		case 'boolean':
 		case 'null':
@@ -247,18 +257,19 @@ export function typeScriptType(type: Contract): string {
 		case 'date':
 			return 'Date';
 		case 'map':
-			return `ReadonlyMap<${type.key}, ${typeScriptType(type.value)}>`;
+			return `ReadonlyMap<${type.key}, ${typeScriptType(type.value, safeHTML)}>`;
 		case 'union':
-			return type.types.map(typeScriptType).join(' | ');
+			return type.types.map((t) => typeScriptType(t, safeHTML)).join(' | ');
 		case 'function':
-			return `(${typeScriptParameters(type)}) => ${typeScriptType(type.returns)}`;
+			return `(${typeScriptParameters(type, safeHTML)}) => ${typeScriptType(type.returns, safeHTML)}`;
 		case 'object': {
 			const fields = Object.entries(type.fields).map(([name, field]) =>
 				field.type.kind === 'function'
-					? `${key(name)}(${typeScriptParameters(field.type)}): ${typeScriptType(field.type.returns)}`
-					: `${key(name)}${field.optional ? '?' : ''}: ${typeScriptType(field.type)}`,
+					? `${key(name)}(${typeScriptParameters(field.type, safeHTML)}): ${typeScriptType(field.type.returns, safeHTML)}`
+					: `${key(name)}${field.optional ? '?' : ''}: ${typeScriptType(field.type, safeHTML)}`,
 			);
-			if (type.index) fields.push(`[key: ${type.index.key}]: ${typeScriptType(type.index.value)}`);
+			if (type.index)
+				fields.push(`[key: ${type.index.key}]: ${typeScriptType(type.index.value, safeHTML)}`);
 			return fields.length ? `{ ${fields.join('; ')} }` : '{}';
 		}
 	}

@@ -1,5 +1,8 @@
 /** The runtime of components that xph compiled to JavaScript: https://xph.js.org/ */
 
+/** A string of trusted or sanitized HTML, which templates write without escaping. */
+export type SafeHTML = string & { readonly [Symbol.toStringTag]: 'SafeHTML' };
+
 /** Trusted HTML, or a function that returns it, given the values a component passes to the slot. */
 export type SlotContent = string | ((...args: any[]) => string | Promise<string>);
 

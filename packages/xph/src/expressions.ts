@@ -1,6 +1,7 @@
 import * as ts from './ts.js';
 import { builtinOf, isStringify } from './builtins.js';
 import { serializable } from './literal.js';
+import { isSafeHTML } from './safe-html.js';
 import { publicData, type PublicData } from './public-data.js';
 import { dirname, resolve } from 'node:path';
 import { expressionOptionsIn, type SharedExpressionPrograms } from './typescript-host.js';
@@ -96,7 +97,8 @@ export abstract class Expressions {
 	buildTimeValues = new Map<ts.CallExpression, { value: unknown }>();
 	staticValue(n: ts.Expression): { value: unknown } | undefined {
 		const known = (value: unknown) => ({ value });
-		if (ts.isParenthesizedExpression(n)) return this.staticValue(n.expression);
+		if (ts.isParenthesizedExpression(n) || ts.isAsExpression(n))
+			return this.staticValue(n.expression);
 		if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) return known(n.text);
 		if (ts.isTemplateExpression(n)) {
 			let text = n.head.text;
@@ -520,7 +522,9 @@ export abstract class Expressions {
 
 	/** `a.name`: only objects, dictionaries, unions, `any`/`unknown` and array `.length`. */
 	protected checkPropertyAccess(n: ts.PropertyAccessExpression) {
-		const t = this.checker.getNonNullableType(this.checker.getTypeAtLocation(n.expression));
+		const t = ts.unbranded(
+			this.checker.getNonNullableType(this.checker.getTypeAtLocation(n.expression)),
+		);
 		if (t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return;
 		this.checkBuiltin(n, t);
 		if (n.name.text === 'length') {
@@ -793,6 +797,102 @@ export abstract class Expressions {
 	style(node: ts.Expression): string {
 		this.styleType(this.checker.getTypeAtLocation(node), node);
 		return this.emit(node);
+	}
+	/** The string that `html as SafeHTML` marks, the only type assertion in templates. */
+	protected marked(n: ts.AsExpression): ts.Expression {
+		const { StringLike, Null, Undefined } = ts.TypeFlags;
+		const type = this.checker.getTypeAtLocation(n);
+		const present = ts.unbranded(this.checker.getNonNullableType(type));
+		if (
+			!isSafeHTML(this.checker, this.checker.getNonNullableType(type)) ||
+			!(present.flags & StringLike) ||
+			!this.is(n.expression, StringLike | Null | Undefined)
+		)
+			return this.fail(n, 'Templates can only assert that a string is SafeHTML.');
+		const missing = (type: ts.Type) => ts.members(type).some((t) => t.flags & (Null | Undefined));
+		if (missing(this.checker.getTypeAtLocation(n.expression)) && !missing(type))
+			return this.fail(n, 'This string can be missing: use `as SafeHTML | undefined`.');
+		return n.expression;
+	}
+	/**
+	 * The types that a rendered value can come from. TypeScript reduces `SafeHTML | string` to
+	 * `string`, so only the type of each source tells whether it is SafeHTML. A variable's own type
+	 * is always one of them: a list can hold more than its literal, such as after `push()`.
+	 */
+	private sourceTypes(n: ts.Expression): ts.Type[] {
+		return this.sources(n).flatMap((source) => {
+			const own = this.checker.getTypeAtLocation(source);
+			const map = ts.isIdentifier(source) && this.mapOfItem(source);
+			if (!map) return [own];
+			const items = this.sources(map.list).flatMap((list) => {
+				if (ts.isArrayLiteralExpression(list))
+					return list.elements.flatMap((item) => this.sourceTypes(item));
+				const type = this.checker.getNonNullableType(this.checker.getTypeAtLocation(list));
+				return this.checker.isArrayType(type)
+					? [...this.checker.getTypeArguments(type as ts.TypeReference)]
+					: [];
+			});
+			return [own, ...items];
+		});
+	}
+	/** The `.map()` call whose callback has this identifier as its item. */
+	private mapOfItem(n: ts.Identifier) {
+		const declaration = this.checker.declaration(this.bindingSymbol(n));
+		if (!declaration || !ts.isParameterDeclaration(declaration)) return;
+		const map = this.mapCall(declaration.parent.parent);
+		return map?.item === declaration ? map : undefined;
+	}
+	/** The operands and constants that an expression's value can come from. */
+	private sources(n: ts.Expression): ts.Expression[] {
+		if (ts.isParenthesizedExpression(n)) return this.sources(n.expression);
+		if (ts.isConditionalExpression(n))
+			return [...this.sources(n.whenTrue), ...this.sources(n.whenFalse)];
+		if (ts.isBinaryExpression(n)) {
+			const operator = n.operatorToken.kind;
+			// What `&&` leaves of its left operand is falsy, which has no text to escape.
+			if (operator === ts.SyntaxKind.AmpersandAmpersandToken) return this.sources(n.right);
+			if (
+				operator === ts.SyntaxKind.BarBarToken ||
+				operator === ts.SyntaxKind.QuestionQuestionToken
+			)
+				return [...this.sources(n.left), ...this.sources(n.right)];
+		}
+		if (ts.isIdentifier(n)) {
+			const declaration = this.checker.declaration(this.bindingSymbol(n));
+			// A constant with a declared type is what it says, such as text.
+			if (
+				declaration &&
+				ts.isVariableDeclaration(declaration) &&
+				ts.isIdentifier(declaration.name) &&
+				declaration.initializer &&
+				!declaration.type &&
+				// Not in its own initializer, which would never end.
+				declaration.getSourceFile() === n.getSourceFile() &&
+				declaration.end <= n.getStart()
+			)
+				return [n, ...this.sources(declaration.initializer)];
+		}
+		return [n];
+	}
+	/** Whether an expression renders as HTML, without escaping: its type is SafeHTML. */
+	isHTML(node: ts.Expression): boolean {
+		const { Null, Undefined, Never } = ts.TypeFlags;
+		const present = this.sourceTypes(node)
+			.flatMap((type) => (type.isUnionType() ? type.getTypes() : [type]))
+			// Those that render nothing are the same as HTML and as text.
+			.filter(
+				(t) =>
+					!(t.flags & (Null | Undefined | Never)) &&
+					!(t.isBooleanLiteralType() && !t.value) &&
+					!(t.isStringLiteralType() && !t.value),
+			);
+		const html = present.filter((t) => isSafeHTML(this.checker, t));
+		if (html.length && html.length < present.length)
+			this.fail(
+				node,
+				'This can be SafeHTML or another type, which render differently. Use a condition or `||` to render each on its own.',
+			);
+		return !!html.length;
 	}
 	scalar(node: ts.Expression) {
 		if (
