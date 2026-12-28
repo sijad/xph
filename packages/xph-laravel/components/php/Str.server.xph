@@ -1,0 +1,11 @@
+---
+import type { StrHelpers } from '../contracts';
+
+export interface Server extends StrHelpers {}
+---
+
+<script is:server>
+	return [
+		'words' => fn (string $text, int|float $count) => \Illuminate\Support\Str::words($text, max(1, (int) $count)),
+	];
+</script>

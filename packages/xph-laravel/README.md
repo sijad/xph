@@ -149,9 +149,11 @@ import { Form, Lang, Route } from 'xph-laravel/php';
 
 | Import  | Helpers                                                      |
 | ------- | ------------------------------------------------------------ |
+| `App`   | `name`, `env`                                                |
 | `Form`  | `csrf`, `token`, `method(verb)`                              |
 | `Lang`  | `t(key, replace?)`, `choice(key, count, replace?)`, `locale` |
 | `Route` | `url(path)`, `asset(path)`                                   |
+| `Str`   | `words(text, count)`                                         |
 
 - `csrf` and `method()` are HTML, for `set:html`.
 - `Form` needs a session, so use it in routes of the `web` group.

@@ -1,0 +1,16 @@
+---
+import type { AppHelpers } from '../contracts';
+
+export interface Server extends AppHelpers {}
+---
+
+<script is:server>
+	import "go.laravel.com/config"
+
+	app := config.From(ctx).App
+
+	return Server{
+		Name: app.Name,
+		Env:  string(app.Env),
+	}
+</script>

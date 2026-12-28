@@ -1,0 +1,15 @@
+---
+import type { StrHelpers } from '../contracts';
+
+export interface Server extends StrHelpers {}
+---
+
+<script is:server>
+	import "go.laravel.com/str"
+
+	return Server{
+		Words: func(text string, count float64) string {
+			return str.Words(text, max(1, int(count)))
+		},
+	}
+</script>

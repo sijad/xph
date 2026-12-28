@@ -41,7 +41,7 @@ func TestHelpers(t *testing.T) {
 			}},
 			Translations: os.DirFS("../lang"),
 		}, laraveltest.Env(map[string]string{
-			"APP_BASE_PATH": "..", "APP_DEBUG": "false", "APP_URL": root, "ASSET_URL": assetURL,
+			"APP_NAME": "Acme & Co", "APP_BASE_PATH": "..", "APP_DEBUG": "false", "APP_URL": root, "ASSET_URL": assetURL,
 		}))
 
 		body := client.Get("/").AssertOK().Body

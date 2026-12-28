@@ -18,6 +18,7 @@ pub fn create(asset_url: &str) -> Application {
     Application::configure()
         .for_testing(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
         .with_envs([
+            ("APP_NAME", "Acme & Co"),
             ("APP_URL", "http://localhost"),
             ("APP_DEBUG", "false"),
             ("ASSET_URL", asset_url),

@@ -13,7 +13,7 @@ class HelpersTest extends TestCase {
   #[TestWith([null, 'http://localhost'])]
   #[TestWith(['https://cdn.example.com/', 'https://cdn.example.com'])]
   public function test_helpers_match_the_other_targets(?string $assetUrl, string $assetRoot): void {
-    config(['app.key' => str_repeat('a', 32)]);
+    config(['app.key' => str_repeat('a', 32), 'app.name' => 'Acme & Co']);
     URL::useAssetOrigin($assetUrl);
     $this->app->useLangPath(__DIR__ . '/helpers/lang');
     Route::middleware('web')->get('/', function () {

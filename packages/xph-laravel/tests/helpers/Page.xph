@@ -1,5 +1,5 @@
 ---
-import { Form, Lang, Route } from 'xph-laravel/TARGET';
+import { App, Form, Lang, Route, Str } from 'xph-laravel/TARGET';
 ---
 
 <Form>
@@ -34,3 +34,14 @@ import { Form, Lang, Route } from 'xph-laravel/TARGET';
 		</p>
 	)}
 </Route>
+<App>{({ name, env }) => <p>{name} {env}</p>}</App>
+<Str>
+	{({ words }) => (
+		<ul>
+			<li>{words('Perfectly balanced, as all things should be.', 3)}</li>
+			<li>{words('  Two  words ', 2)}</li>
+			<li>{words('日本語 👍 é\nend', 2.5)}</li>
+			<li>{words('At least one', 0)}</li>
+		</ul>
+	)}
+</Str>

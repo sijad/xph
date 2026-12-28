@@ -1,6 +1,13 @@
 /** Values for the placeholders of a text, such as `name` for `:name`. */
 type Replacements = Record<string, string | number>;
 
+export interface AppHelpers {
+	/** The name of the application, from `APP_NAME`. */
+	name: string;
+	/** The environment, such as `production`, from `APP_ENV`. */
+	env: string;
+}
+
 export interface FormHelpers {
 	/** The hidden field that holds the CSRF token, as HTML. */
 	csrf: string;
@@ -24,4 +31,9 @@ export interface RouteHelpers {
 	url(path: string): string;
 	/** The full URL of a file in `public`. */
 	asset(path: string): string;
+}
+
+export interface StrHelpers {
+	/** The first words of a text, with `...` at the end if there are more. */
+	words(text: string, count: number): string;
 }
