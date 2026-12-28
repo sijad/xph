@@ -7,7 +7,8 @@ export interface Server extends LangHelpers {}
 <script is:server>
 	return [
 		'locale' => app()->getLocale(),
-		't' => fn (string $key, ?array $replace = null) => __($key, $replace ?? []),
-		'choice' => fn (string $key, int|float $count, ?array $replace = null) => trans_choice($key, $count, $replace ?? []),
+		// The name of a translation file, such as `auth`, gives all of its texts.
+		't' => fn (string $key, ?array $replace = null) => is_string($text = __($key, $replace ?? [])) ? $text : $key,
+		'choice' => fn (string $key, int|float $count, ?array $replace = null) => is_string(__($key)) ? trans_choice($key, $count, $replace ?? []) : $key,
 	];
 </script>

@@ -28,6 +28,7 @@ export interface Props {
 			<li>{choice(':who has :count apple|:who has :count apples', 1, { who: 'Sam' })}</li>
 			<li>{choice(':who has :count apple|:who has :count apples', 2, { who: ':count' })}</li>
 			<li>{choice(':count apple|:count apples', 1204, { count: '1,204' })}</li>
+			<li>{t('auth')} {choice('auth', 1)}</li>
 		</ul>
 	)}
 </Lang>
