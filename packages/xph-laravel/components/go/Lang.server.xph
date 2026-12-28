@@ -6,6 +6,8 @@ export interface Server extends LangHelpers {}
 
 <script is:server>
 	import (
+		"math"
+		"strconv"
 		"strings"
 
 		"go.laravel.com/lang"
@@ -21,17 +23,70 @@ export interface Server extends LangHelpers {}
 		return pairs
 	}
 
+	// The limit of a condition, where `*` is no limit. Others that are not numbers match no count.
+	limit := func(text string, unlimited float64) float64 {
+		if text == "*" {
+			return unlimited
+		}
+		number, err := strconv.ParseFloat(text, 64)
+		if err != nil {
+			return math.NaN()
+		}
+		return number
+	}
+
+	// Takes a condition such as `{0}` or `[2,*]` off a form, and tells whether count meets it.
+	condition := func(form string, count float64) (string, bool) {
+		text := strings.TrimSpace(form)
+		end := strings.IndexAny(text, "}]")
+		if end < 1 || (text[0] != '{' && text[0] != '[') {
+			return form, false
+		}
+		numbers := strings.TrimSpace(text[1:end])
+		if strings.Trim(numbers, "-?0123456789*,.") != "" {
+			return form, false
+		}
+		from, to, ok := strings.Cut(numbers, ",")
+		if !ok {
+			to = from
+		}
+		meets := count >= limit(from, math.Inf(-1)) && count <= limit(to, math.Inf(1))
+		return strings.TrimSpace(text[end+1:]), meets
+	}
+
+	// The form of a key for count, as Laravel picks it in PHP, and the last form.
+	choose := func(key string, count float64) (chosen, last string) {
+		forms := strings.Split(key, "|")
+		met := -1
+		for i, form := range forms {
+			text, meets := condition(form, count)
+			forms[i] = text
+			if meets && met < 0 {
+				met = i
+			}
+		}
+		if met < 0 {
+			met = 0
+			if len(forms) > 1 && math.Abs(count) != 1 {
+				met = 1
+			}
+		}
+		return forms[met], forms[len(forms)-1]
+	}
+
 	return Server{
 		Locale: func() string { return lang.Locale(ctx) },
 		T: func(key string, replace *xph.Map[xph.Scalar]) string {
 			return lang.Get(ctx, key, pairs(replace)...)
 		},
 		Choice: func(key string, count float64, replace *xph.Map[xph.Scalar]) string {
-			singular, plural, ok := strings.Cut(key, "|")
-			if !ok {
-				plural = key
+			chosen, last := choose(key, count)
+			// The singular is used as written only when the last form has no translation.
+			if lang.Choice(ctx, 1, "", last) == "" {
+				// After those of the caller, who may have formatted the number.
+				return lang.Choice(ctx, 1, chosen, last, append(pairs(replace), "count", xph.String(count))...)
 			}
-			return lang.Choice(ctx, count, singular, plural, pairs(replace)...)
+			return lang.Choice(ctx, count, last, last, pairs(replace)...)
 		},
 	}
 </script>

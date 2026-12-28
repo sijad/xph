@@ -19,6 +19,14 @@ async fn page(link: &str) -> laravel::Result<Html> {
     Ok(Html::raw(html))
 }
 
+async fn method() -> laravel::Result<Html> {
+    let mut renderer = xph::Renderer::new(&views::MANIFEST);
+    let html = renderer
+        .render::<views::Method>(&views::method::Props {})
+        .await?;
+    Ok(Html::raw(html))
+}
+
 pub fn create(asset_url: &str) -> Application {
     Application::configure()
         .for_testing(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
@@ -32,6 +40,10 @@ pub fn create(asset_url: &str) -> Application {
             routing.web(|route| {
                 route.get("/", async || page("javascript:alert(1)").await);
                 route.get("/unsafe", async || page("javascript://%0aalert(1)").await);
+            });
+            routing.api(|route| {
+                route.get("/method", method);
+                route.get("/page", async || page("javascript:alert(1)").await);
             });
         })
         .create()

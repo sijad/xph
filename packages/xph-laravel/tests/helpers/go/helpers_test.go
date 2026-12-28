@@ -30,6 +30,29 @@ func page(r *web.Request) *web.Response {
 	return web.HTML(string(html))
 }
 
+func method(r *web.Request) *web.Response {
+	html, err := views.Method.RenderWithContext(r, xph.NewRenderer(views.Manifest), views.MethodProps{})
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.HTML(string(html))
+}
+
+func TestMethodNeedsNoSession(t *testing.T) {
+	client := laraveltest.New(t, laravel.Options{
+		Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+			route.Get("/method", method)
+			route.Get("/page", page)
+		}},
+	}, laraveltest.Env(map[string]string{"APP_BASE_PATH": "..", "APP_DEBUG": "false"}))
+
+	body := client.Get("/api/method").AssertOK().Body
+	if html := strings.TrimSpace(body); html != `<input type="hidden" name="_method" value="put">` {
+		t.Errorf("got %s", html)
+	}
+	client.Get("/api/page").AssertStatus(500)
+}
+
 func TestHelpers(t *testing.T) {
 	template, err := os.ReadFile("../expected.txt")
 	if err != nil {

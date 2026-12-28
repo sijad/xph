@@ -7,17 +7,20 @@ export interface Server extends FormHelpers {}
 <script is:server>
 	import "go.laravel.com/web"
 
-	request, ok := ctx.(*web.Request)
-	if !ok {
-		panic("Form of xph-laravel needs the request: pass it as the context, as in RenderWithContext(r, renderer, props)")
+	// Read when it is used, since `method` works without a session.
+	token := func() string {
+		request, ok := ctx.(*web.Request)
+		if !ok {
+			panic("Form of xph-laravel needs the request: pass it as the context, as in RenderWithContext(r, renderer, props)")
+		}
+		return request.Session().Token()
 	}
-	token := request.Session().Token()
 
 	return Server{
 		Csrf: func() string {
-			return `<input type="hidden" name="_token" value="` + xph.Escape(token) + `" autocomplete="off">`
+			return `<input type="hidden" name="_token" value="` + xph.Escape(token()) + `" autocomplete="off">`
 		},
-		Token: func() string { return token },
+		Token: token,
 		Method: func(verb string) string {
 			return `<input type="hidden" name="_method" value="` + xph.Escape(verb) + `">`
 		},

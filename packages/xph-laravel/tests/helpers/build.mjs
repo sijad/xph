@@ -1,4 +1,4 @@
-// Build the page that the tests of the helpers render, for a target: node build.mjs php|rust|go
+// Build the pages that the tests of the helpers render, for a target: node build.mjs php|rust|go
 // Uses the xph of this repository, which needs `pnpm build` first.
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -16,8 +16,10 @@ try {
 	await mkdir(join(root, 'node_modules'));
 	await symlink(join(helpers, '../..'), join(root, 'node_modules/xph-laravel'));
 	await mkdir(join(root, 'src'));
-	const page = await readFile(join(helpers, 'Page.xph'), 'utf8');
-	await writeFile(join(root, 'src/Page.xph'), page.replace('TARGET', target));
+	for (const name of ['Page.xph', 'Method.xph']) {
+		const page = await readFile(join(helpers, name), 'utf8');
+		await writeFile(join(root, 'src', name), page.replace('TARGET', target));
+	}
 	const { diagnostics } = await build({ root, target, srcDir: 'src', outDir: 'views' });
 	if (diagnostics.length) throw new Error(JSON.stringify(diagnostics, null, 2));
 	await rm(join(helpers, outDir), { recursive: true, force: true });

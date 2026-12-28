@@ -5,13 +5,17 @@ export interface Server extends FormHelpers {}
 ---
 
 <script is:server>
-	// laravel::Error is not a std::error::Error, which `?` needs here.
-	let token = laravel::session::csrf_token().map_err(|error| error.to_string())?;
-	let csrf = laravel::session::csrf_field().map_err(|error| error.to_string())?;
-
+	// The token is read when it is used, since `method` works without a session. These closures
+	// return a String, so without a session they panic, which Laravel answers with a 500.
 	Server {
-		csrf: move || csrf.to_string(),
-		token: move || token.clone(),
+		csrf: || match laravel::session::csrf_field() {
+			Ok(field) => field.to_string(),
+			Err(error) => panic!("{error}"),
+		},
+		token: || match laravel::session::csrf_token() {
+			Ok(token) => token,
+			Err(error) => panic!("{error}"),
+		},
 		method: |verb: &str| {
 			format!(
 				r#"<input type="hidden" name="_method" value="{}">"#,

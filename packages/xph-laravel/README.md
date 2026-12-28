@@ -147,8 +147,9 @@ import { Form, Lang, Route } from 'xph-laravel/php';
 | `Str`   | `words(text, count)`                                           |
 
 - In Go, pass the request as the context: `views.Page.RenderWithContext(r, renderer, props)`.
-- `choice` takes both forms: `Lang.choice(':count comment|:count comments', 2)`. In Rust and Go,
-  the second one is its key in `lang/*.json`.
+- `choice` takes all forms: `Lang.choice(':count comment|:count comments', 2)`, or with conditions
+  `Lang.choice('{0} No comments|{1} :count comment|[2,*] :count comments', 2)`. In Rust and Go,
+  the last one, without its condition, is its key in `lang/*.json`.
 
 ## Development and deployment
 

@@ -38,4 +38,9 @@ class HelpersTest extends TestCase {
     $link = 'javascript://%0aalert(1)';
     $this->get('/')->assertServerError()->assertDontSee('alert(1)');
   }
+
+  public function test_the_method_field_needs_no_session(): void {
+    $html = (new Renderer(__DIR__ . '/helpers/php/build'))->render('Method');
+    $this->assertSame('<input type="hidden" name="_method" value="put">', trim($html));
+  }
 }

@@ -60,20 +60,60 @@ export interface Server extends LangHelpers {}
 			.collect()
 	}
 
+	// The limit of a condition, where `*` is no limit. Others that are not numbers match no count.
+	fn limit(text: &str, unlimited: f64) -> f64 {
+		if text == "*" {
+			unlimited
+		} else {
+			text.parse().unwrap_or(f64::NAN)
+		}
+	}
+
+	// Takes a condition such as `{0}` or `[2,*]` off a form, and tells whether count meets it.
+	fn condition(form: &str, count: f64) -> (&str, bool) {
+		let Some((numbers, text)) = form
+			.trim()
+			.strip_prefix(['{', '['])
+			.and_then(|rest| rest.split_once(['}', ']']))
+		else {
+			return (form, false);
+		};
+		let numbers = numbers.trim();
+		if !numbers.chars().all(|c| "-?0123456789*,.".contains(c)) {
+			return (form, false);
+		}
+		let (from, to) = numbers.split_once(',').unwrap_or((numbers, numbers));
+		let meets = count >= limit(from, f64::NEG_INFINITY) && count <= limit(to, f64::INFINITY);
+		(text.trim(), meets)
+	}
+
+	// The form of a key for count, as Laravel picks it in PHP, and the last form.
+	fn choose(key: &str, count: f64) -> (&str, &str) {
+		let forms: Vec<(&str, bool)> = key.split('|').map(|form| condition(form, count)).collect();
+		let index = forms
+			.iter()
+			.position(|(_, meets)| *meets)
+			.unwrap_or(usize::from(forms.len() > 1 && count.abs() != 1.0));
+		(forms[index].0, forms[forms.len() - 1].0)
+	}
+
 	Server {
 		locale: || laravel::lang::locale(),
 		t: |key: &str, replace: Option<&xph::IndexMap<String, xph::Scalar>>| {
 			fill(&laravel::lang::get!(key), &values(replace))
 		},
 		choice: |key: &str, count: f64, replace: Option<&xph::IndexMap<String, xph::Scalar>>| {
-			let (singular, plural) = key.split_once('|').unwrap_or((key, key));
+			let (chosen, last) = choose(key, count);
+			// The singular is used as written only when the last form has no translation.
+			let text = if laravel::lang::choice!(1, "", last).is_empty() {
+				chosen.to_owned()
+			} else {
+				laravel::lang::choice!(count, last, last, count = ":count")
+			};
 			let mut values = values(replace);
 			// After those of the caller, who may have formatted the number.
 			values.push(("count", count.to_string()));
-			fill(
-				&laravel::lang::choice!(count, singular, plural, count = ":count"),
-				&values,
-			)
+			fill(&text, &values)
 		},
 	}
 </script>

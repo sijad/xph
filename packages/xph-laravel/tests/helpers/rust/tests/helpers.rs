@@ -24,3 +24,14 @@ async fn helpers_match_the_other_targets() {
         assert!(!unsafe_link.assert_status(500).text().contains("alert(1)"));
     }
 }
+
+#[tokio::test]
+async fn the_method_field_needs_no_session() {
+    let app = helpers::create("");
+    let body = app.get("/api/method").await.assert_ok().text();
+    assert_eq!(
+        body.trim(),
+        r#"<input type="hidden" name="_method" value="put">"#
+    );
+    app.get("/api/page").await.assert_status(500);
+}
