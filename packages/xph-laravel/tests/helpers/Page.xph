@@ -7,12 +7,12 @@ export interface Props {
 }
 ---
 
-<form data-token={Form.token}>
-	<Fragment set:html={Form.csrf} />
+<form data-token={Form.token()}>
+	<Fragment set:html={Form.csrf()} />
 	<Fragment set:html={Form.method('put')} />
 	<Fragment set:html={Form.method('"')} />
 </form>
-<ul lang={Lang.locale}>
+<ul lang={Lang.locale()}>
 	<li>{Lang.t('Dashboard')}</li>
 	<li>{Lang.t('Welcome back, :name!', { name: 'Taylor' })}</li>
 	<li>{Lang.t(':name, :Name, :NAME, :other at 10:30', { name: 'élan <b>' })}</li>
@@ -28,7 +28,7 @@ export interface Props {
 	{Route.url('/')} {Route.url('about/')} {Route.url('/about/?tab=1')} {Route.url('https://laravel.com/docs/')}
 	{Route.asset('images/logo.png')} {Route.asset('/images/')} {Route.asset('https://laravel.com/logo.png')}
 </p>
-<p title={App.name}>{App.name} {App.env}</p>
+<p title={App.name()}>{App.name()} {App.env()}</p>
 <ul>
 	<li>{Str.words('Perfectly balanced, as all things should be.', 3)}</li>
 	<li>{Str.words('  Two  words ', 2)}</li>

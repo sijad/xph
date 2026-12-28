@@ -3,23 +3,23 @@ type Replacements = Record<string, string | number>;
 
 export interface AppHelpers {
 	/** The name of the application, from `APP_NAME`. */
-	name: string;
+	name(): string;
 	/** The environment, such as `production`, from `APP_ENV`. */
-	env: string;
+	env(): string;
 }
 
 export interface FormHelpers {
 	/** The hidden field that holds the CSRF token, as HTML. */
-	csrf: string;
+	csrf(): string;
 	/** The CSRF token itself, such as for a `<meta>` tag or `fetch`. */
-	token: string;
+	token(): string;
 	/** The hidden field that makes a form send another method, such as `put`, as HTML. */
 	method(verb: 'get' | 'post' | 'put' | 'patch' | 'delete' | (string & {})): string;
 }
 
 export interface LangHelpers {
 	/** The current language, such as `en`. */
-	locale: string;
+	locale(): string;
 	/** Translates a text, whose key is the text in English. */
 	t(key: string, replace?: Replacements): string;
 	/** Translates the singular or plural of a text, such as `:count comment|:count comments`. */

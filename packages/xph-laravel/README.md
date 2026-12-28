@@ -132,19 +132,19 @@ import { Form, Lang, Route } from 'xph-laravel/php';
 ---
 
 <form method="post" action={Route.url('/profile')}>
-	<Fragment set:html={Form.csrf} />
+	<Fragment set:html={Form.csrf()} />
 	<Fragment set:html={Form.method('put')} />
 	<button>{Lang.t('Save')}</button>
 </form>
 ```
 
-| Import  | Helpers                                                      |
-| ------- | ------------------------------------------------------------ |
-| `App`   | `name`, `env`                                                |
-| `Form`  | `csrf`, `token`, `method(verb)`                              |
-| `Lang`  | `t(key, replace?)`, `choice(key, count, replace?)`, `locale` |
-| `Route` | `url(path)`, `asset(path)`                                   |
-| `Str`   | `words(text, count)`                                         |
+| Import  | Helpers                                                        |
+| ------- | -------------------------------------------------------------- |
+| `App`   | `name()`, `env()`                                              |
+| `Form`  | `csrf()`, `token()`, `method(verb)`                            |
+| `Lang`  | `t(key, replace?)`, `choice(key, count, replace?)`, `locale()` |
+| `Route` | `url(path)`, `asset(path)`                                     |
+| `Str`   | `words(text, count)`                                           |
 
 - In Go, pass the request as the context: `views.Page.RenderWithContext(r, renderer, props)`.
 - `choice` takes both forms: `Lang.choice(':count comment|:count comments', 2)`. In Rust and Go,

@@ -6,7 +6,7 @@ export interface Server extends AppHelpers {}
 
 <script is:server>
 	return [
-		'name' => config('app.name'),
-		'env' => app()->environment(),
+		'name' => fn () => config('app.name'),
+		'env' => fn () => app()->environment(),
 	];
 </script>

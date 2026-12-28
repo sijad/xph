@@ -10,7 +10,7 @@ export interface Server extends AppHelpers {}
 	app := config.From(ctx).App
 
 	return Server{
-		Name: app.Name,
-		Env:  string(app.Env),
+		Name: func() string { return app.Name },
+		Env:  func() string { return string(app.Env) },
 	}
 </script>

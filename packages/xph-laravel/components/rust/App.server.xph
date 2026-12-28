@@ -5,10 +5,8 @@ export interface Server extends AppHelpers {}
 ---
 
 <script is:server>
-	let config = laravel::config();
-
 	Server {
-		name: config.app.name.clone(),
-		env: config.app.env.to_string(),
+		name: || laravel::config().app.name.clone(),
+		env: || laravel::config().app.env.to_string(),
 	}
 </script>

@@ -6,8 +6,8 @@ export interface Server extends FormHelpers {}
 
 <script is:server>
 	return [
-		'csrf' => (string) csrf_field(),
-		'token' => csrf_token(),
+		'csrf' => fn () => (string) csrf_field(),
+		'token' => fn () => csrf_token(),
 		'method' => fn (string $verb) => (string) method_field(e($verb)),
 	];
 </script>

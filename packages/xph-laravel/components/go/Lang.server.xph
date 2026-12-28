@@ -22,7 +22,7 @@ export interface Server extends LangHelpers {}
 	}
 
 	return Server{
-		Locale: lang.Locale(ctx),
+		Locale: func() string { return lang.Locale(ctx) },
 		T: func(key string, replace *xph.Map[xph.Scalar]) string {
 			return lang.Get(ctx, key, pairs(replace)...)
 		},

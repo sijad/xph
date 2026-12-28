@@ -61,7 +61,7 @@ export interface Server extends LangHelpers {}
 	}
 
 	Server {
-		locale: laravel::lang::locale(),
+		locale: || laravel::lang::locale(),
 		t: |key: &str, replace: Option<&xph::IndexMap<String, xph::Scalar>>| {
 			fill(&laravel::lang::get!(key), &values(replace))
 		},

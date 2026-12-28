@@ -10,8 +10,8 @@ export interface Server extends FormHelpers {}
 	let csrf = laravel::session::csrf_field().map_err(|error| error.to_string())?;
 
 	Server {
-		csrf: csrf.to_string(),
-		token,
+		csrf: move || csrf.to_string(),
+		token: move || token.clone(),
 		method: |verb: &str| {
 			format!(
 				r#"<input type="hidden" name="_method" value="{}">"#,
