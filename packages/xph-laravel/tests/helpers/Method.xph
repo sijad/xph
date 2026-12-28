@@ -2,4 +2,4 @@
 import { Form } from 'xph-laravel/TARGET';
 ---
 
-<Fragment set:html={Form.method('put')} />
+{Form.method('put')}

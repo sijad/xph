@@ -1,3 +1,5 @@
+import type { SafeHTML } from 'xph';
+
 /** Values for the placeholders of a text, such as `name` for `:name`. */
 type Replacements = Record<string, string | number>;
 
@@ -9,12 +11,12 @@ export interface AppHelpers {
 }
 
 export interface FormHelpers {
-	/** The hidden field that holds the CSRF token, as HTML. */
-	csrf(): string;
+	/** The hidden field that holds the CSRF token. */
+	csrf(): SafeHTML;
 	/** The CSRF token itself, such as for a `<meta>` tag or `fetch`. */
 	token(): string;
-	/** The hidden field that makes a form send another method, such as `put`, as HTML. */
-	method(verb: 'get' | 'post' | 'put' | 'patch' | 'delete' | (string & {})): string;
+	/** The hidden field that makes a form send another method, such as `put`. */
+	method(verb: 'get' | 'post' | 'put' | 'patch' | 'delete' | (string & {})): SafeHTML;
 }
 
 export interface LangHelpers {

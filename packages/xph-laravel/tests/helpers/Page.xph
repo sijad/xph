@@ -8,9 +8,9 @@ export interface Props {
 ---
 
 <form data-token={Form.token()}>
-	<Fragment set:html={Form.csrf()} />
-	<Fragment set:html={Form.method('put')} />
-	<Fragment set:html={Form.method('"')} />
+	{Form.csrf()}
+	{Form.method('put')}
+	{Form.method('"')}
 </form>
 <ul lang={Lang.locale()}>
 	<li>{Lang.t('Dashboard')}</li>
@@ -46,7 +46,7 @@ export interface Props {
 	<li>{Str.words('日本語 👍 é\nend', 2.5)}</li>
 	<li>{Str.words('At least one', 0)}</li>
 </ul>
-<Fragment set:html={Form.method(props.evil)} />
+{Form.method(props.evil)}
 <ul>
 	<li title={Lang.t(props.evil)}>{Lang.t(props.evil)}</li>
 	<li title={Lang.t(':name :NAME', { name: props.evil })}>{Lang.t(':name :NAME', { name: props.evil })}</li>
