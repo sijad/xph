@@ -5,7 +5,11 @@ export interface Server extends FormHelpers {}
 ---
 
 <script is:server>
-	import "go.laravel.com/web"
+	import (
+		"reflect"
+
+		"go.laravel.com/web"
+	)
 
 	request, ok := ctx.(*web.Request)
 	if !ok {
@@ -13,11 +17,14 @@ export interface Server extends FormHelpers {}
 	}
 	token := request.Session().Token()
 
-	return Server{
+	server := Server{
 		Csrf:  `<input type="hidden" name="_token" value="` + xph.Escape(token) + `" autocomplete="off">`,
 		Token: token,
-		Method: func(verb string) string {
-			return `<input type="hidden" name="_method" value="` + xph.Escape(verb) + `">`
-		},
 	}
+	// By reflection, as the application's own types can change the name of the verb's type.
+	method := reflect.ValueOf(&server.Method).Elem()
+	method.Set(reflect.MakeFunc(method.Type(), func(args []reflect.Value) []reflect.Value {
+		return []reflect.Value{reflect.ValueOf(`<input type="hidden" name="_method" value="` + args[0].String() + `">`)}
+	}))
+	return server
 </script>
