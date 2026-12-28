@@ -109,7 +109,10 @@ export const syntaxErrors = (text: string): readonly Diagnostic[] =>
 
 export const message = (diagnostic: Diagnostic) => flattenDiagnosticMessage(diagnostic, '\n');
 
-/** A branded primitive, such as `string & { [brand]: true }`, as the primitive; others as they are. */
+/**
+ * A branded primitive, such as `string & { [brand]: true }`, as the primitive; others as they are.
+ * So is `string & {}`, which keeps the literals next to it in a union, for completions.
+ */
 export const unbranded = (type: Type): Type =>
 	(type.isIntersectionType() && type.getTypes().find((part) => part.flags & PRIMITIVE)) || type;
 const PRIMITIVE = TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BooleanLike;

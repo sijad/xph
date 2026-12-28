@@ -1,0 +1,12 @@
+---
+import type { AppHelpers } from '../contracts';
+
+export interface Server extends AppHelpers {}
+---
+
+<script is:server>
+	Server {
+		name: || laravel::config().app.name.clone(),
+		env: || laravel::config().app.env.to_string(),
+	}
+</script>

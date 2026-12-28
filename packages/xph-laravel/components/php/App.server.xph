@@ -1,0 +1,12 @@
+---
+import type { AppHelpers } from '../contracts';
+
+export interface Server extends AppHelpers {}
+---
+
+<script is:server>
+	return [
+		'name' => fn () => config('app.name'),
+		'env' => fn () => app()->environment(),
+	];
+</script>

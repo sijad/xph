@@ -1,0 +1,13 @@
+---
+import type { StrHelpers } from '../contracts';
+
+export interface Server extends StrHelpers {}
+---
+
+<script is:server>
+	use laravel::str::Str;
+
+	Server {
+		words: |text: &str, count: f64| text.words(count.max(1.0) as usize),
+	}
+</script>

@@ -772,7 +772,7 @@ export abstract class Expressions {
 			ts.TypeFlags.Null |
 			ts.TypeFlags.Undefined;
 		const validValue = (value: ts.Type): boolean =>
-			value.isUnionType() ? value.getTypes().every(validValue) : !!(value.flags & scalar);
+			ts.members(value).every((member) => !!(member.flags & scalar));
 		for (const part of ts.members(type)) {
 			if (validValue(part)) continue;
 			if (

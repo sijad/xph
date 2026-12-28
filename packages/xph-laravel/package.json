@@ -1,0 +1,29 @@
+{
+	"name": "xph-laravel",
+	"version": "0.0.0",
+	"description": "Laravel helpers for xph components, for Laravel in PHP, Rust and Go",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/sijad/xph.git",
+		"directory": "packages/xph-laravel"
+	},
+	"files": [
+		"components"
+	],
+	"type": "module",
+	"exports": {
+		"./php": "./components/php/index.js",
+		"./php/*": "./components/php/*.server.xph",
+		"./rust": "./components/rust/index.js",
+		"./rust/*": "./components/rust/*.server.xph",
+		"./go": "./components/go/index.js",
+		"./go/*": "./components/go/*.server.xph"
+	},
+	"devDependencies": {
+		"xph": "workspace:^"
+	},
+	"peerDependencies": {
+		"xph": "workspace:^"
+	}
+}

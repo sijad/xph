@@ -1,0 +1,8 @@
+{
+	"Dashboard": "Tablero",
+	"Welcome back, :name!": "¡Bienvenido de nuevo, :name!",
+	":count comments": { "one": ":count comentario", "other": ":count comentarios" },
+	":count comment|:count comments": ":count comentario|:count comentarios",
+	":count likes": { "=0": "Sin me gusta", "one": ":count me gusta", "other": ":count me gustan" },
+	"{0} No likes|{1} :count like|[2,*] :count likes": "{0} Sin me gusta|{1} :count me gusta|[2,*] :count me gustan"
+}

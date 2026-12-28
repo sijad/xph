@@ -1,0 +1,13 @@
+---
+import type { FormHelpers } from '../contracts';
+
+export interface Server extends FormHelpers {}
+---
+
+<script is:server>
+	return [
+		'csrf' => fn () => (string) csrf_field(),
+		'token' => fn () => csrf_token(),
+		'method' => fn (string $verb) => (string) method_field(e($verb)),
+	];
+</script>

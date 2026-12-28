@@ -912,6 +912,63 @@ export interface Props { field: PhpFunction<{ title: string }> }
 	});
 });
 
+it.each(['php', 'js', 'go', 'rust'] as const)(
+	'takes `string & {}` as a string on the %s target',
+	async (target) => {
+		const { diagnostics, server } = await compile(
+			`---
+type Other = string & {};
+export interface Server { method(verb: 'put' | 'delete' | (string & {})): string }
+export interface Props { size: 'small' | Other; other: string }
+---
+<script is:server>
+</script>
+<p title={server.method('put')}>{server.method(props.size)}{server.method(props.other)}</p>`,
+			{ target, contractsOnly: true },
+		);
+		expect(diagnostics).toEqual([]);
+		expect(JSON.stringify(server)).toContain('{"kind":"string","pattern":"(string & {})"}');
+	},
+);
+
+it.each(['php', 'js', 'go', 'rust'] as const)(
+	'uses `string & {}` as a string in templates on the %s target',
+	async (target) => {
+		const compiled = async (type: (values: string) => string) => {
+			const { code, diagnostics } = await compile(
+				`---
+export interface Props { size: ${type("'a' | 'b'")}; other: ${type('')}; maybe?: ${type("'a'")} }
+---
+<p class={props.size} title={\`x \${props.other}\`} style={{ color: props.size }}>
+{props.size}{props.other}{props.maybe}{props.size + props.other}
+{props.size === 'a' && 'A'}{props.other === 'b' ? 'B' : 'C'}{props.maybe !== 'a' && 'D'}
+{props.size ? 'E' : 'F'}{props.maybe ?? 'G'}
+</p>`,
+				{ target },
+			);
+			return { code, diagnostics };
+		};
+		const open = await compiled((values) => (values ? `${values} | (string & {})` : 'string & {}'));
+		expect(open.diagnostics).toEqual([]);
+		// The same code as for a string.
+		expect(open.code).toBe((await compiled(() => 'string')).code);
+	},
+);
+
+it('does not read members of `string & {}`, nor render other intersections', async () => {
+	const messages = async (type: string, code: string) =>
+		(
+			await compile(`---\nexport interface Props { v: ${type} }\n---\n<p title={${code}}></p>`, {
+				target: 'js',
+			})
+		).diagnostics.map(({ message }) => message);
+	expect(await messages('string & {}', 'props.v.length')).toEqual(
+		await messages('string', 'props.v.length'),
+	);
+	expect(await messages('string & {}', 'props.v.length')).not.toEqual([]);
+	expect(await messages('string & { a: string }', 'props.v')).not.toEqual([]);
+});
+
 it('does not erase runtime members from primitive intersections', async () => {
 	const result = await compile(
 		`---

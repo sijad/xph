@@ -452,6 +452,26 @@ it('recompiles what uses a shared file when its contract changes', async () => {
 	);
 });
 
+it('completes the suggested values of a string', async () => {
+	const verb = "'put' | 'delete' | (string & {})";
+	const source = `---\nimport Form from './Form.server.xph';\n---\n<Form>{({ method }) => <p>{method('')}</p>}</Form>`;
+	const root = await project({
+		'src/Form.server.xph':
+			`---\nexport interface Server { method(verb: ${verb}): string }\n---\n` +
+			block("return ['method' => fn ($verb) => $verb];"),
+		'src/Page.xph': source,
+	});
+	const server = new LanguageServer(() => {}, { root });
+	const uri = pathToFileURL(join(root, 'src/Page.xph')).href;
+	server.documents.set(uri, { text: source, version: 1 });
+	const line = source.split('\n')[3];
+	const { items }: any = await server.query('textDocument/completion', {
+		textDocument: { uri },
+		position: { line: 3, character: line.indexOf("('") + 2 },
+	});
+	expect(items.map((item: any) => item.label)).toEqual(['delete', 'put']);
+});
+
 it('types the callback in the editor', async () => {
 	const source = `---\nimport Stamp from './Stamp.server.xph';\n---\n<Stamp>{({ stamp }) => <p>{stamp(1)}</p>}</Stamp>`;
 	const root = await project({
