@@ -12,8 +12,11 @@ export interface Server extends FormHelpers {}
 	Server {
 		csrf: csrf.to_string(),
 		token,
-		method: |verb| {
-			format!(r#"<input type="hidden" name="_method" value="{verb}">"#)
+		method: |verb: &str| {
+			format!(
+				r#"<input type="hidden" name="_method" value="{}">"#,
+				xph::escape(verb)
+			)
 		},
 	}
 </script>

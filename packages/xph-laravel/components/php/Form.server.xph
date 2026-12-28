@@ -8,7 +8,6 @@ export interface Server extends FormHelpers {}
 	return [
 		'csrf' => (string) csrf_field(),
 		'token' => csrf_token(),
-		// Props can hold other values at runtime, which older versions of Laravel 13 do not escape.
 		'method' => fn (string $verb) => (string) method_field(e($verb)),
 	];
 </script>

@@ -6,9 +6,8 @@ import { App, Form, Lang, Route, Str } from 'xph-laravel/TARGET';
 	{({ csrf, token, method }) => (
 		<form data-token={token}>
 			<Fragment set:html={csrf} />
-			<Fragment set:html={method('PUT')} />
-			<Fragment set:html={method('PATCH')} />
-			<Fragment set:html={method('DELETE')} />
+			<Fragment set:html={method('put')} />
+			<Fragment set:html={method('"')} />
 		</form>
 	)}
 </Form>

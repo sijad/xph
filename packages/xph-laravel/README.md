@@ -137,7 +137,7 @@ import { Form, Lang, Route } from 'xph-laravel/php';
 			{({ url }) => (
 				<form method="post" action={url('/profile')}>
 					<Fragment set:html={csrf} />
-					<Fragment set:html={method('PUT')} />
+					<Fragment set:html={method('put')} />
 					<Lang>{({ t }) => <button>{t('Save')}</button>}</Lang>
 				</form>
 			)}

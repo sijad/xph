@@ -8,16 +8,13 @@ export interface AppHelpers {
 	env: string;
 }
 
-/** The methods that a form can only send through a hidden field. */
-export type FormMethod = 'PUT' | 'PATCH' | 'DELETE';
-
 export interface FormHelpers {
 	/** The hidden field that holds the CSRF token, as HTML. */
 	csrf: string;
 	/** The CSRF token itself, such as for a `<meta>` tag or `fetch`. */
 	token: string;
-	/** The hidden field that makes a form send another method than POST, as HTML. */
-	method(verb: FormMethod): string;
+	/** The hidden field that makes a form send another method, such as `put`, as HTML. */
+	method(verb: 'get' | 'post' | 'put' | 'patch' | 'delete' | (string & {})): string;
 }
 
 export interface LangHelpers {
