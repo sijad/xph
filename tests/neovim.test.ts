@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, writeFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, symlink, writeFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { it } from 'vitest';
@@ -67,11 +67,17 @@ it.skipIf(!hasNeovim)(
 			'ui/Input.xph': mistake,
 			'ui/Card.xph': `---\nimport Text from './Text.xph';\n---\n<Text />${mistake}`,
 			'ui/Text.xph': '<i></i>',
+			'unrelated/package.json': '{"name":"unrelated"}',
+			'unrelated/Page.xph': mistake,
 		};
 		try {
 			for (const [name, text] of Object.entries(files)) {
 				await mkdir(dirname(join(root, name)), { recursive: true });
 				await writeFile(join(root, name), text);
+			}
+			for (const name of ['app', 'other']) {
+				await mkdir(join(root, name, 'node_modules'));
+				await symlink(join(root, 'ui'), join(root, name, 'node_modules/ui'), 'junction');
 			}
 			execFileSync(
 				'nvim',

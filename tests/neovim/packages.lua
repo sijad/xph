@@ -49,4 +49,10 @@ expect('/ui/Input.xph', '/app', 'js')
 -- A package with a config keeps it.
 expect('/own/Button.xph', '/own', 'php')
 assert(#vim.lsp.get_clients() == 3)
+-- A component that is in no package of the project is not the project's.
+vim.cmd.edit(root .. '/unrelated/Page.xph')
+assert(vim.b.xph_root == nil and vim.b.xph_target == nil)
+for _, client in ipairs(vim.lsp.get_clients({ bufnr = 0 })) do
+  assert(client.root_dir == root .. '/unrelated')
+end
 vim.cmd('qa!')

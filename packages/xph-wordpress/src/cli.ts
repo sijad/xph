@@ -6,6 +6,7 @@ import { createLogger, dev, inside } from './dev.js';
 import {
 	configPath,
 	configReloader,
+	inputsOf,
 	jsonReport,
 	loadConfig,
 	outDirOf,
@@ -86,7 +87,10 @@ async function main() {
 				logger.info('config changed, rebuilding');
 			}
 			const started = performance.now();
-			const result = await rebuild({ dev: true, client, sourceOnly, changed });
+			const result = await rebuild({ dev: true, client, sourceOnly, changed }).catch((error) => {
+				watch(inputsOf(error));
+				throw error;
+			});
 			watch(result.inputs);
 			const errors = report(result.diagnostics);
 			if (errors) throw new Error(errors);

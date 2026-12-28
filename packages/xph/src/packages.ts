@@ -102,7 +102,8 @@ function runtimeResolver(conditions?: string[]): ResolverFactory {
 
 /**
  * The file that the server must import for a package's specifier in `directory`, if the project's
- * root leads to another or none: packages can have dependencies that the project does not.
+ * root leads to another or none: packages can have dependencies that the project does not, and
+ * `imports` of their own, such as `#db`.
  */
 export function ownDependency(
 	specifier: string,
@@ -110,7 +111,7 @@ export function ownDependency(
 	root: string,
 	conditions?: string[],
 ): string | undefined {
-	if (!isBare(specifier) || specifier.startsWith('#') || isBuiltin(specifier)) return;
+	if (!isBare(specifier) || isBuiltin(specifier)) return;
 	const runtime = runtimeResolver(conditions);
 	const { path } = runtime.sync(resolve(directory), specifier);
 	if (!path || path === runtime.sync(resolve(root), specifier).path) return;

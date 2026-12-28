@@ -2,7 +2,7 @@ export { compile } from './compiler.js';
 export { frontmatterConstants } from './literal.js';
 export { linkRust, type RustComponent, type RustLinkOptions } from './rust/link.js';
 export { linkGo, type GoComponent, type GoLinkOptions } from './go/link.js';
-export { build, createBuilder, stylesOnly, updateOf } from './build.js';
+export { build, createBuilder, inputsOf, stylesOnly, updateOf } from './build.js';
 export { cssClasses, resolveCSS } from './bundle.js';
 export { islandPath } from './islands.js';
 export { withoutAlias } from './aliases.js';

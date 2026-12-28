@@ -401,7 +401,10 @@ function analyzeIndex(
 	const members: TagMembers = new Map();
 	for (const [name, file] of components)
 		addMember(members, name, bindComponent(ctx, fm, n, sf, name, file));
-	for (const [name, member] of members) fm.prefix += `declare ${declareMember(name, member)}\n`;
+	declareMemberTypes(fm, n, sf, members, [
+		...bindings,
+		...(namespace ? [{ name: namespace, exported: undefined }] : []),
+	]);
 	if (namespace && members.has(namespace) && uses.value(namespace))
 		throw new Error('Import components separately from values that the frontmatter uses.');
 
@@ -735,7 +738,13 @@ async function analyzeIsland(
 }
 
 /** The components that a template uses of an import, by name: `Menu`, and in it `Item`. */
-type TagMembers = Map<string, { signature?: string; members: TagMembers }>;
+type TagMembers = Map<string, TagMember>;
+interface TagMember {
+	signature?: string;
+	members: TagMembers;
+	/** What it stands for, if it is no component but a type that the frontmatter uses. */
+	alias?: string;
+}
 
 function addMember(members: TagMembers, name: string, signature: string) {
 	const [first, ...rest] = name.split('.');
@@ -754,10 +763,11 @@ function addMember(members: TagMembers, name: string, signature: string) {
  */
 function declareMember(
 	name: string,
-	{ signature, members }: { signature?: string; members: TagMembers },
+	{ signature, members }: TagMember,
 	modifier = 'declare ',
 ): string {
 	const inner = [...members].map(([member, of], i) => {
+		if (of.alias) return `export import ${member} = ${of.alias};`;
 		const local = `__xph_member_${i}`;
 		return `${declareMember(local, of, '')} export { ${local} as ${member} };`;
 	});
@@ -765,6 +775,78 @@ function declareMember(
 		...(signature ? [`function ${name}${signature}`] : []),
 		...(inner.length ? [`namespace ${name} { ${inner.join(' ')} }`] : []),
 	].join(` ${modifier}`);
+}
+
+/**
+ * Declare the components of an index file, with the types that the frontmatter uses of the same
+ * namespaces: `UI.Size` beside `<UI.Button>`.
+ */
+function declareMemberTypes(
+	fm: Frontmatter,
+	n: ts.ImportDeclaration,
+	sf: ts.SourceFile,
+	members: TagMembers,
+	bindings: { name: string; exported?: string }[],
+) {
+	const module = `__xph_module_${n.getStart(sf)}`;
+	const aliases: { alias: string; name: ts.Identifier }[] = [];
+	for (const names of typePaths(sf)) {
+		const path = names.map(({ text }) => text);
+		const binding = bindings.find(({ name }) => name === path[0]);
+		let member = binding && members.get(path[0]);
+		for (let i = 1; member && i < path.length; i++) {
+			const known: TagMember | undefined = member.members.get(path[i]);
+			if (!known) {
+				const from = binding!.exported ? [module, binding!.exported] : [module];
+				const alias = [...from, ...path.slice(1, i + 1)].join('.');
+				member.members.set(path[i], { members: new Map(), alias });
+				aliases.push({ alias, name: names[i] });
+			}
+			member = known?.alias ? undefined : known;
+		}
+	}
+	if (aliases.length) fm.prefix += `import * as ${module} from ${n.moduleSpecifier.getText(sf)};\n`;
+	const start = fm.prefix.length;
+	for (const [name, member] of members) fm.prefix += `declare ${declareMember(name, member)}\n`;
+	// A type that the index file does not export is an error where the frontmatter uses it.
+	const mappings = aliases.map(({ alias, name }) => {
+		const generatedEnd = fm.prefix.indexOf(` = ${alias};`, start) + 3 + alias.length;
+		return {
+			generatedStart: generatedEnd - name.text.length,
+			generatedEnd,
+			sourceStart: fm.start + name.getStart(sf),
+			sourceEnd: fm.start + name.end,
+		};
+	});
+	fm.prefixMappings.push(...mappings.sort((a, b) => a.generatedStart - b.generatedStart));
+}
+
+/** The types of namespaces that a file uses, such as `UI` and `Size` for `UI.Size`. */
+function typePaths(sf: ts.SourceFile): ts.Identifier[][] {
+	const found: ts.Identifier[][] = [];
+	const pathOf = (node: ts.Node): ts.Identifier[] | undefined => {
+		if (ts.isIdentifier(node)) return [node];
+		const [left, right] = ts.isQualifiedName(node)
+			? [node.left, node.right]
+			: ts.isPropertyAccessExpression(node)
+				? [node.expression, node.name]
+				: [];
+		const path = left && pathOf(left);
+		return path && right && ts.isIdentifier(right) ? [...path, right] : undefined;
+	};
+	const visit = (node: ts.Node) => {
+		// `extends UI.Props` has an expression.
+		const name = ts.isExpressionWithTypeArguments(node)
+			? node.expression
+			: ts.isQualifiedName(node)
+				? node
+				: undefined;
+		const path = name && pathOf(name);
+		if (path && path.length > 1) found.push(path);
+		if (name !== node) ts.forEachChild(node, visit);
+	};
+	for (const statement of sf.statements) visit(statement);
+	return found;
 }
 
 async function readSvg(file: string): Promise<SvgImport> {

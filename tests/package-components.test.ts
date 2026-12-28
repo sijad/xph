@@ -17,6 +17,7 @@ import {
 	build,
 	check,
 	createBuilder,
+	inputsOf,
 	inspectComponents,
 	renderComponent,
 } from '../packages/xph/src/index.js';
@@ -358,6 +359,28 @@ describe('components from packages', () => {
 		expect(server!.code).toMatch(/from 'dep'[^]*import\('dep'\)[^]*import\('node:fs'\)/);
 	});
 
+	it('use the `imports` of their package in server blocks', async () => {
+		const own = (value: string) => ({
+			'package.json': `{"name":"${value}","type":"module","imports":{"#v":"./v.js"}}`,
+			'v.js': `export const v = '${value}';`,
+		});
+		const show = `---\nexport interface Server { v: string }\n---\n<script is:server>\nimport { v } from '#v';\nreturn { v };\n</script>\n<i>{server.v}</i>`;
+		const root = await project({
+			...inside('node_modules/ui', { ...own('ui'), 'T.xph': show }),
+			...page(`import T from 'ui/T.xph';\nimport Own from './Own.xph';`, '<T /><Own />'),
+			'src/Own.xph': show,
+			...own('app'),
+		});
+		expect(await render(root)).toBe('<i>ui</i><i>app</i>');
+		await rm(join(root, 'v.js'));
+		await write(root, {
+			'package.json': '{"name":"app","type":"module"}',
+			...page(`import T from 'ui/T.xph';`, '<T />'),
+			'src/Own.xph': '',
+		});
+		expect(await render(root)).toBe('<i>ui</i>');
+	});
+
 	it('are linked to dependencies that only NODE_PATH has for the project', async () => {
 		// As pnpm sets it for the commands of packages. Only a process of its own reads it.
 		const root = await project({
@@ -432,6 +455,54 @@ import Other from '~/Other.xph';
 		]);
 		// Not when asked about certain components.
 		expect(await check(config, { files: [join(root, 'src/Page.xph')] })).toEqual([]);
+	});
+
+	it.each(['tsconfig', 'git'])('are not checked in build output: %s', async (by) => {
+		const index = `export { default as A } from './A.xph';`;
+		const root = await project({
+			'src/index.ts': index,
+			'src/A.xph': '<b></b>',
+			'build/index.js': index,
+			'index.js': index,
+			...(by === 'git'
+				? { '.gitignore': 'build/' }
+				: { 'tsconfig.json': '{"compilerOptions":{"outDir":"build"}}' }),
+		});
+		if (by === 'git') execFileSync('git', ['init', '-q'], { cwd: root });
+		const found = await check({ ...js(root), outDir: 'out' });
+		expect(found.map(({ filename }) => filename)).toEqual([join(root, 'index.js')]);
+	});
+
+	it('can be in one namespace with types', async () => {
+		const root = await project({
+			...inside('node_modules/@acme/ui', {
+				...ui,
+				'form.ts': `export { default as Input } from './src/Input.xph';\nexport interface Field<T> { value: T }\n`,
+				'form.js': '',
+			}),
+		});
+		await rm(join(root, 'node_modules/@acme/ui/form.js'));
+		const front = (size: string) => `import * as UI from '@acme/ui';
+import { Form as F } from '@acme/ui';
+type Size = ${size};
+interface Field extends F.Field<string> { size?: UI.Size }
+export interface Props { a?: UI.Form.Field<number>; b?: Field; c?: typeof UI.version }`;
+		const body = '<UI.Button label="a" /><UI.Form.Input /><F.Input />{props.a?.value}';
+		await write(root, page(front('UI.Size'), body));
+		expect(await render(root)).toBe('<button>a</button><input><input>');
+		const errors = async () =>
+			(await build(js(root), { write: false })).diagnostics.map(({ message, start, end }) => [
+				message,
+				page(front('UI.Sise'), body)['src/Page.xph'].slice(start, end),
+			]);
+		await write(root, page(front('UI.Sise'), body));
+		expect(await errors()).toEqual([
+			[expect.stringContaining(`has no exported member 'Sise'`), 'Sise'],
+		]);
+		await write(root, page(front('UI.Size'), body.replace('?.value', '?.value.trim')));
+		expect((await errors()).map(([message]) => message)).toEqual([
+			expect.stringContaining(`'trim' does not exist on type 'number'`),
+		]);
 	});
 
 	it('are found when an alias also matches', async () => {
@@ -670,9 +741,12 @@ import Other from '~/Other.xph';
 				'<B label="a" /><Other />',
 			),
 		});
-		await expect(build(js(root), { write: false })).rejects.toThrow(
-			'Two components have the id npm/@acme/ui/src/Button',
-		);
+		const lock = join(root, 'node_modules/.package-lock.json');
+		await writeFile(lock, '{}');
+		const error = await build(js(root), { write: false }).catch((e) => e);
+		expect(error.message).toContain('Two components have the id npm/@acme/ui/src/Button');
+		// An install can fix it, so `xph dev` watches for one.
+		expect(inputsOf(error)).toContain(lock);
 	});
 });
 

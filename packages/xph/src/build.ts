@@ -116,6 +116,10 @@ export function updateOf(
 /** The output directory: the config's, or the target's default. */
 export const outDirOf = (config: Config) => config.outDir ?? targetOf(config.target).defaultOutDir;
 
+/** The files that a build read before it threw `error`, to watch for a change that fixes it. */
+export const inputsOf = (error: unknown): string[] =>
+	(error as { inputs?: string[] } | undefined)?.inputs ?? [];
+
 export async function build(config: Config, options: BuildOptions = {}): Promise<BuildResult> {
 	return buildProject(config, options);
 }
@@ -211,6 +215,7 @@ async function compileComponents(
 		);
 	};
 	// 1. Discover components in dependency order from their imports and contracts.
+	const read = new Set<string>();
 	const firsts = new Map<string, CompileResult>(),
 		order: string[] = [],
 		active = new Set<string>();
@@ -218,6 +223,7 @@ async function compileComponents(
 		if (active.has(file)) throw new Error('Circular component dependency: ' + file);
 		if (firsts.has(file)) return;
 		const own = discovered.has(file) && isInside(realSource, await realpath(file));
+		if (!own) read.add(file);
 		if (!own && !isPackageFile(root, srcDir, file))
 			throw new Error(
 				'Components must be .xph files inside srcDir and outside excluded directories: ' + file,
@@ -241,12 +247,18 @@ async function compileComponents(
 					renderers: config.renderers,
 					root,
 				});
+		for (const input of first.inputs ?? []) read.add(input);
 		for (const { file: child } of componentImports(file, first)) await visit(child);
 		firsts.set(file, first);
 		order.push(file);
 		active.delete(file);
 	}
-	for (const file of sources) await visit(file);
+	try {
+		for (const file of sources) await visit(file);
+	} catch (error) {
+		// Changes to these, such as an install, may fix it.
+		throw Object.assign(error as Error, { inputs: [...read] });
+	}
 
 	// Styles can depend on PostCSS configuration and plugin inputs outside the component. An import
 	// through an alias may not say that it is one, but what it compiled to does.

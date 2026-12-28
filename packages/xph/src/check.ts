@@ -1,8 +1,9 @@
-import { basename, dirname } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import { build } from './build.js';
 import { eachScript } from './importers.js';
 import { resolveModule } from './packages.js';
 import { isInside, projectPaths } from './paths.js';
+import { exec } from './process.js';
 import * as ts from './ts.js';
 import type { Config, Diagnostic } from './types.js';
 export { run, analyzePHP } from './php/check.js';
@@ -15,6 +16,28 @@ export interface CheckOptions {
 	 * server that is missing or fails is a warning with `auto`, and an error with `required`.
 	 */
 	lsp?: 'auto' | 'required';
+}
+
+/** Those of `files` that are build output: in the `outDir` of their tsconfig.json, or ignored by Git. */
+async function builtFiles(files: string[], root: string): Promise<Set<string>> {
+	const built = new Set(
+		files.filter((file) => {
+			const config = ts.findConfig(dirname(file));
+			if (!config) return false;
+			const { outDir } = ts.api().parseConfigFile(config).options;
+			return !!outDir && isInside(resolve(dirname(config), outDir), resolve(file));
+		}),
+	);
+	try {
+		const { stdout } = await exec('git', ['check-ignore', '-z', '--stdin'], {
+			cwd: root,
+			input: files.join('\0'),
+		});
+		for (const file of stdout.split('\0')) if (file) built.add(file);
+	} catch {
+		// Git is not installed.
+	}
+	return built;
 }
 
 /**
@@ -45,7 +68,11 @@ async function missingComponents(config: Config, outDir: string): Promise<Diagno
 			});
 		}
 	});
-	return found.sort((a, b) => (a.filename! < b.filename! ? -1 : 1));
+	if (!found.length) return found;
+	const built = await builtFiles([...new Set(found.map(({ filename }) => filename!))], root);
+	return found
+		.filter(({ filename }) => !built.has(filename!))
+		.sort((a, b) => (a.filename! < b.filename! ? -1 : 1));
 }
 
 export async function check(config: Config, options: CheckOptions = {}): Promise<Diagnostic[]> {

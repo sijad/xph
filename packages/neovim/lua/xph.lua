@@ -41,6 +41,36 @@ local function config_saved(path, name, treesitter)
   end
 end
 
+---Whether files in a directory can import those of a file's package: one in node_modules, or one
+---that node_modules links to, as in a workspace.
+---@param directory string
+---@param file string
+---@return boolean
+local function has_package(directory, file)
+  if file:find('[/\\]node_modules[/\\]') then
+    return true
+  end
+  local package = vim.fs.root(file, 'package.json')
+  local ok, manifest = pcall(function()
+    return vim.json.decode(table.concat(vim.fn.readfile(package .. '/package.json'), '\n'))
+  end)
+  local name = ok and type(manifest) == 'table' and manifest.name
+  if type(name) ~= 'string' or name == '' then
+    return false
+  end
+  local real = vim.uv.fs_realpath(package)
+  while true do
+    if vim.uv.fs_realpath(directory .. '/node_modules/' .. name) == real then
+      return true
+    end
+    local parent = vim.fs.dirname(directory)
+    if parent == directory then
+      return false
+    end
+    directory = parent
+  end
+end
+
 ---Enable the xph language server. Requires Neovim 0.11+ and xph on PATH.
 ---@param opts? vim.lsp.ClientConfig|{treesitter: boolean, php: boolean, rust: boolean, go: boolean}
 function M.setup(opts)
@@ -55,11 +85,26 @@ function M.setup(opts)
   lsp_opts.rust = nil
   lsp_opts.go = nil
   local group = vim.api.nvim_create_augroup('xph_lsp', { clear = true })
-  ---The project of the component that was open last.
-  local last_root
+  ---The project of the component that was open last, and the component's directory.
+  local last_root, last_directory
   ---The directory of a component's config. One of a package has none, and is the project's that uses it.
   local function project(bufnr)
-    return vim.fs.root(bufnr, 'xph.config.ts') or last_root or vim.fs.root(vim.fn.getcwd(), 'xph.config.ts')
+    local own = vim.fs.root(bufnr, 'xph.config.ts')
+    if own then
+      return own
+    end
+    local file = vim.api.nvim_buf_get_name(bufnr)
+    if last_root and (has_package(last_root, file) or has_package(last_directory, file)) then
+      return last_root
+    end
+    local cwd_root = vim.fs.root(vim.fn.getcwd(), 'xph.config.ts')
+    return cwd_root and has_package(cwd_root, file) and cwd_root or nil
+  end
+  local function entered(bufnr)
+    if vim.b[bufnr].xph_root then
+      last_root = vim.b[bufnr].xph_root
+      last_directory = vim.fs.dirname(vim.api.nvim_buf_get_name(bufnr))
+    end
   end
   local function attach(bufnr)
     if vim.bo[bufnr].filetype ~= 'xph' or vim.api.nvim_buf_get_name(bufnr) == '' then
@@ -104,7 +149,7 @@ function M.setup(opts)
   vim.api.nvim_create_autocmd('BufEnter', {
     group = group,
     callback = function(event)
-      last_root = vim.b[event.buf].xph_root or last_root
+      entered(event.buf)
     end,
   })
   vim.api.nvim_create_autocmd('BufWritePost', {
@@ -120,7 +165,7 @@ function M.setup(opts)
       attach(bufnr)
     end
   end
-  last_root = vim.b.xph_root or last_root
+  entered(vim.api.nvim_get_current_buf())
 end
 
 return M
