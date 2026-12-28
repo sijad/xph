@@ -21,6 +21,8 @@ const props = `interface Props {
   html: SafeHTML;
   maybe?: SafeHTML;
   either: SafeHTML | string;
+  on: boolean;
+  htmls: SafeHTML[];
 }`;
 
 // Each template expression rule applies to every target, with the same message.
@@ -94,6 +96,54 @@ it.each([
 		'SafeHTML or text',
 		"{props.maybe ?? 'None'}",
 		'This can be SafeHTML or another type, which render differently. Use a condition or `||` to render each on its own.',
+	],
+	['condition before SafeHTML', '{props.on && props.html && <b/>}', undefined],
+	['condition and SafeHTML, or text', "{(props.on && props.html) || 'x'}", undefined],
+	['conditions before markup', '{props.on && <b/> && <i/>}', undefined],
+	['condition and markup, or text', "{(props.on && <b/>) || 'none'}", undefined],
+	['SafeHTML or nothing', "{props.maybe ?? ''}", undefined],
+	['SafeHTML or text as a condition', '{props.either && <b/>}', undefined],
+	['list of SafeHTML', '{[props.html, props.maybe].map((y) => y)}', undefined],
+	[
+		'SafeHTML or a string',
+		'{props.maybe ?? props.name}',
+		'This can be SafeHTML or another type, which render differently. Use a condition or `||` to render each on its own.',
+	],
+	[
+		'SafeHTML or a string in a condition',
+		"{(props.on ? props.html : props.name) || 'x'}",
+		'This can be SafeHTML or another type, which render differently. Use a condition or `||` to render each on its own.',
+	],
+	[
+		'list of SafeHTML and strings',
+		'{[props.html, props.name].map((y) => y)}',
+		'This can be SafeHTML or another type, which render differently. Use a condition or `||` to render each on its own.',
+	],
+	[
+		'list of SafeHTML and strings in markup',
+		'{[props.html, props.name].map((y) => <i>{y}</i>)}',
+		'This can be SafeHTML or another type, which render differently. Use a condition or `||` to render each on its own.',
+	],
+	[
+		'lists of SafeHTML or of strings',
+		'{(props.on ? [props.html] : props.items).map((y) => y)}',
+		'This can be SafeHTML or another type, which render differently. Use a condition or `||` to render each on its own.',
+	],
+	['lists of SafeHTML', '{(props.on ? [props.html] : props.htmls).map((y) => y)}', undefined],
+	[
+		'markup in an attribute',
+		'<p title={<b/>} />',
+		'Only scalar values can be rendered as text or attributes.',
+	],
+	[
+		'markup in a template literal',
+		'{`a${<b/>}`}',
+		'Template literals can insert only strings and numbers.',
+	],
+	[
+		'comparison of markup',
+		"{(<b/>) === 'x' ? 1 : 2}",
+		'Strict comparisons support scalar values only.',
 	],
 	[
 		'optional string as SafeHTML',
@@ -262,4 +312,18 @@ it.each([
 ])('names the types of Props alike whatever the template uses: %s', async (_name, ...page) => {
 	const names = ['PageItem', 'PageOther'];
 	expect(await contractTypes(...(page as [string, string?]))).toEqual({ go: names, rust: names });
+});
+
+it.each([
+	["const x = [icon, 'a'];", '{x.map((y) => y)}', true],
+	["const text: string = 'a';\nconst x = 1 > 2 ? icon : text;", '{x}', true],
+	['const x = [icon, icon];', '{x.map((y) => y)}', false],
+	['const x = icon;', '{x}', false],
+	["const x = [icon, ''];\nx.push('<b>');", '{x.map((y) => y)}', true],
+	["const x: string[] = [icon, 'a'];", '{x.map((y) => y)}', false],
+])('SafeHTML in a constant: %s', async (constant, template, mixed) => {
+	const source = `---\nconst icon = '<svg></svg>' as SafeHTML;\n${constant}\n---\n${template}`;
+	const expected = mixed ? [expect.stringContaining('This can be SafeHTML or another type')] : [];
+	for (const target of ['php', 'rust', 'go', 'js'] as const)
+		expect(await messages(source, target), target).toEqual(expected);
 });

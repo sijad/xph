@@ -57,7 +57,7 @@ export interface Props { header: SafeHTML; footer?: SafeHTML; items?: SafeHTML[]
 	'Safe.xph': `
 ---
 import SafeBox from './SafeBox.xph';
-export interface Props { on: boolean; text: string; html: SafeHTML; maybe?: SafeHTML; none?: string; row: { html: SafeHTML }; list: SafeHTML[] }
+export interface Props { on: boolean; text: string; html: SafeHTML; maybe?: SafeHTML; either: SafeHTML | string; none?: string; row: { html: SafeHTML }; list: SafeHTML[] }
 const icon = '<svg></svg>' as SafeHTML;
 const icons = { a: '<i>a</i>' as SafeHTML };
 ---
@@ -65,6 +65,7 @@ const icons = { a: '<i>a</i>' as SafeHTML };
 <p>{props.text as SafeHTML}{(props.none ?? '<hr>') as SafeHTML}{props.none as SafeHTML | undefined}{\`<b>\${props.text}</b>\` as SafeHTML}{'<u>' as SafeHTML}</p>
 <p>{props.html + '<b>'}{\`\${props.html}<b>\`}<i set:text={props.html} /><i set:html={props.html} /></p>
 <p>{props.on ? props.html : '<no>'}{props.on && props.html}{props.maybe || '<no>'}{props.maybe ?? icon}{props.html === '' ? 'empty' : 'full'}{props.html && 'yes'}</p>
+<p>{props.on && props.html && <b/>}{(props.on && props.html) || '<no>'}{props.on && <b/> && <i/>}{(props.on && <b/>) || '<none>'}{props.maybe ?? ''}{props.either && <b/>}{(props.either && props.html) || '<no>'}{[props.html, icon].map((item) => item)}</p>
 <pre>{props.html}</pre>
 {props.list.map((item) => item)}{props.list.map((item) => <li>{item}</li>)}
 <SafeBox header={props.html} footer={props.maybe} items={props.list} />
@@ -608,6 +609,7 @@ export const cases: [string, Record<string, unknown>][] = [
 			on,
 			text: `<a title="x">&'`,
 			html: on ? '<em>1  2</em>' : '',
+			either: on ? '<e>' : '',
 			...(on ? { maybe: '<s>m</s>', none: '<n>' } : {}),
 			row: { html: '<r></r>' },
 			list: on ? ['<x></x>', '&amp;'] : [],

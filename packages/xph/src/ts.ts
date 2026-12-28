@@ -114,9 +114,20 @@ export const unbranded = (type: Type): Type =>
 	(type.isIntersectionType() && type.getTypes().find((part) => part.flags & PRIMITIVE)) || type;
 const PRIMITIVE = TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BooleanLike;
 
-/** The types of a union, or the type itself, without the brands of primitives. */
+/** Whether a type is that of markup, `JSX.Element`, which is no text although it is a string. */
+const isMarkupType = (type: Type) =>
+	type.isIntersectionType() &&
+	type
+		.getTypes()
+		.some(
+			(part) =>
+				!!(part.flags & TypeFlags.Object) &&
+				part.getProperties().some((property) => property.name === '__xphMarkup'),
+		);
+
+/** The types of a union, or the type itself, without the brands of primitives other than markup. */
 export const members = (type: Type): readonly Type[] =>
-	(type.isUnionType() ? type.getTypes() : [type]).map(unbranded);
+	(type.isUnionType() ? type.getTypes() : [type]).map((t) => (isMarkupType(t) ? t : unbranded(t)));
 
 /** The name TypeScript uses for a file: it requests and stores names with `/` separators on
  * every platform, so a virtual file must be named this way to be matched by name. */

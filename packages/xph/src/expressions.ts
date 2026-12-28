@@ -814,13 +814,78 @@ export abstract class Expressions {
 			return this.fail(n, 'This string can be missing: use `as SafeHTML | undefined`.');
 		return n.expression;
 	}
+	/**
+	 * The types that a rendered value can come from. TypeScript reduces `SafeHTML | string` to
+	 * `string`, so only the type of each source tells whether it is SafeHTML. A variable's own type
+	 * is always one of them: a list can hold more than its literal, such as after `push()`.
+	 */
+	private sourceTypes(n: ts.Expression): ts.Type[] {
+		return this.sources(n).flatMap((source) => {
+			const own = this.checker.getTypeAtLocation(source);
+			const map = ts.isIdentifier(source) && this.mapOfItem(source);
+			if (!map) return [own];
+			const items = this.sources(map.list).flatMap((list) => {
+				if (ts.isArrayLiteralExpression(list))
+					return list.elements.flatMap((item) => this.sourceTypes(item));
+				const type = this.checker.getNonNullableType(this.checker.getTypeAtLocation(list));
+				return this.checker.isArrayType(type)
+					? [...this.checker.getTypeArguments(type as ts.TypeReference)]
+					: [];
+			});
+			return [own, ...items];
+		});
+	}
+	/** The `.map()` call whose callback has this identifier as its item. */
+	private mapOfItem(n: ts.Identifier) {
+		const declaration = this.checker.declaration(this.bindingSymbol(n));
+		if (!declaration || !ts.isParameterDeclaration(declaration)) return;
+		const map = this.mapCall(declaration.parent.parent);
+		return map?.item === declaration ? map : undefined;
+	}
+	/** The operands and constants that an expression's value can come from. */
+	private sources(n: ts.Expression): ts.Expression[] {
+		if (ts.isParenthesizedExpression(n)) return this.sources(n.expression);
+		if (ts.isConditionalExpression(n))
+			return [...this.sources(n.whenTrue), ...this.sources(n.whenFalse)];
+		if (ts.isBinaryExpression(n)) {
+			const operator = n.operatorToken.kind;
+			// What `&&` leaves of its left operand is falsy, which has no text to escape.
+			if (operator === ts.SyntaxKind.AmpersandAmpersandToken) return this.sources(n.right);
+			if (
+				operator === ts.SyntaxKind.BarBarToken ||
+				operator === ts.SyntaxKind.QuestionQuestionToken
+			)
+				return [...this.sources(n.left), ...this.sources(n.right)];
+		}
+		if (ts.isIdentifier(n)) {
+			const declaration = this.checker.declaration(this.bindingSymbol(n));
+			// A constant with a declared type is what it says, such as text.
+			if (
+				declaration &&
+				ts.isVariableDeclaration(declaration) &&
+				ts.isIdentifier(declaration.name) &&
+				declaration.initializer &&
+				!declaration.type &&
+				// Not in its own initializer, which would never end.
+				declaration.getSourceFile() === n.getSourceFile() &&
+				declaration.end <= n.getStart()
+			)
+				return [n, ...this.sources(declaration.initializer)];
+		}
+		return [n];
+	}
 	/** Whether an expression renders as HTML, without escaping: its type is SafeHTML. */
 	isHTML(node: ts.Expression): boolean {
-		const type = this.checker.getTypeAtLocation(node);
-		const { Null, Undefined } = ts.TypeFlags;
-		const present = (type.isUnionType() ? type.getTypes() : [type]).filter(
-			(t) => !(t.flags & (Null | Undefined)),
-		);
+		const { Null, Undefined, Never } = ts.TypeFlags;
+		const present = this.sourceTypes(node)
+			.flatMap((type) => (type.isUnionType() ? type.getTypes() : [type]))
+			// Those that render nothing are the same as HTML and as text.
+			.filter(
+				(t) =>
+					!(t.flags & (Null | Undefined | Never)) &&
+					!(t.isBooleanLiteralType() && !t.value) &&
+					!(t.isStringLiteralType() && !t.value),
+			);
 		const html = present.filter((t) => isSafeHTML(this.checker, t));
 		if (html.length && html.length < present.length)
 			this.fail(
