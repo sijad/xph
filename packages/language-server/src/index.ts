@@ -385,7 +385,7 @@ export class LanguageServer {
 						mapping.sourceEnd,
 						start + Math.max(1, diagnostic.end - diagnostic.pos),
 					);
-					const message = ts.message(diagnostic);
+					const message = ts.message(diagnostic).replaceAll('__xph_', '');
 					if (
 						!result.diagnostics.some(
 							(item) =>
@@ -948,7 +948,9 @@ export class LanguageServer {
 		if (method === 'textDocument/completion') return this.templateCompletion(query, at);
 		if (method === 'textDocument/definition') return this.templateDefinition(query, at);
 		const info = await ask();
-		return info ? { contents: info.contents } : null;
+		if (!info) return null;
+		const { contents } = info;
+		return { contents: { ...contents, value: contents.value.replaceAll('__xph_', '') } };
 	}
 	/** The file of a component by the name that the template calls it. */
 	private componentLocation({ uri, result }: TemplateQuery, name: string) {
@@ -1253,7 +1255,7 @@ export class LanguageServer {
 			);
 			if (!target) {
 				const location = this.componentLocation(query, code.slice(at, at + length));
-				// An import of shared server code is declared as a value and as a type.
+				// TypeScript finds an import of shared server code and its call signature.
 				if (location && !locations.some(({ uri }) => uri === location.uri))
 					locations.push(location);
 				continue;

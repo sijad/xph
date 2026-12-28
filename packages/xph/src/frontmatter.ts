@@ -30,7 +30,12 @@ import {
 	realComponent,
 	resolveModule,
 } from './packages.js';
-import { sharedCallback, type Expressions, type SharedImport } from './expressions.js';
+import {
+	INTERNAL_PREFIX,
+	sharedCallback,
+	type Expressions,
+	type SharedImport,
+} from './expressions.js';
 import { isCSSModule, isRemote, isStylesheet } from './bundle.js';
 import { readCSSModule } from './styles.js';
 import { ISLAND_FILE, islandName, islandPath, rendererFor, type Island } from './islands.js';
@@ -346,7 +351,8 @@ function bindComponent(
 
 /**
  * Declare the function of a component. Shared server code also has what its server block returns,
- * for `App.name()`: an interface of the same name keeps TypeScript's messages short.
+ * for `App.name()`. The interface has a name of its own, as the frontmatter can declare a type
+ * `App`; messages leave out its prefix.
  */
 function declareComponent(ctx: CompileContext, fm: Frontmatter, name: string, signature: string) {
 	const { props, server } = ctx.options.components?.[name] ?? {};
@@ -361,7 +367,8 @@ function declareComponent(ctx: CompileContext, fm: Frontmatter, name: string, si
 				: [],
 	});
 	const members = typeScriptType(server).slice(1);
-	return `interface ${name} { ${signature}${members}\ndeclare const ${name}: ${name};\n`;
+	const type = INTERNAL_PREFIX + name;
+	return `interface ${type} { ${signature}${members}\ndeclare const ${name}: ${type};\n`;
 }
 
 /** The members that a template renders of an import: `.Item` for `<Menu.Item>`, or none for `<Menu>`. */

@@ -382,6 +382,11 @@ it.each([
 		'{Stamp.stamp(1)}',
 		"Argument of type 'number' is not assignable to parameter of type 'string'.",
 	],
+	[
+		'a member of functions in brackets',
+		"{Stamp['length']}",
+		"Stamp has no 'length' in its Server contract.",
+	],
 	['an import as a value', '{Stamp}', 'Only scalar values can be rendered as text or attributes.'],
 	[
 		'an import without its props',
@@ -638,4 +643,46 @@ it('completes and finds the members of an import in the editor', async () => {
 			[pathToFileURL(join(root, 'src/Stamp.server.xph')).href, line],
 		]);
 	}
+});
+
+it.each([
+	['App', 'type App = { title: string };', '{props.a.title}', 'App'],
+	['App', 'interface App { title: string; name: number }', '{props.a.title}', 'App'],
+	['Server', '', '', 'string'],
+	['Props', '', '', 'string'],
+])('can be imported as %s beside %s', async (name, declaration, read, type) => {
+	const root = await project({
+		'src/App.server.xph': `---\nexport interface Server { name: string }\n---\n${block("return { name: 'N' };")}`,
+		'src/Page.xph': `---
+import ${name} from './App.server.xph';
+${declaration}
+export interface Props { a: ${type}; name?: number }
+export interface Server { own: string }
+---
+<p>{server.own}{${name}.name}${read}</p><${name}>{({ name }) => <b>{name}</b>}</${name}>
+${block("return { own: 'o' };")}`,
+	});
+	const { html, diagnostics } = await renderComponent({ root, target: 'js' }, 'Page', {
+		props: {
+			a: type === 'App' ? { title: 'T', ...(declaration.includes('name') && { name: 1 }) } : 'a',
+		},
+	});
+	expect(diagnostics).toEqual([]);
+	expect(html).toContain(`<p>oN${read && 'T'}</p><b>N</b>`);
+});
+
+it('shows no internal names in the hover of an import', async () => {
+	const source = `---\nimport Stamp from './Stamp.server.xph';\n---\n<p>{Stamp.stamp('a')}</p>`;
+	const root = await project({
+		'src/Stamp.server.xph': stamp + block(languages.php.stamp),
+		'src/Page.xph': source,
+	});
+	const server = new LanguageServer(() => {}, { root });
+	const uri = pathToFileURL(join(root, 'src/Page.xph')).href;
+	server.documents.set(uri, { text: source, version: 1 });
+	const hover = (await server.query('textDocument/hover', {
+		textDocument: { uri },
+		position: { line: 3, character: 5 },
+	})) as any;
+	expect(hover.contents.value).toContain('const Stamp: Stamp');
 });

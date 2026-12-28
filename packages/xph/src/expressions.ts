@@ -41,6 +41,9 @@ export interface SharedImport extends SharedServer {
 	required: string[];
 }
 
+/** What the virtual TypeScript file's own names start with. */
+export const INTERNAL_PREFIX = '__xph_';
+
 /** The function that types the callback of shared server code, in the virtual TypeScript file. */
 export const sharedCallback = (name: string) => `__xph_shared_${name.replaceAll('.', '$')}`;
 
@@ -299,7 +302,7 @@ export abstract class Expressions {
 		for (const d of [...syntax, ...types]) {
 			const m = this.mappings.find((m) => d.pos >= m.generatedStart && d.pos <= m.generatedEnd);
 			const diagnostic: Diagnostic = {
-				message: ts.message(d),
+				message: ts.message(d).replaceAll(INTERNAL_PREFIX, ''),
 				severity: 'error',
 				source: 'typescript',
 				code: `TS${d.code}`,
@@ -439,18 +442,19 @@ export abstract class Expressions {
 				`${n.text} needs props (${found.required.join(', ')}): use <${n.text}> with a callback.`,
 			);
 		const { contract } = found;
+		const access = n.parent as ts.PropertyAccessExpression | ts.ElementAccessExpression;
+		const [at, key] = ts.isPropertyAccessExpression(access)
+			? [access.name, access.name.text]
+			: [access.argumentExpression, this.staticValue(access.argumentExpression)?.value];
 		// TypeScript also knows the members of functions, such as `call`.
 		if (
-			ts.isPropertyAccessExpression(n.parent) &&
+			typeof key === 'string' &&
 			contract.kind === 'object' &&
-			!contract.index &&
-			!Object.hasOwn(contract.fields, n.parent.name.text) &&
-			this.checker.getSymbolAtLocation(n.parent.name)
+			contract.index?.key !== 'string' &&
+			!Object.hasOwn(contract.fields, key) &&
+			this.checker.getPropertyOfType(this.checker.getTypeAtLocation(n), key)
 		)
-			return this.fail(
-				n.parent.name,
-				`${n.text} has no '${n.parent.name.text}' in its Server contract.`,
-			);
+			return this.fail(at, `${n.text} has no '${key}' in its Server contract.`);
 		if (!this.sharedImportsUsed.has(n.text)) this.sharedImportsUsed.set(n.text, this.range(n));
 		return found;
 	}
